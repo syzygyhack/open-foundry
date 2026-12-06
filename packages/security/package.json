@@ -22,7 +22,7 @@
     "@openfga/sdk": "^0.9.8",
     "@openfoundry/observability": "workspace:*",
     "@openfoundry/spi": "workspace:*",
-    "jose": "^6.2.18"
+    "jose": "^6.2.19"
   },
   "license": "Apache-2.0",
   "devDependencies": {
