@@ -37,6 +37,14 @@ are called out under **Breaking changes**.
   0.302.0 with 3.1.2, but declared as `^3.1.2` the stable packages resolved
   to 3.2.0 while `sdk-node` 0.302.0 pins 3.1.2 exactly, leaving two copies
   of the core packages; the newer train leaves one.
+- **GraphQL.js 17 and Apollo Server 6** (Dependabot #84 and #83, which
+  only work together): `graphql` 17.1.0, `@graphql-tools/schema` 11,
+  `@apollo/server` 6 and `@as-integrations/express5` 2. Apollo Server 5
+  requires graphql 16, and Apollo Server 6 requires 17, so #84 alone left
+  the server on an unsupported GraphQL. The generated schema, OpenAPI and
+  AsyncAPI documents are unchanged, as are error responses (stack traces
+  stay off). Custom builds that add `@cacheControl` or Apollo constructor
+  options should read Apollo's 6.0 migration notes.
 
 ## [0.4.1] - 2026-11-28
 
