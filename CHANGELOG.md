@@ -29,6 +29,14 @@ are called out under **Breaking changes**.
 - **CEL evaluator runtime base: alpine 3.25** (was 3.24), taken from
   Dependabot #89. The image still runs `apk upgrade` at build time, scans
   clean and runs as the same unprivileged `cel` user.
+- **Dependency updates** (Dependabot #91, #90, #87): graphql-ws 6.5.0,
+  ioredis 6.2.0, ws 8.23.3 (the root `ws` override floor moves with it),
+  jose 6.3.1, turbo 2.11.16, @types/node 24.19.5, and the OpenTelemetry
+  SDK as one train: `sdk-node` and the OTLP trace exporter 0.303.0 with
+  `sdk-trace`, `sdk-metrics` and `context-async-hooks` 3.2.0. #87 offered
+  0.302.0 with 3.1.2, but declared as `^3.1.2` the stable packages resolved
+  to 3.2.0 while `sdk-node` 0.302.0 pins 3.1.2 exactly, leaving two copies
+  of the core packages; the newer train leaves one.
 
 ## [0.4.1] - 2026-11-28
 
