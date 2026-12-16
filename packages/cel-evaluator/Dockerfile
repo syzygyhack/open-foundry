@@ -5,16 +5,20 @@
 # and x/text alongside it) forced that to move, because those releases require
 # the newer language version and the module will not build without it.
 # The image scan reports stdlib advisories against whichever toolchain built the
-# binary, so this pin moves when one lands. 1.27.3 clears CVE-2026-111943
-# (crypto/x509, a certificate-authority distrust), on top of the net/http and
-# crypto/tls fixes that motivated 1.27.2. None of the three looks reachable as
-# built: this service does not import net/http, never calls the affected
-# ServeContent/ServeFile helpers — grpc-go serves its own HTTP/2 rather than going
-# through net/http — and both server and client are plaintext, so no certificate
-# is ever presented or verified. These bumps are scanner remediation and defence
-# in depth, not fixes for exploitable paths. 1.27.4 is the current patch release
-# of the line and is taken so the pin does not trail it.
-FROM golang:1.27.4-alpine AS builder
+# binary, so this pin moves when one lands. 1.27.5 clears CVE-2026-97044 (IDNA
+# conversion of long Unicode hostnames), CVE-2026-97047 (a backend sending very
+# many trailers), CVE-2026-97048 and CVE-2026-97049 (crafted Content-Type /
+# Content-Disposition parsing in mime and mime/multipart) and CVE-2026-97053 (an
+# HTTPS proxy seeing request content); earlier pins cleared crypto/x509 and
+# crypto/tls advisories. Our own code imports none of net/http, mime or
+# net/http/httputil, but grpc-go links them (its transport and proxy resolver,
+# and x/net/trace), so the packages are in both binaries. No path to them looks
+# reachable as deployed: the server speaks gRPC over grpc-go's own HTTP/2
+# transport, never parses multipart bodies or proxies to a backend, makes no
+# outbound connections, and is plaintext; the health probe dials the local
+# server only. These bumps are scanner remediation and defence in depth, not
+# fixes for exploitable paths.
+FROM golang:1.27.5-alpine AS builder
 
 WORKDIR /app
 
@@ -43,16 +47,17 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /cel-evaluator .
 # service image is scanned as a whole, and this module is the only place the
 # version can be forced.
 #
-# x/net and x/text move in step with go.mod. v0.62.0 clears CVE-2026-78661, a
-# denial of service in x/net/html. Neither binary links that package — `go list
-# -deps` shows only http2, hpack, httpguts, idna and trace from x/net, all via
-# grpc — but the scan reports at module granularity, so both pins move.
+# x/net and x/text move in step with go.mod. v0.64.0 clears CVE-2026-97044 and
+# CVE-2026-97047 in x/net (the idna and http2 counterparts of the stdlib fixes
+# above; v0.62.0 had cleared CVE-2026-78661 in x/net/html, which neither binary
+# links). `go list -deps` shows http2, hpack, httpguts, idna and trace from
+# x/net, all via grpc; x/net v0.64.0 requires x/text v0.44.0.
 RUN mkdir -p /tools && cd /tools \
     && go mod init tools \
     && GOFLAGS=-mod=mod go get github.com/grpc-ecosystem/grpc-health-probe@v0.4.53 \
     && GOFLAGS=-mod=mod go get google.golang.org/grpc@v1.83.2 \
-    && GOFLAGS=-mod=mod go get golang.org/x/text@v0.43.0 \
-    && GOFLAGS=-mod=mod go get golang.org/x/net@v0.62.0 \
+    && GOFLAGS=-mod=mod go get golang.org/x/text@v0.44.0 \
+    && GOFLAGS=-mod=mod go get golang.org/x/net@v0.64.0 \
     && GOFLAGS=-mod=mod go get github.com/go-jose/go-jose/v4@v4.1.8 \
     && GOFLAGS=-mod=mod CGO_ENABLED=0 GOOS=linux go build -o /usr/local/bin/grpc-health-probe \
        github.com/grpc-ecosystem/grpc-health-probe

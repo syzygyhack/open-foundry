@@ -10,6 +10,20 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+### Security
+
+- **CEL evaluator image: Go 1.27.5 and golang.org/x/net 0.64.0.** The
+  scheduled image scan (#92) flagged the evaluator and its health probe for
+  CVE-2026-97044 and CVE-2026-97047 (Go standard library and x/net) and
+  CVE-2026-97048, CVE-2026-97049 and CVE-2026-97053 (standard library). The
+  builder moves to Go 1.27.5 and x/net to 0.64.0 (with x/text 0.44.0 and
+  x/sys 0.50.0, which it requires), in go.mod and in the probe's build
+  module. The affected packages are linked through grpc-go, not used by the
+  evaluator's own code, and no path to them was found reachable as
+  deployed (gRPC-only plaintext server with no outbound connections; the
+  probe dials the local server): this is scanner remediation and defence
+  in depth.
+
 ## [0.4.1] - 2026-11-28
 
 ### Fixed
