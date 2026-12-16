@@ -24,6 +24,12 @@ are called out under **Breaking changes**.
   probe dials the local server): this is scanner remediation and defence
   in depth.
 
+### Changed
+
+- **CEL evaluator runtime base: alpine 3.25** (was 3.24), taken from
+  Dependabot #89. The image still runs `apk upgrade` at build time, scans
+  clean and runs as the same unprivileged `cel` user.
+
 ## [0.4.1] - 2026-11-28
 
 ### Fixed

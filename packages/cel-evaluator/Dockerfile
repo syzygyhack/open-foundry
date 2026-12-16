@@ -63,13 +63,13 @@ RUN mkdir -p /tools && cd /tools \
        github.com/grpc-ecosystem/grpc-health-probe
 
 # Runtime stage
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG GIT_REVISION=unknown
 LABEL org.opencontainers.image.revision="${GIT_REVISION}"
 ENV GIT_REVISION="${GIT_REVISION}"
 
-# `apk upgrade` before installing: the alpine:3.24 tag is only rebuilt
+# `apk upgrade` before installing: the alpine:3.25 tag is only rebuilt
 # periodically, so a base-image CVE stays present until it is. Upgrading against
 # the current package index closes that window at build time — this is how
 # CVE-2026-14456 (openssl DoS, libcrypto3/libssl3 3.5.7-r0 -> 3.5.8-r0) reached
