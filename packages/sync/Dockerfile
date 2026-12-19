@@ -16,9 +16,16 @@ RUN pnpm turbo build --filter=@openfoundry/sync...
 
 FROM node:24-alpine
 
-# Apply OS security patches newer than the pinned base digest
-# (openssl libcrypto3/libssl3 CVE-2026-45447, fixed in 3.5.7-r0).
-RUN apk upgrade --no-cache libcrypto3 libssl3
+# Upgrade every OS package at build time. node:24-alpine is only rebuilt
+# periodically, so its Alpine packages lag the security repository; a
+# targeted upgrade (this used to name libcrypto3/libssl3 alone) leaves
+# every other package at the base image's version, which is how busybox
+# 1.38.0-r9 (CVE-2026-124747) reached the images. A full upgrade picks up
+# each Alpine fix on the next fresh build: CI and release runners always
+# build fresh, but a local daemon reuses this layer from its cache, so
+# rebuild with `--pull --no-cache` to pick up a new fix locally. Node
+# itself is not an apk package, so this does not change the Node version.
+RUN apk upgrade --no-cache
 
 ARG GIT_REVISION=unknown
 LABEL org.opencontainers.image.revision="${GIT_REVISION}"
