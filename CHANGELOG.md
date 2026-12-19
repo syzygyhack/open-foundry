@@ -27,6 +27,12 @@ are called out under **Breaking changes**.
   fresh; a local `docker compose build` reuses the cached layer, so rebuild
   with `--pull --no-cache` to pick up a new fix. Node (not an apk package)
   is unchanged.
+- **Releases scan the images they push.** The release workflow checked that
+  CI had passed on the tagged commit, then built the images again and
+  pushed them without scanning them, so a published image was never the
+  one CI scanned and an advisory that appeared after CI could ship. It now
+  scans all six images with the same Trivy version and HIGH/CRITICAL gate
+  as CI after building, and pushes nothing if any finding remains.
 
 ## [0.4.2] - 2026-12-17
 

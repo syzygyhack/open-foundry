@@ -162,15 +162,52 @@ jobs:
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
-      - name: Build and push images
-        id: images
+      - name: Install trivy (checksum verified)
+        env:
+          TRIVY_VERSION: '0.71.0'
+        run: |
+          set -euo pipefail
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "$tarball" "$base/$tarball"
+          curl -fsSL -o checksums.txt "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep " ${tarball}\$" checksums.txt | sha256sum -c -
+          sudo tar xz -C /usr/local/bin -f "$tarball" trivy
+
+      # The images pushed below are built here, not taken from the CI run that
+      # the verify job checked, and every runtime stage runs a full
+      # `apk upgrade`, so these bytes are not the ones CI scanned. Scan them
+      # before anything is pushed: a release fails rather than publishing an
+      # image with a HIGH/CRITICAL finding that appeared after CI ran.
+      - name: Build images
         env:
           POSTGRES_PASSWORD: postgres
           KEYCLOAK_ADMIN_PASSWORD: admin
+        run: docker compose -f deploy/docker-compose.yaml build
+
+      - name: Scan the images to be pushed (fail on HIGH/CRITICAL)
+        env:
+          # As in ci.yml: name the upstream DB registry, not a throttled mirror.
+          TRIVY_DB_REPOSITORY: 'ghcr.io/aquasecurity/trivy-db:2'
+        run: |
+          set -uo pipefail
+          status=0
+          for img in cel-evaluator api-gateway ontology-engine action-executor security-service sync-engine; do
+            echo "::group::trivy deploy-$img"
+            trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "deploy-$img:latest" || status=1
+            echo "::endgroup::"
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::HIGH/CRITICAL findings in the release images; nothing was pushed"
+          fi
+          exit "$status"
+
+      - name: Push images
+        id: images
+        env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
-          docker compose -f deploy/docker-compose.yaml build
           registry="ghcr.io/${{ github.repository }}"
           : > image-digests.txt
           # compose service -> published image name
@@ -205,18 +242,6 @@ jobs:
           set -euo pipefail
           helm package deploy/helm/openfoundry --destination .
           helm push "openfoundry-${{ steps.ver.outputs.version }}.tgz" "oci://ghcr.io/${{ github.repository }}/charts"
-
-      - name: Install trivy (checksum verified)
-        env:
-          TRIVY_VERSION: '0.71.0'
-        run: |
-          set -euo pipefail
-          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
-          tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSL -o "$tarball" "$base/$tarball"
-          curl -fsSL -o checksums.txt "$base/trivy_${TRIVY_VERSION}_checksums.txt"
-          grep " ${tarball}\$" checksums.txt | sha256sum -c -
-          sudo tar xz -C /usr/local/bin -f "$tarball" trivy
 
       # An SBOM lets consumers answer "is this release affected by CVE-X?"
       # without rebuilding it, generated from the resolved workspace.
