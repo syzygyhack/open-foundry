@@ -73,8 +73,8 @@ ENV GIT_REVISION="${GIT_REVISION}"
 # periodically, so a base-image CVE stays present until it is. Upgrading against
 # the current package index closes that window at build time — this is how
 # CVE-2026-14456 (openssl DoS, libcrypto3/libssl3 3.5.7-r0 -> 3.5.8-r0) reached
-# the runtime image. The node-based service images are unaffected; only this one
-# uses a bare alpine base.
+# the runtime image. The node:24-alpine service images run the same full
+# upgrade for the same reason (busybox, CVE-2026-124747).
 RUN apk --no-cache upgrade \
     && apk --no-cache add ca-certificates \
     && adduser -D -u 1000 cel
