@@ -116,6 +116,12 @@ describe.skipIf(!dockerAvailable)('WebSocket Subscriptions', () => {
     expect(acked).toBe(true);
   });
 
+  it('applies the HTTP complexity limits to a query sent over the socket', async () => {
+    const wide = `{ ${Array.from({ length: 60 }, (_, i) => `f${i}: __typename`).join(' ')} }`;
+    await expect(subscribeAndWaitForEvent(WS, wide, async () => {}, 10_000)).rejects.toThrow(/QUERY_TOO_COMPLEX/);
+    await expect(subscribeAndWaitForEvent(WS, '{ __typename }', async () => {}, 10_000)).resolves.toBeDefined();
+  });
+
   it('delivers a patientsChanged event when a patient is admitted', async () => {
     // Register a fresh patient (self-contained; admit omits the optional bed).
     const reg = await graphql<{ registerPatient: { success: boolean; affectedObjects: { typeName: string; id: string }[] } }>(

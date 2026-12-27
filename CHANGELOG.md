@@ -28,6 +28,10 @@ are called out under **Breaking changes**.
   relationships API did not check, and OpenFGA tuples carry no tenant, so a
   granter in one tenant could grant or revoke access to an object in another if
   they knew its ID. That now fails with `OBJECT_NOT_FOUND` (404).
+- **The WebSocket endpoint enforces the same limits as HTTP.** Queries and
+  mutations sent over it skipped the rate limit, the depth, breadth and cost
+  limits, and the production ban on introspection. Operations over a WebSocket,
+  subscriptions included, now count towards the caller's rate limit.
 
 ### Fixed
 

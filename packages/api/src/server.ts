@@ -73,7 +73,8 @@ import { loadDomainPacks } from './schema-loader.js';
 import { generateOpenFGASchema, mergeOpenFGAOverrides, InMemorySchemaRegistry } from '@openfoundry/odl';
 import type { SchemaRegistry } from '@openfoundry/odl';
 import { recordSchemaVersion } from './schema-registry-boot.js';
-import { SlidingWindowRateLimiter, RedisRateLimiter, monitorRedisRateLimiterConnection } from './governance/index.js';
+import { SlidingWindowRateLimiter, RedisRateLimiter, monitorRedisRateLimiterConnection, QueryComplexityAnalyzer } from './governance/index.js';
+import { createOperationGuard } from './subscriptions/operation-guard.js';
 import type { RateLimiter, RateLimitIdentity } from './governance/index.js';
 import { toSnakeCase } from './utils.js';
 import { metricsMiddleware, metricsEndpoint, startStorageHealthGauge, packLoaded } from './metrics.js';
@@ -773,6 +774,12 @@ async function main(): Promise<void> {
   // Per-connection subscription tracking — prevents subscription-flood DoS.
   const MAX_SUBSCRIPTIONS_PER_CONNECTION = 50;
   const subscriptionCounts = new WeakMap<object, number>();
+  const releaseSubscription = (key: object) => {
+    subscriptionCounts.set(key, Math.max(0, (subscriptionCounts.get(key) ?? 1) - 1));
+  };
+  const guardOperation = createOperationGuard({
+    schema: executableSchema, isDev, analyzer: new QueryComplexityAnalyzer(), rateLimiter,
+  });
 
   const wsCleanup = useServer(
     {
@@ -785,7 +792,7 @@ async function main(): Promise<void> {
         }
         return buildResolverContext(authResult.user, deps);
       },
-      onSubscribe: (ctx) => {
+      onSubscribe: async (ctx, _id, payload) => {
         const key = (ctx as { extra?: object }).extra ?? ctx;
         const count = subscriptionCounts.get(key) ?? 0;
         if (count >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
@@ -793,13 +800,25 @@ async function main(): Promise<void> {
             extensions: { code: 'RATE_LIMITED' },
           })];
         }
+        // Counted before anything is awaited, so a burst cannot pass the check
+        // together; an operation refused below never reaches onComplete.
         subscriptionCounts.set(key, count + 1);
-        return undefined; // proceed normally
+        try {
+          const auth = await subscriptionManager.authenticateConnection(
+            (ctx.connectionParams ?? {}) as Record<string, unknown>,
+          );
+          // Not authenticated: `context` refuses it and closes the socket.
+          const errors = auth.authenticated ? await guardOperation(auth.user, payload.query) : undefined;
+          if (errors) releaseSubscription(key);
+          return errors; // undefined: proceed normally
+        } catch (err) {
+          releaseSubscription(key);
+          throw err;
+        }
       },
       onComplete: (ctx) => {
         const key = (ctx as { extra?: object }).extra ?? ctx;
-        const count = subscriptionCounts.get(key) ?? 1;
-        subscriptionCounts.set(key, Math.max(0, count - 1));
+        releaseSubscription(key);
       },
     },
     wsServer as never,
