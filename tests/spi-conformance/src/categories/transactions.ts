@@ -2,7 +2,7 @@ import { describe, expect, beforeEach } from 'vitest';
 import { it } from '../known-failures.js';
 import type { StorageProvider } from '@openfoundry/spi';
 import type { ProviderFactory } from '../suite.js';
-import { tenantA, baseSchema } from '../fixtures.js';
+import { tenantA, tenantB, baseSchema } from '../fixtures.js';
 
 export function registerTransactionTests(name: string, factory: ProviderFactory): void {
   describe(`[${name}] SPI Conformance: Transactions`, () => {
@@ -163,6 +163,55 @@ export function registerTransactionTests(name: string, factory: ProviderFactory)
         const tx = await provider.beginTransaction(tenantA);
         await tx.rollback();
         await expect(tx.rollback()).rejects.toThrow(/rolled back/);
+      });
+    });
+
+    // ─── Reads inside the transaction ───
+
+    describe('reads', () => {
+      const byName = (name: string) => ({ field: 'name', operator: 'eq' as const, value: name });
+
+      it('see the transaction\'s own writes, which others see only after commit', async () => {
+        const p = await provider.createObject(tenantA, 'Patient', { name: 'TxReadP' });
+        const tx = await provider.beginTransaction(tenantA);
+        const team = await tx.createObject('CareTeam', { name: 'TxReadTeam' });
+        const link = await tx.createLink('AssignedTo', p._id, team._id);
+        await tx.updateObject('Patient', p._id, { status: 'seen' });
+
+        expect((await tx.getObject('Patient', p._id))!.status).toBe('seen');
+        expect((await tx.queryObjects('CareTeam', byName('TxReadTeam'))).items.map((o) => o._id)).toEqual([team._id]);
+        expect((await tx.getLinks(p._id, 'AssignedTo', 'outbound')).items.map((l) => l._id)).toEqual([link._id]);
+        await tx.commit();
+        expect(await provider.getObject(tenantA, 'CareTeam', team._id)).not.toBeNull();
+      });
+
+      it('hide soft-deleted objects and links by default, like the provider', async () => {
+        const p = await provider.createObject(tenantA, 'Patient', { name: 'TxGone' });
+        const c = await provider.createObject(tenantA, 'CareTeam', { name: 'C' });
+        const link = await provider.createLink(tenantA, 'AssignedTo', p._id, c._id);
+        const tx = await provider.beginTransaction(tenantA);
+        await tx.deleteLink('AssignedTo', link._id);
+        await tx.deleteObject('Patient', p._id, 'soft');
+        expect(await tx.getObject('Patient', p._id)).toBeNull();
+        expect((await tx.queryObjects('Patient', byName('TxGone'))).items).toHaveLength(0);
+        expect((await tx.getLinks(p._id, 'AssignedTo', 'outbound')).items).toHaveLength(0);
+        await tx.rollback();
+      });
+
+      it('stay inside the tenant', async () => {
+        const other = await provider.createObject(tenantB, 'Patient', { name: 'TxOther' });
+        const tx = await provider.beginTransaction(tenantA);
+        expect(await tx.getObject('Patient', other._id)).toBeNull();
+        expect((await tx.queryObjects('Patient', byName('TxOther'))).items).toHaveLength(0);
+        await tx.rollback();
+      });
+
+      it('are refused once the transaction is finished', async () => {
+        const tx = await provider.beginTransaction(tenantA);
+        await tx.commit();
+        await expect(tx.getObject('Patient', 'x')).rejects.toThrow();
+        await expect(tx.queryObjects('Patient', byName('x'))).rejects.toThrow();
+        await expect(tx.getLinks('x', 'AssignedTo', 'outbound')).rejects.toThrow();
       });
     });
 

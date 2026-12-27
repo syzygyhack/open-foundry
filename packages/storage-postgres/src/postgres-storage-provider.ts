@@ -67,6 +67,7 @@ import {
   getObjectAtTime as pgGetObjectAtTime,
 } from './temporal/index.js';
 import { PgTransaction } from './transactions/index.js';
+import { registerSpiTransaction } from './transactions/spi-transactions.js';
 import { withRetry } from './retry.js';
 
 const logger = createLogger('storage-postgres');
@@ -95,8 +96,8 @@ export interface PostgresStorageConfig {
 // ---------------------------------------------------------------------------
 
 /**
- * Wraps a PgTransaction and delegates mutation operations through the
- * provider's module functions, using the PgTransaction's client.
+ * Wraps a PgTransaction and delegates reads and writes to the provider's
+ * module functions, using the PgTransaction's client for all of them.
  */
 class PgSpiTransaction implements Transaction {
   constructor(
@@ -105,8 +106,14 @@ class PgSpiTransaction implements Transaction {
     private _tx: PgTransaction,
     private _schema: string,
     private _resolveLink: (linkType: string) => LinkTypeDefinition | undefined,
-    private _guard: { _guardObject(type: string): void; _guardLink(type: string): void },
-  ) {}
+    private _guard: {
+      _guardObject(type: string): void;
+      _guardLink(type: string): void;
+      _guardFilter(kind: 'object' | 'link', type: string, filter: FilterExpression | undefined): void;
+    },
+  ) {
+    registerSpiTransaction(this, _pool, _tx);
+  }
 
   async createObject(type: string, properties: Record<string, unknown>): Promise<OntologyObject> {
     this._guard._guardObject(type);
@@ -152,6 +159,28 @@ class PgSpiTransaction implements Transaction {
   async deleteLink(type: string, linkId: string): Promise<void> {
     this._guard._guardLink(type);
     await pgDeleteLink(this._pool, this._ctx, type, linkId, this._schema, this._tx);
+  }
+
+  // No withRetry here: a failed statement aborts the transaction, so only the
+  // whole transaction can be rerun.
+
+  async getObject(type: string, id: string): Promise<OntologyObject | null> {
+    this._guard._guardObject(type);
+    const obj = await pgGetObject(this._pool, this._ctx, type, id, this._schema, this._tx);
+    return obj && !obj._deletedAt ? obj : null;
+  }
+
+  async queryObjects(type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage> {
+    this._guard._guardObject(type);
+    this._guard._guardFilter('object', type, filter);
+    return pgQueryObjects(this._pool, this._ctx, type, filter, options, this._schema, this._tx);
+  }
+
+  async getLinks(objectId: string, linkType: string, direction: 'inbound' | 'outbound', options?: QueryOptions): Promise<LinkPage> {
+    this._guard._guardLink(linkType);
+    const def = this._resolveLink(linkType);
+    const endpoints = def ? { fromType: def.fromType, toType: def.toType } : undefined;
+    return pgGetLinks(this._pool, this._ctx, objectId, linkType, direction, options, this._schema, this._tx, endpoints);
   }
 
   async commit(): Promise<void> {

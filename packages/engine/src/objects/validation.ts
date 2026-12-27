@@ -85,7 +85,7 @@ export async function validateObjectProperties(
   typeName: string,
   properties: Record<string, unknown>,
   ctx: RequestContext,
-  storage: StorageProvider,
+  storage: Pick<StorageProvider, 'queryObjects'>,
   existingId?: string,
   patchKeys?: Set<string>,
 ): Promise<ValidationResult> {
@@ -506,7 +506,7 @@ async function checkUniqueness(
   objectType: ObjectType,
   properties: Record<string, unknown>,
   ctx: RequestContext,
-  storage: StorageProvider,
+  storage: Pick<StorageProvider, 'queryObjects'>,
   typeName: string,
   existingId?: string,
   patchKeys?: Set<string>,

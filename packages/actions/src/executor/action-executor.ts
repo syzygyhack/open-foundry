@@ -11,11 +11,17 @@
  * Every effect is validated against the schema before it is written (types,
  * required fields, enums, @constraint, @immutable, @unique).
  * If any effect fails, the transaction is rolled back.
+ *
+ * While the transaction is open, everything is read and written through it,
+ * never through the storage provider: that would take a second connection from
+ * the pool, and enough actions at once would then each hold one connection
+ * while waiting for another.
  */
 
 import type {
   OntologyObject,
   OntologyLink,
+  StorageProvider,
   Transaction,
   RequestContext,
   DateTime,
@@ -53,6 +59,22 @@ let _actionCounter = 0;
 
 function generateActionId(): string {
   return `act_${Date.now().toString(36)}_${(++_actionCounter).toString(36)}`;
+}
+
+/** Where an action reads objects and links: storage, or its open transaction. */
+type Reader = Pick<Transaction, 'getObject' | 'getLinks'>;
+
+/** Reads outside a transaction. */
+function storageReader(storage: StorageProvider, ctx: RequestContext): Reader {
+  return {
+    getObject: (type, id) => storage.getObject(ctx, type, id),
+    getLinks: (id, linkType, direction, options) => storage.getLinks(ctx, id, linkType, direction, options),
+  };
+}
+
+/** The transaction as the storage that validation's @unique check queries. */
+function uniquenessSource(txn: Transaction): Pick<StorageProvider, 'queryObjects'> {
+  return { queryObjects: (_ctx, type, filter, options) => txn.queryObjects(type, filter, options) };
 }
 
 function now(): DateTime {
@@ -663,7 +685,7 @@ export class ActionExecutor {
       for (let i = 2; i <= segments.length; i++) {
         const prefix = segments.slice(0, i).join('.');
         if (resolved.has(prefix)) continue;
-        await this.resolveTarget(prefix, context, schema, reqCtx);
+        await this.resolveTarget(prefix, context, schema, storageReader(this.config.storage, reqCtx));
         resolved.add(prefix);
       }
     }
@@ -686,16 +708,16 @@ export class ActionExecutor {
         await this.executeUpdateObject(effect, context, txn, reqCtx, affectedObjects, beforeStates, afterStates, schema);
         break;
       case 'createLink':
-        await this.executeCreateLink(effect, context, txn, reqCtx, schema, affectedObjects, afterStates);
+        await this.executeCreateLink(effect, context, txn, schema, affectedObjects, afterStates);
         break;
       case 'deleteLink':
-        await this.executeDeleteLink(effect, context, txn, reqCtx, affectedObjects, beforeStates, schema);
+        await this.executeDeleteLink(effect, context, txn, affectedObjects, beforeStates, schema);
         break;
       case 'createObject':
         await this.executeCreateObject(effect, context, txn, reqCtx, schema, affectedObjects, afterStates);
         break;
       case 'recordConsent':
-        await this.executeRecordConsent(effect, context, reqCtx);
+        await this.executeRecordConsent(effect, context, txn, reqCtx);
         break;
     }
   }
@@ -704,12 +726,14 @@ export class ActionExecutor {
    * Record a consent decision via the ConsentManager. Resolves `subject` from
    * context (e.g. a just-created patient), honours an optional CEL `condition`
    * (opt-out), and defaults purpose=DIRECT_CARE, decision=GRANT. No-op if no
-   * consent manager is wired. NOTE: consent is recorded outside the SPI
-   * transaction, so this should be the terminal effect (it is not rolled back).
+   * consent manager is wired. The record is part of the action's transaction
+   * when the consent store shares its database (PostgreSQL); the in-memory
+   * store cannot roll back, so there it should be the last effect.
    */
   private async executeRecordConsent(
     effect: RecordConsentEffect,
     context: Record<string, unknown>,
+    txn: Transaction,
     reqCtx: RequestContext,
   ): Promise<void> {
     if (!this.config.consentManager) return;
@@ -729,6 +753,7 @@ export class ActionExecutor {
       decision,
       effect.evidence,
       reqCtx.tenantId,
+      txn,
     );
   }
 
@@ -749,7 +774,7 @@ export class ActionExecutor {
     }
 
     // Resolve target to an object (supports dotted paths like "patient.currentBed")
-    const target = await this.resolveTarget(effect.target, context, schema, reqCtx);
+    const target = await this.resolveTarget(effect.target, context, schema, txn);
     if (!target) {
       throw new Error(`Target "${effect.target}" not found in context`);
     }
@@ -772,7 +797,7 @@ export class ActionExecutor {
       const current = { ...target, ...afterStates.get(beforeKey) };
       const merged = { ...stripSystemFields(current), ...properties };
       const { failures } = await validateObjectProperties(
-        schema, target._type, merged, reqCtx, this.config.storage,
+        schema, target._type, merged, reqCtx, uniquenessSource(txn),
         target._id, new Set(Object.keys(properties)),
       );
       await this.assertValid(effect.target, failures, merged);
@@ -792,7 +817,6 @@ export class ActionExecutor {
     effect: CreateLinkEffect,
     context: Record<string, unknown>,
     txn: Transaction,
-    reqCtx: RequestContext,
     schema: ParsedSchema,
     affectedObjects: AffectedObject[],
     afterStates: Map<string, Record<string, unknown>>,
@@ -803,8 +827,8 @@ export class ActionExecutor {
       if (condResult.value !== true) return;
     }
 
-    const fromObj = await this.resolveTarget(effect.from, context, schema, reqCtx);
-    const toObj = await this.resolveTarget(effect.to, context, schema, reqCtx);
+    const fromObj = await this.resolveTarget(effect.from, context, schema, txn);
+    const toObj = await this.resolveTarget(effect.to, context, schema, txn);
     if (!fromObj) throw new Error(`createLink "from" param "${effect.from}" not found in context`);
     if (!toObj) throw new Error(`createLink "to" param "${effect.to}" not found in context`);
 
@@ -834,7 +858,6 @@ export class ActionExecutor {
     effect: DeleteLinkEffect,
     context: Record<string, unknown>,
     txn: Transaction,
-    reqCtx: RequestContext,
     affectedObjects: AffectedObject[],
     beforeStates: Map<string, Record<string, unknown>>,
     schema?: ParsedSchema,
@@ -843,7 +866,7 @@ export class ActionExecutor {
     const matchingLinks = await this.resolveDeleteLinkFilter(
       effect,
       context,
-      reqCtx,
+      txn,
       schema,
     );
 
@@ -888,7 +911,7 @@ export class ActionExecutor {
     }
 
     const { failures } = await validateObjectProperties(
-      schema, effect.objectType, properties, reqCtx, this.config.storage,
+      schema, effect.objectType, properties, reqCtx, uniquenessSource(txn),
     );
     await this.assertValid(effect.objectType, failures, properties);
 
@@ -954,7 +977,7 @@ export class ActionExecutor {
   private async resolveDeleteLinkFilter(
     effect: DeleteLinkEffect,
     context: Record<string, unknown>,
-    reqCtx: RequestContext,
+    reader: Reader,
     schema?: ParsedSchema,
   ): Promise<OntologyLink[]> {
     // Resolve "from" and "to" filter references to object IDs
@@ -962,14 +985,14 @@ export class ActionExecutor {
     let toId: string | undefined;
 
     if (effect.filter.from) {
-      const fromObj = await this.resolveTarget(effect.filter.from, context, schema, reqCtx);
+      const fromObj = await this.resolveTarget(effect.filter.from, context, schema, reader);
       if (fromObj) {
         fromId = fromObj._id;
       }
     }
 
     if (effect.filter.to) {
-      const toObj = await this.resolveTarget(effect.filter.to, context, schema, reqCtx);
+      const toObj = await this.resolveTarget(effect.filter.to, context, schema, reader);
       if (toObj) {
         toId = toObj._id;
       }
@@ -980,14 +1003,14 @@ export class ActionExecutor {
     const results: OntologyLink[] = [];
 
     if (fromId) {
-      const links = await this.allLinks(reqCtx, fromId, effect.linkType, 'outbound');
+      const links = await this.allLinks(reader, fromId, effect.linkType, 'outbound');
       for (const link of links) {
         if (toId && link._toId !== toId) continue;
         if (effect.filter.active !== undefined && effect.filter.active && link._deletedAt) continue;
         results.push(link);
       }
     } else if (toId) {
-      const links = await this.allLinks(reqCtx, toId, effect.linkType, 'inbound');
+      const links = await this.allLinks(reader, toId, effect.linkType, 'inbound');
       for (const link of links) {
         if (effect.filter.active !== undefined && effect.filter.active && link._deletedAt) continue;
         results.push(link);
@@ -1010,14 +1033,14 @@ export class ActionExecutor {
    * either way).
    */
   private async allLinks(
-    reqCtx: RequestContext,
+    reader: Reader,
     objectId: string,
     linkType: string,
     direction: 'inbound' | 'outbound',
   ): Promise<OntologyLink[]> {
     return readLinkPages(
       (after, limit) =>
-        this.config.storage.getLinks(reqCtx, objectId, linkType, direction, {
+        reader.getLinks(objectId, linkType, direction, {
           limit,
           includeDeleted: true,
           ...(after !== undefined ? { after } : {}),
@@ -1188,14 +1211,14 @@ export class ActionExecutor {
    * Supports both flat keys ("patient") and dotted paths ("patient.currentBed").
    *
    * When a path segment refers to a @link field (e.g. "currentBed" on Patient),
-   * the link is followed via the storage provider to resolve the target object.
+   * the link is followed via `reader` to resolve the target object.
    * Resolved link targets are cached in context to avoid redundant queries.
    */
   private async resolveTarget(
     target: string,
     context: Record<string, unknown>,
     schema?: ParsedSchema,
-    reqCtx?: RequestContext,
+    reader?: Reader,
   ): Promise<OntologyObject | null> {
     const parts = target.split('.');
     let current: unknown = context;
@@ -1213,7 +1236,7 @@ export class ActionExecutor {
       // Property not found directly. If current is an OntologyObject,
       // check if 'part' is a @link field and follow the link.
       const obj = current as Record<string, unknown>;
-      if (schema && reqCtx && obj['_type'] && obj['_id']) {
+      if (schema && reader && obj['_type'] && obj['_id']) {
         const objTypeDef = schema.objectTypes.find((ot) => ot.name === obj['_type']);
         if (objTypeDef) {
           const linkField = objTypeDef.fields.find((f) => f.name === part);
@@ -1223,8 +1246,7 @@ export class ActionExecutor {
 
           if (linkDir) {
             const direction = linkDir.direction.toLowerCase() as 'outbound' | 'inbound';
-            const page = await this.config.storage.getLinks(
-              reqCtx,
+            const page = await reader.getLinks(
               obj['_id'] as string,
               linkDir.type,
               direction,
@@ -1233,7 +1255,7 @@ export class ActionExecutor {
             if (link) {
               const targetId = direction === 'outbound' ? link._toId : link._fromId;
               const targetType = direction === 'outbound' ? link._toType : link._fromType;
-              const resolved = await this.config.storage.getObject(reqCtx, targetType, targetId);
+              const resolved = await reader.getObject(targetType, targetId);
               if (resolved) {
                 addIdAlias(resolved);
                 // Cache in context so subsequent references don't re-query

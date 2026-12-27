@@ -112,6 +112,12 @@ jobs:
         env:
           PG_TEST_URL: postgresql://postgres:postgres@localhost:5432/openfoundry_test
         run: pnpm --filter @openfoundry/spi-conformance test
+      # Whole actions, with one connection and with more actions at once than
+      # connections: an action that needs a second one deadlocks the pool.
+      - name: Actions on PostgreSQL
+        env:
+          PG_TEST_URL: postgresql://postgres:postgres@localhost:5432/openfoundry_test
+        run: pnpm --filter @openfoundry/api exec vitest run actions-postgres
 
   # Build the service images once and share them, rather than letting each
   # consumer rebuild. Three jobs previously built the same six images in

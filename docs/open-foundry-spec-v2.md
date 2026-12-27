@@ -739,10 +739,15 @@ interface Transaction {
   createLink(type: string, fromId: string, toId: string, properties?: Record<string, any>): Promise<OntologyLink>;
   updateLink(type: string, linkId: string, properties: Record<string, any>, expectedVersion?: number): Promise<OntologyLink>;
   deleteLink(type: string, linkId: string): Promise<void>;
+  getObject(type: string, id: string): Promise<OntologyObject | null>;
+  queryObjects(type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage>;
+  getLinks(objectId: string, linkType: string, direction: 'inbound' | 'outbound', options?: QueryOptions): Promise<LinkPage>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
 }
 ```
+
+The reads see the transaction's own uncommitted writes and use its connection. While a caller holds a transaction it MUST read through it rather than through the `StorageProvider`: with a connection pool, a second connection per caller deadlocks the pool as soon as there are as many callers as connections.
 
 On PostgreSQL, an object's row and its version history are written in one transaction. Object create, update and hard delete, and link create, run their AGE graph-mirror operation in the same transaction under a savepoint, so a mirror failure does not fail the write. A link delete does too inside a caller's transaction; standalone, it updates the link row and then runs the mirror operation separately, best effort. An object soft delete issues no mirror operation. A hard delete runs at `READ COMMITTED`: standalone it opens its own transaction; inside a caller's transaction it requires that isolation level and fails with `VALIDATION_ERROR` otherwise.
 

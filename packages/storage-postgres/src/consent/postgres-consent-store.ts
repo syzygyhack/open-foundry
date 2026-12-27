@@ -10,14 +10,16 @@
  */
 
 import type { Pool } from 'pg';
-import type { ConsentRecord } from '@openfoundry/spi';
+import type { ConsentRecord, Transaction } from '@openfoundry/spi';
+import { resolveQueryable } from '../transactions/index.js';
+import { pgTransactionOf } from '../transactions/spi-transactions.js';
 
 /**
  * ConsentStore interface — structurally compatible with
  * @openfoundry/security ConsentStore without requiring a direct import.
  */
 export interface ConsentStoreInterface {
-  put(record: ConsentRecord, tenantId?: string): Promise<void>;
+  put(record: ConsentRecord, tenantId?: string, txn?: Transaction): Promise<void>;
   getBySubject(subjectId: string, tenantId?: string): Promise<ConsentRecord[]>;
   hasOptOut(subjectId: string, tenantId?: string): Promise<boolean>;
   setOptOut(subjectId: string, optedOut: boolean, tenantId?: string): Promise<void>;
@@ -37,11 +39,12 @@ export class PostgresConsentStore implements ConsentStoreInterface {
   }
 
   /**
-   * Store a consent record.
+   * Store a consent record, as part of `txn` if it is a transaction on this
+   * database: it then commits or rolls back with the rest of the action.
    */
-  async put(record: ConsentRecord, tenantId?: string): Promise<void> {
+  async put(record: ConsentRecord, tenantId?: string, txn?: Transaction): Promise<void> {
     const tid = tenantId ?? this.tenantId;
-    await this.pool.query(
+    await resolveQueryable(this.pool, pgTransactionOf(this.pool, txn)).query(
       `INSERT INTO "consent"."consent_records"
         ("tenant_id", "subject_id", "purpose", "decision", "granted_at", "evidence")
        VALUES ($1, $2, $3, $4, $5, $6)`,

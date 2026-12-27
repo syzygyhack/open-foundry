@@ -10,6 +10,25 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Actions no longer stall the gateway when several run at once.** An action
+  held one database connection for its transaction and asked the pool (10
+  connections) for a second, to check `@unique` fields (new in 0.4.4) or to find
+  the links it deletes (since before 0.4.3). Ten at once left none free: every
+  request, health checks included, waited out the 5-second timeout and most of
+  the actions failed. Reads inside an action now use its own connection, and so
+  see what the action has already written.
+- **A consent record made by an action commits or rolls back with it.**
+  `recordConsent` wrote through a second connection, so the record survived an
+  action that then failed.
+
+### Breaking changes
+
+- **Custom storage providers need three more methods.** `Transaction` in
+  `@openfoundry/spi` gained `getObject`, `queryObjects` and `getLinks`. The
+  conformance suite covers them.
+
 ## [0.4.4] - 2026-12-27
 
 ### Security

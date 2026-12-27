@@ -3,6 +3,7 @@
  */
 
 import type { DateTime } from './scalars.js';
+import type { Transaction } from './transaction.js';
 
 /**
  * Data-access purpose for consent decisions.
@@ -60,7 +61,18 @@ export interface ConsentRecord {
 export interface ConsentManager {
   checkConsent(subjectId: string, purpose: DataPurpose, requestor: string, tenantId?: string): Promise<ConsentDecision>;
   checkConsentBatch(subjectIds: string[], purpose: DataPurpose, requestor: string, tenantId?: string): Promise<Map<string, ConsentDecision>>;
-  recordConsent(subjectId: string, purpose: DataPurpose, decision: 'GRANT' | 'DENY', evidence?: string, tenantId?: string): Promise<void>;
+  /**
+   * With `txn`, the record is part of that transaction if the store shares its
+   * database: it is then rolled back with it, and needs no second connection.
+   */
+  recordConsent(
+    subjectId: string,
+    purpose: DataPurpose,
+    decision: 'GRANT' | 'DENY',
+    evidence?: string,
+    tenantId?: string,
+    txn?: Transaction,
+  ): Promise<void>;
   revokeConsent(subjectId: string, purpose: DataPurpose, reason: string, tenantId?: string): Promise<RevocationResult>;
   getConsentRecord(subjectId: string, tenantId?: string): Promise<ConsentRecord[]>;
 }

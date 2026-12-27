@@ -15,6 +15,7 @@ import type {
   ConsentRecord,
   DataPurpose,
   RevocationResult,
+  Transaction,
 } from "@openfoundry/spi";
 import { DataPurpose as DataPurposeEnum } from "@openfoundry/spi";
 
@@ -118,6 +119,7 @@ export class ConsentService implements ConsentManager {
     decision: "GRANT" | "DENY",
     evidence?: string,
     tenantId?: string,
+    txn?: Transaction,
   ): Promise<void> {
     return withSpan(tracer, "consent.record", {}, async () => {
       const record: ConsentRecord = {
@@ -127,7 +129,7 @@ export class ConsentService implements ConsentManager {
         grantedAt: new Date().toISOString(),
         evidence,
       };
-      await this.store.put(record, tenantId);
+      await this.store.put(record, tenantId, txn);
     });
   }
 

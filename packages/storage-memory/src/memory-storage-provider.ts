@@ -236,6 +236,23 @@ class MemoryTransaction implements Transaction {
     this._journal.push({ op: 'deleteLink', key: `${type}:${linkId}`, prev: clone(prev) });
   }
 
+  // Writes are applied eagerly, so the provider's own reads already see them.
+
+  async getObject(type: string, id: string): Promise<OntologyObject | null> {
+    this.assertOpen();
+    return this._provider.getObject(this._ctx, type, id);
+  }
+
+  async queryObjects(type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage> {
+    this.assertOpen();
+    return this._provider.queryObjects(this._ctx, type, filter, options);
+  }
+
+  async getLinks(objectId: string, linkType: string, direction: 'inbound' | 'outbound', options?: QueryOptions): Promise<LinkPage> {
+    this.assertOpen();
+    return this._provider.getLinks(this._ctx, objectId, linkType, direction, options);
+  }
+
   async commit(): Promise<void> {
     this.assertOpen();
     this._committed = true;
