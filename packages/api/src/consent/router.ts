@@ -40,8 +40,10 @@ export function assertConsentConfig(opts: {
   defaultPurpose: string;
   /** Whether the relationship exemption is enabled. */
   exemptionEnabled: boolean;
-  /** Action consent-subject types (env CONSENT_SUBJECT_TYPES). */
+  /** Consent-subject types (env CONSENT_SUBJECT_TYPES). */
   consentSubjectTypes?: readonly string[];
+  /** Object types the loaded packs declare. */
+  objectTypes?: readonly string[];
 }): void {
   // The default purpose enforced on reads/actions must be recordable, else those
   // checks demand a purpose no one can grant (router rejects out-of-vocab writes).
@@ -49,6 +51,17 @@ export function assertConsentConfig(opts: {
     throw new Error(
       `Invalid consent config: DEFAULT_CONSENT_PURPOSE='${opts.defaultPurpose}' is not in ` +
       `CONSENT_PURPOSES=[${opts.consentPurposes.join(', ')}]. Set DEFAULT_CONSENT_PURPOSE to one of them.`,
+    );
+  }
+  // Consent applies only to the subject types and to records that refer to them,
+  // so a misspelt type would leave its data ungated without a sign.
+  const unknown = opts.objectTypes
+    ? (opts.consentSubjectTypes ?? []).filter((t) => !opts.objectTypes!.includes(t))
+    : [];
+  if (unknown.length > 0) {
+    throw new Error(
+      `Invalid consent config: CONSENT_SUBJECT_TYPES names [${unknown.join(', ')}], which no loaded ` +
+      `domain pack declares as an object type.`,
     );
   }
   // The exemption resolves a single FGA subject-type prefix for bare ids; it

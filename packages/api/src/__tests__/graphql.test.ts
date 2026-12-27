@@ -821,12 +821,10 @@ describe('GraphQL API', () => {
       });
 
       deps.consentService = {
-        filterList: vi.fn().mockResolvedValue({
-          edges: [
-            { id: 'p-1', nhsNumber: 'NHS-p-1', name: 'Patient p-1', dateOfBirth: '1990-01-01', status: 'ACTIVE', triageCategory: null, _redactedFields: null, _consentRestricted: false },
-            { id: 'p-3', nhsNumber: 'NHS-p-3', name: 'Patient p-3', dateOfBirth: '1990-01-01', status: 'ACTIVE', triageCategory: null, _redactedFields: null, _consentRestricted: false },
-          ],
-          totalCount: 2,
+        // Everyone but p-2 consents.
+        filterList: vi.fn().mockImplementation(async (items: unknown[], subjectOf: (i: unknown) => string) => {
+          const edges = items.filter((i) => subjectOf(i) !== 'p-2');
+          return { edges, totalCount: edges.length };
         }),
         checkSingleObject: vi.fn(),
         guardAction: vi.fn(),
@@ -841,7 +839,7 @@ describe('GraphQL API', () => {
       const result = await Q(resolvers, 'patients')(null, { first: 10 }, ctx);
 
       expect(result.totalCount).toBe(2);
-      expect(result.edges).toHaveLength(2);
+      expect(result.edges.map((e: { node: { id: string } }) => e.node.id)).toEqual(['p-1', 'p-3']);
     });
   });
 

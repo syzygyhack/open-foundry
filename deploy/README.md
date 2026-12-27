@@ -452,10 +452,13 @@ effects → audit). These bite a production single-trust pilot specifically.
   `consent.consent_records` insert (decision enum is `"GRANT"`/`"DENY"`). The
   recordable purpose vocabulary is the open `DataPurpose` string type — default
   is the NHS preset, configurable via `CONSENT_PURPOSES` (Epic C); the exemption
-  purpose is `CONSENT_EXEMPTION_PURPOSE` (default `DIRECT_CARE`). Which object
-  type drives an action's consent check is `CONSENT_SUBJECT_TYPES` (default
-  `Patient`) — a non-NHS deployment sets e.g. `Customer` to consent-gate actions
-  on its own subject. This is an in-platform two-step flow (record consent →
+  purpose is `CONSENT_EXEMPTION_PURPOSE` (default `DIRECT_CARE`). The data
+  subjects are the types in `CONSENT_SUBJECT_TYPES` (default `Patient`; a
+  non-NHS deployment sets e.g. `Customer`). Consent is checked when one is read,
+  when a record with a field referring to one is read (`DischargeRecord.patient`),
+  and when one is an action's parameter. Other types, such as wards, need no
+  consent. The gateway logs the types covered at boot, and refuses to start if a
+  configured type is not declared by a loaded pack. This is an in-platform two-step flow (record consent →
   then admit).
 
 - **Link-derived ReBAC tuples are now emitted by the pipeline.** On a `createLink`

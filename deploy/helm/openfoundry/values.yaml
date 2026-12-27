@@ -139,8 +139,10 @@ governance:
   # Default purpose for access checks; must be within consentPurposes when that
   # is set. Empty → platform default (DIRECT_CARE).
   defaultConsentPurpose: ""
-  # Object types whose @param marks an action's consent subject. Empty → Patient
-  # (NHS). A non-NHS deployment sets its own, e.g. [Customer].
+  # Object types that are data subjects: consent is checked when one is read, when
+  # a record referring to one is read, and when one is an action's @param. Empty →
+  # Patient (NHS). A non-NHS deployment sets its own, e.g. [Customer]; each must be
+  # an object type in a loaded pack.
   consentSubjectTypes: []
   # Legitimate-relationship consent exemption (NHS s251 reference case).
   # Generic default OFF — enable + set purpose for an NHS deployment:

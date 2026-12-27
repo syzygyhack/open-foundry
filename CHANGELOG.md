@@ -36,6 +36,14 @@ are called out under **Breaking changes**.
   update checks only the fields it sets, so an old invalid value elsewhere on
   the object does not block it. A constraint that cannot be evaluated is logged
   and not enforced, as before.
+- **Consent applies only to data subjects.** It was checked on every object as
+  if each were a patient. With the direct-care exemption off (the Helm default)
+  every list was empty and single reads returned only the ID; with it on, a
+  nurse who could view a ward was refused it, because the check was made against
+  `patient:<ward id>`. Consent now covers the types in `CONSENT_SUBJECT_TYPES`
+  (default `Patient`) and records with a field that refers to one, such as
+  `DischargeRecord.patient`, where the patient's consent decides. Version
+  history over REST follows the same rule for each version.
 
 ### Breaking changes
 
@@ -46,6 +54,10 @@ are called out under **Breaking changes**.
   parameter. `deploy/README.md` has the table.
 - **Actions that store invalid values now fail.** Check manifests that write
   enum, constrained or `@unique` fields before upgrading.
+- **Set `CONSENT_SUBJECT_TYPES` if your data subjects are not `Patient`.** Types
+  it does not cover are now readable on authorization alone. The gateway logs
+  the covered types at boot, and refuses to start if a configured type is not
+  declared by a loaded pack.
 
 ## [0.4.3] - 2026-12-27
 

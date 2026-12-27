@@ -1992,7 +1992,7 @@ const STANDARD_DATA_PURPOSES = [
 ```
 
 The recordable vocabulary, the default purpose for access checks, and the object
-type(s) that act as an action's consent subject are all deployment policy
+type(s) that are data subjects are all deployment policy
 (`CONSENT_PURPOSES`, `DEFAULT_CONSENT_PURPOSE`, `CONSENT_SUBJECT_TYPES`); the
 defaults preserve the NHS preset and `Patient` subject.
 
@@ -2001,7 +2001,7 @@ defaults preserve the NHS preset and `Patient` subject.
 For read operations, the consent check runs **after** the ReBAC permission check and **before** the response is assembled:
 
 1. ReBAC check determines which objects the user can access.
-2. For each accessible object that represents a data subject (e.g., Patient), the consent manager checks whether the data subject has consented to the stated purpose.
+2. For each accessible object that represents a data subject (e.g., Patient), or that stores a reference to one in a field (e.g., `DischargeRecord.patient`), the consent manager checks whether the data subject has consented to the stated purpose. Objects of any other type have no data subject and are not subject to consent.
 3. If consent is denied, the object is either excluded from results (for list queries) or returned with all fields redacted except the identifier (for single-object queries), with `_consentRestricted: true`. This field is part of the generated schema (see Section 8.1.1).
 
 #### 7.3.2 Consent in the Action Pipeline

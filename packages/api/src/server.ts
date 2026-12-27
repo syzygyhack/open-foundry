@@ -58,7 +58,8 @@ import { InMemorySubscribableEventBus, SubscriptionManager } from './subscriptio
 import type { SubscribableEventBus } from './subscriptions/index.js';
 import { RedpandaEventBus } from './events/index.js';
 import type { ApiDependencies, ResolverContext } from './graphql/types.js';
-import { DEFAULT_CONSENT_PURPOSE } from './graphql/types.js';
+import { DEFAULT_CONSENT_PURPOSE, DEFAULT_CONSENT_SUBJECT_TYPES } from './graphql/types.js';
+import { consentReferenceFields } from './consent/subjects.js';
 import type { RestRequest } from './rest/types.js';
 import {
   parsePostgresUrl,
@@ -459,7 +460,7 @@ async function main(): Promise<void> {
   // CONSENT_PURPOSES=KYC,AML_MONITORING. Warn if the default purpose used for
   // read access checks is outside the configured vocabulary.
   const consentPurposes = parseRoles(process.env['CONSENT_PURPOSES']);
-  // Object types whose @param marks an action's consent subject (env
+  // Object types that are data subjects, whose reads and actions need consent (env
   // CONSENT_SUBJECT_TYPES). Unset → ['Patient'] (back-compat); a non-NHS
   // deployment sets its own subject type(s), e.g. Customer.
   const consentSubjectTypes = parseRoles(process.env['CONSENT_SUBJECT_TYPES']);
@@ -472,6 +473,7 @@ async function main(): Promise<void> {
     defaultPurpose: DEFAULT_CONSENT_PURPOSE,
     exemptionEnabled,
     consentSubjectTypes,
+    objectTypes: schema.objectTypes.map(o => o.name),
   });
 
   // Capability-gated facades. The FHIR (/fhir/*) and FDP/CDM (REST /api/v1/cdm/*
@@ -604,6 +606,13 @@ async function main(): Promise<void> {
     ...(exemptionSubjectType ? { subjectType: exemptionSubjectType } : {}),
   });
   logger.info(`Consent: relationship-exemption ${exemptionEnabled ? 'enabled' : 'disabled'}`);
+  {
+    const subjectTypes = consentSubjectTypes ?? DEFAULT_CONSENT_SUBJECT_TYPES;
+    const gated = schema.objectTypes
+      .filter(o => subjectTypes.includes(o.name) || consentReferenceFields(o, subjectTypes).length > 0)
+      .map(o => o.name);
+    logger.info(`Consent: applies to ${gated.length > 0 ? gated.join(', ') : 'no loaded object type'}`);
+  }
   if (storage instanceof PostgresStorageProvider) {
     logger.info('Consent: PostgreSQL (persistent)');
   } else {

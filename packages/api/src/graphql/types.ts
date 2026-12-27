@@ -58,8 +58,9 @@ export interface ApiDependencies {
    */
   consentPurposes?: readonly string[];
   /**
-   * Object types that act as an action's consent subject when present as a
-   * `@param` (env CONSENT_SUBJECT_TYPES). Absent → `['Patient']` (back-compat).
+   * Object types that are data subjects (env CONSENT_SUBJECT_TYPES): consent is
+   * checked when one is read, when a record that refers to one is read, and when
+   * one is an action's `@param`. Absent → `['Patient']` (back-compat).
    * A non-NHS deployment sets its own subject type(s), e.g. `Customer`.
    */
   consentSubjectTypes?: readonly string[];
@@ -152,8 +153,9 @@ export const DEFAULT_CONSENT_PURPOSE: DataPurpose =
   resolveDefaultConsentPurpose(process.env['DEFAULT_CONSENT_PURPOSE']);
 
 /**
- * Object types whose presence as an action `@param` marks the action's consent
- * subject (consent is checked for that object before the action runs). Default
+ * Object types that are data subjects. Consent is checked when one is read
+ * (see consent/subjects.ts), and before an action that has one as a `@param`
+ * runs. Default
  * `Patient` (the NHS subject); a deployment overrides via `deps.consentSubjectTypes`
  * (env CONSENT_SUBJECT_TYPES), e.g. `Customer` for an AML deployment.
  */

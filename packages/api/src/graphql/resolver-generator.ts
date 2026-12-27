@@ -16,7 +16,6 @@
  */
 
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, LinkDirective } from '@openfoundry/odl';
-import { DataPurpose } from '@openfoundry/spi';
 import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
@@ -25,6 +24,7 @@ import type { ApiDependencies, ResolverContext, PaginationArgs } from './types.j
 import { DEFAULT_CONSENT_PURPOSE, DEFAULT_CONSENT_SUBJECT_TYPES } from './types.js';
 import { resolvePagination, buildConnection, decodeCursor } from './pagination.js';
 import { paginateWithConsent } from '../consent-pagination.js';
+import { consentGateFor } from '../consent/subjects.js';
 import { createOpenFoundryError, wrapError } from './errors.js';
 import {
   createIdFilteredSubscription,
@@ -362,19 +362,10 @@ function generateLinkFieldResolvers(
           gqlObj = redacted.data as Record<string, unknown>;
           gqlObj._redactedFields = redacted._redactedFields.length > 0 ? redacted._redactedFields : null;
 
-          if (deps.consentService) {
-            const consentResult = await deps.consentService.checkSingleObject(
-              gqlObj,
-              targetId,
-              DEFAULT_CONSENT_PURPOSE as DataPurpose,
-              user.id,
-              requestContext.tenantId,
-            );
-            if (consentResult._consentRestricted) {
-              gqlObj._consentRestricted = true;
-              for (const f of targetObjectType.fields) {
-                if (!isPrimaryField(f)) gqlObj[f.name] = null;
-              }
+          if (await consentGateFor(targetObjectType, deps)?.isRestricted(target, user.id, requestContext.tenantId)) {
+            gqlObj._consentRestricted = true;
+            for (const f of targetObjectType.fields) {
+              if (!isPrimaryField(f)) gqlObj[f.name] = null;
             }
           }
 
@@ -515,21 +506,12 @@ function generateQueryResolvers(
       gqlObj._redactedFields = redacted._redactedFields.length > 0 ? redacted._redactedFields : null;
 
       // e. Consent filtering (single object)
-      if (deps.consentService) {
-        const consentResult = await deps.consentService.checkSingleObject(
-          gqlObj,
-          args.id,
-          DEFAULT_CONSENT_PURPOSE as DataPurpose,
-          user.id,
-          requestContext.tenantId,
-        );
-        if (consentResult._consentRestricted) {
-          gqlObj._consentRestricted = true;
-          // Redact all non-primary fields for consent-restricted objects
-          for (const field of obj.fields) {
-            if (!isPrimaryField(field)) {
-              gqlObj[field.name] = null;
-            }
+      if (await consentGateFor(obj, deps)?.isRestricted(result, user.id, requestContext.tenantId)) {
+        gqlObj._consentRestricted = true;
+        // Redact all non-primary fields for consent-restricted objects
+        for (const field of obj.fields) {
+          if (!isPrimaryField(field)) {
+            gqlObj[field.name] = null;
           }
         }
       }
@@ -633,14 +615,11 @@ function generateQueryResolvers(
       let items: Record<string, unknown>[];
       let totalCount: number;
 
-      if (deps.consentService) {
+      const consent = consentGateFor(obj, deps);
+      if (consent) {
         // Consent removes records, so filter BEFORE slicing the page (see
         // consent-pagination.ts) — DB-pagination then consent drops drifts
         // totalCount/hasNextPage and can hide later pages.
-        const getPrimaryId = (item: Record<string, unknown>) => {
-          const primaryField = obj.fields.find(f => isPrimaryField(f));
-          return String(item[primaryField?.name ?? 'id'] ?? '');
-        };
         const result = await paginateWithConsent<OntologyObject, Record<string, unknown>>(
           offset,
           limit,
@@ -650,13 +629,7 @@ function generateQueryResolvers(
             );
             return { items: scan.items, total: scan.totalCount };
           },
-          async (raw) => {
-            const consentResult = await deps.consentService!.filterList(
-              mapAndRedact(raw), getPrimaryId, DEFAULT_CONSENT_PURPOSE as DataPurpose,
-              user.id, requestContext.tenantId,
-            );
-            return consentResult.edges as Record<string, unknown>[];
-          },
+          async (raw) => mapAndRedact(await consent.filter(raw, user.id, requestContext.tenantId)),
         );
         items = result.items;
         // Nudge totalCount so buildConnection's hasNextPage matches the helper
@@ -915,11 +888,8 @@ function generateSearchResolver(
       let totalCount: number;
       let hasNextPage: boolean;
 
-      if (deps.consentService) {
-        const getPrimaryId = (hit: ShapedHit) => {
-          const primaryField = obj.fields.find(f => isPrimaryField(f));
-          return String(hit.node[primaryField?.name ?? 'id'] ?? '');
-        };
+      const consent = consentGateFor(obj, deps);
+      if (consent) {
         const result = await paginateWithConsent<Hit, ShapedHit>(
           offset,
           limit,
@@ -928,11 +898,10 @@ function generateSearchResolver(
             return { items: r.hits as Hit[], total: r.totalCount };
           },
           async (rawHits) => {
-            const consentResult = await deps.consentService!.filterList(
-              mapHits(rawHits), getPrimaryId, DEFAULT_CONSENT_PURPOSE as DataPurpose,
-              user.id, requestContext.tenantId,
-            );
-            return consentResult.edges as ShapedHit[];
+            const visible = new Set(await consent.filter(
+              rawHits.map((hit) => hit.object), user.id, requestContext.tenantId,
+            ));
+            return mapHits(rawHits.filter((hit) => visible.has(hit.object)));
           },
         );
         hits = result.items;

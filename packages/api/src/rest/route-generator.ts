@@ -16,7 +16,6 @@
  */
 
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
-import { DataPurpose } from '@openfoundry/spi';
 import type { OntologyObject, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ObjectSetDefinition } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
@@ -35,6 +34,7 @@ import {
   visibleSearchFields,
 } from '../utils.js';
 import { paginateWithConsent } from '../consent-pagination.js';
+import { consentGateFor } from '../consent/subjects.js';
 
 // ─── Helpers ───
 
@@ -344,14 +344,11 @@ function generateListRoute(
         let totalCount: number;
         let hasNextPage: boolean;
 
-        if (deps.consentService) {
+        const consent = consentGateFor(obj, deps);
+        if (consent) {
           // Consent removes records, so it must be applied BEFORE slicing the
           // page (see consent-pagination.ts) — DB-level pagination then consent
           // drops drift totalCount/hasNextPage and can hide later pages.
-          const getPrimaryId = (item: Record<string, unknown>) => {
-            const primaryField = obj.fields.find(f => isPrimaryField(f));
-            return String(item[primaryField?.name ?? 'id'] ?? '');
-          };
           const result = await paginateWithConsent<OntologyObject, Record<string, unknown>>(
             offset,
             limit,
@@ -361,13 +358,7 @@ function generateListRoute(
               );
               return { items: scan.items, total: scan.totalCount };
             },
-            async (raw) => {
-              const consentResult = await deps.consentService!.filterList(
-                mapAndRedact(raw), getPrimaryId, DEFAULT_CONSENT_PURPOSE as DataPurpose,
-                user.id, requestContext.tenantId,
-              );
-              return consentResult.edges as Record<string, unknown>[];
-            },
+            async (raw) => mapAndRedact(await consent.filter(raw, user.id, requestContext.tenantId)),
           );
           items = result.items;
           totalCount = result.totalCount;
@@ -464,20 +455,11 @@ function generateGetByIdRoute(
         restObj._redactedFields = redacted._redactedFields.length > 0 ? redacted._redactedFields : null;
 
         // Consent filtering
-        if (deps.consentService) {
-          const consentResult = await deps.consentService.checkSingleObject(
-            restObj,
-            id,
-            DEFAULT_CONSENT_PURPOSE as DataPurpose,
-            user.id,
-            requestContext.tenantId,
-          );
-          if (consentResult._consentRestricted) {
-            restObj._consentRestricted = true;
-            for (const field of obj.fields) {
-              if (!isPrimaryField(field)) {
-                restObj[field.name] = null;
-              }
+        if (await consentGateFor(obj, deps)?.isRestricted(result, user.id, requestContext.tenantId)) {
+          restObj._consentRestricted = true;
+          for (const field of obj.fields) {
+            if (!isPrimaryField(field)) {
+              restObj[field.name] = null;
             }
           }
         }
@@ -627,39 +609,27 @@ function generateHistoryRoute(
           }
         }
 
+        // Consent, per version: a record's subject may differ between versions.
+        const visible = await consentGateFor(obj, deps)
+          ?.filter(versions, user.id, requestContext.tenantId) ?? versions;
+
         // Field-level redaction on each version, preserving version metadata
         const redacted = deps.authorizationService.redactFieldsBatch(
           user.id,
           user.roles,
           typeName,
-          versions.map((item: OntologyObject) => objectToRest(item, obj)),
+          visible.map((item: OntologyObject) => objectToRest(item, obj)),
         );
 
-        let items = redacted.map((r: RedactionResult<Record<string, unknown>>, i: number) => {
+        const items = redacted.map((r: RedactionResult<Record<string, unknown>>, i: number) => {
           const data = r.data as Record<string, unknown>;
           // Preserve version metadata for history entries
-          data._version = versions[i]?._version;
-          data._updatedAt = versions[i]?._updatedAt;
+          data._version = visible[i]?._version;
+          data._updatedAt = visible[i]?._updatedAt;
           data._redactedFields = r._redactedFields.length > 0 ? r._redactedFields : null;
           data._consentRestricted = false;
           return data;
         });
-
-        // Consent filtering
-        if (deps.consentService) {
-          const getPrimaryId = (item: Record<string, unknown>) => {
-            const primaryField = obj.fields.find(f => isPrimaryField(f));
-            return String(item[primaryField?.name ?? 'id'] ?? '');
-          };
-          const consentResult = await deps.consentService.filterList(
-            items,
-            getPrimaryId,
-            DEFAULT_CONSENT_PURPOSE as DataPurpose,
-            user.id,
-            requestContext.tenantId,
-          );
-          items = consentResult.edges;
-        }
 
         return {
           status: 200,
@@ -858,11 +828,8 @@ function generateSearchRoute(
         let totalCount: number;
         let hasNextPage: boolean;
 
-        if (deps.consentService) {
-          const getPrimaryId = (hit: ShapedHit) => {
-            const primaryField = obj.fields.find(f => isPrimaryField(f));
-            return String(hit.node[primaryField?.name ?? 'id'] ?? '');
-          };
+        const consent = consentGateFor(obj, deps);
+        if (consent) {
           const result = await paginateWithConsent<Hit, ShapedHit>(
             offset,
             limit,
@@ -871,11 +838,10 @@ function generateSearchRoute(
               return { items: r.hits as Hit[], total: r.totalCount };
             },
             async (rawHits) => {
-              const consentResult = await deps.consentService!.filterList(
-                mapHits(rawHits), getPrimaryId, DEFAULT_CONSENT_PURPOSE as DataPurpose,
-                user.id, requestContext.tenantId,
-              );
-              return consentResult.edges as ShapedHit[];
+              const visible = new Set(await consent.filter(
+                rawHits.map((hit) => hit.object), user.id, requestContext.tenantId,
+              ));
+              return mapHits(rawHits.filter((hit) => visible.has(hit.object)));
             },
           );
           hits = result.items;
@@ -1254,11 +1220,8 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
           let totalCount: number;
           let hasNextPage: boolean;
 
-          if (deps.consentService) {
-            const getPrimaryId = (item: Record<string, unknown>) => {
-              const primaryField = obj.fields.find(f => isPrimaryField(f));
-              return String(item[primaryField?.name ?? 'id'] ?? '');
-            };
+          const consent = consentGateFor(obj, deps);
+          if (consent) {
             const result = await paginateWithConsent<OntologyObject, Record<string, unknown>>(
               offset,
               limit,
@@ -1268,13 +1231,7 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
                 );
                 return { items: scan.items, total: scan.totalCount };
               },
-              async (raw) => {
-                const consentResult = await deps.consentService!.filterList(
-                  mapAndRedact(raw), getPrimaryId, DEFAULT_CONSENT_PURPOSE as DataPurpose,
-                  user.id, ctx.requestContext.tenantId,
-                );
-                return consentResult.edges as Record<string, unknown>[];
-              },
+              async (raw) => mapAndRedact(await consent.filter(raw, user.id, ctx.requestContext.tenantId)),
             );
             items = result.items;
             totalCount = result.totalCount;
