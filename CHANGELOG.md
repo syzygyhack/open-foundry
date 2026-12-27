@@ -10,6 +10,8 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-27
+
 ### Security
 
 - **axios 1.23.0** (#100). The scheduled scan found axios 1.20.0
@@ -908,7 +910,8 @@ in-memory providers, ontology engine, action framework, security layer
 (OIDC/OpenFGA/consent/audit), sync engine, GraphQL/REST/FHIR APIs, Helm chart,
 and the NHS Acute, AML, and Supply Chain domain packs.
 
-[Unreleased]: https://github.com/syzygyhack/open-foundry/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/syzygyhack/open-foundry/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/syzygyhack/open-foundry/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/syzygyhack/open-foundry/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/syzygyhack/open-foundry/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/syzygyhack/open-foundry/compare/v0.3.0...v0.4.0
