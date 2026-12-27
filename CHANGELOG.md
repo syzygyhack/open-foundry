@@ -12,6 +12,13 @@ are called out under **Breaking changes**.
 
 ### Security
 
+- **axios 1.23.0** (#100). The scheduled scan found axios 1.20.0
+  (CVE-2026-139876, HIGH, fixed in 1.21.0) in the five Node images, and
+  Dependabot reported CVE-2026-144616 (medium, fixed in 1.22.0). axios comes
+  in only through the OpenFGA SDK. The HIGH is not reachable here: it needs
+  axios's fetch adapter and a caller-supplied abort signal, and the SDK uses
+  the default HTTP adapter and passes no signal. The version was held back by
+  this repository's own `axios` override, which is now `^1.22.0`.
 - **Service images upgrade every Alpine package at build time** (#96). The
   five Node service images (api-gateway, ontology-engine, action-executor,
   security-service, sync-engine) upgraded only `libcrypto3` and `libssl3`
