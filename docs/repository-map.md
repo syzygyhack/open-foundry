@@ -20,9 +20,9 @@ The monorepo is organised across four workspace roots:
 | `@openfoundry/security` | OIDC auth, OpenFGA ReBAC, consent manager, audit trail |
 | `@openfoundry/storage-memory` | In-memory SPI implementation (tests and development) |
 | `@openfoundry/storage-postgres` | PostgreSQL 17 + Apache AGE SPI implementation |
-| `@openfoundry/sync` | JDBC connectors, Debezium CDC, overlay mode, conflict resolution |
+| `@openfoundry/sync` | JDBC connectors, Debezium CDC, overlay mode, conflict resolution (a library; no service runs it yet) |
 | `@openfoundry/observability` | OpenTelemetry traces, metrics, and structured logging |
-| `@openfoundry/sdk` | Auto-generated TypeScript client SDK |
+| `@openfoundry/sdk` | Generated TypeScript types; client calls are not implemented yet |
 | `cel-evaluator` | Go gRPC sidecar for CEL expression evaluation |
 
 ### Domain Packs (`domain-packs/`)

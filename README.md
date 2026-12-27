@@ -132,9 +132,8 @@ GraphQL playground at `http://localhost:4000/graphql`, REST at
 - **Relationship-based authorization.** OpenFGA models derived from your schema,
   checked per object; field-level redaction driven by per-role field policies.
 - **History, audit and provenance.** Version history and temporal queries on
-  every object; an append-only audit record for every governed action.
-- **Connect existing systems.** JDBC connectors and Debezium CDC, with overlay
-  mode, conflict resolution and reconciliation.
+  every object; an audit record for every completed action and every
+  authorization or consent refusal.
 - **Swap the storage.** Everything persists through a storage SPI; PostgreSQL +
   Apache AGE for production, in-memory for tests, both pass the same
   conformance suite in CI (any divergence still open would be declared in
@@ -153,14 +152,14 @@ in each package is in the [repository map](docs/repository-map.md).
 ```
 +---------------------------------------------------------+
 |                    Query & API Layer                    |
-|              (GraphQL, REST, FHIR R4, SDKs)             |
+|                (GraphQL, REST, FHIR R4)                 |
 +---------------------------------------------------------+
 |                    Action Framework                     |
 |        (action types, CEL execution, side-effects)      |
 +------------------------+--------------------------------+
 |   Security Layer       |        Sync Engine             |
-|  (OpenFGA ReBAC,       |  (JDBC connectors, Debezium    |
-|   consent, audit)      |   CDC, conflict resolution)    |
+|  (OpenFGA ReBAC,       |  (connector library; not yet   |
+|   consent, audit)      |   run by any service)          |
 +------------------------+--------------------------------+
 |                    Ontology Engine                      |
 |    (schema registry, object store, relationship index)  |
@@ -212,7 +211,9 @@ Two things worth knowing before you rely on the defaults:
   `permissions/field-permissions.yaml` lists it — after which every unlisted
   field is hidden, link fields included.
 - **Audit covers governed actions**, plus relationship grants and consent
-  records. Bootstrap seeds run outside that pipeline and are not audited.
+  records. Bootstrap seeds run outside that pipeline and are not audited. The
+  record is written just after the action commits, so if the audit store is
+  down at that moment the action stands and the gap appears only in the log.
 
 Supply chain: releases carry a CycloneDX SBOM and a build provenance
 attestation; GitHub Actions are pinned to commit SHAs; CI fails on
@@ -240,6 +241,9 @@ while pre-1.0. See [installing a released version](deploy/README.md#installing-a
 
 | Item | Description |
 |------|-------------|
+| Data sync | The connector library (JDBC, Debezium CDC, overlay, conflict resolution) exists, but no service runs it yet: the `sync-engine` container only answers health checks |
+| Client SDK | The generator emits TypeScript types; the client's calls are not implemented |
+| Transactional audit | Write the audit record in the action's own transaction |
 | Backup and restore | `BackupCapability` is specified but not yet implemented by a storage provider |
 | Performance baselines | Published benchmarks and a regression gate |
 | Schema registry persistence | PostgreSQL-backed registry shipped; git-backed storage pending |

@@ -45,6 +45,14 @@ are called out under **Breaking changes**.
   `DischargeRecord.patient`, where the patient's consent decides. Version
   history over REST follows the same rule for each version.
 
+### Documentation
+
+- **The README no longer promises what does not work yet.** No service runs the
+  sync connectors, and the generated SDK's client calls are not implemented;
+  both moved to the roadmap. It also says that audit records are written after
+  the action commits, and no longer calls them append-only, which the database
+  does not enforce.
+
 ### Breaking changes
 
 - **Grant `viewer` on the objects your actions refer to.** In the NHS pack,
