@@ -266,7 +266,8 @@ relation the runtime checks — the generated `viewer`/`editor` are *not* merged
 | Relation | Required on | Checked by |
 |----------|-------------|------------|
 | `viewer` | **every ObjectType** | every read — `check` for a single object, `listObjects` for lists |
-| `can_<verb>` | each ActionType's target type | the action pipeline before the action runs |
+| `viewer` | every ObjectType passed to an action after the first | the action pipeline before the action runs |
+| `can_<verb>` | each ActionType's target type (its first object `@param`) | the action pipeline before the action runs |
 
 Omitting `viewer` does not restrict access — it **breaks reads entirely**. OpenFGA
 rejects a check against an undefined relation with a `400 validation_error`, which

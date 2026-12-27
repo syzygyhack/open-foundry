@@ -10,6 +10,28 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+### Security
+
+- **An action now checks every object passed to it, not only the first.** An
+  action's permission (`can_<verb>`) is defined on its first object parameter,
+  and the others were never checked. A caller allowed to submit one report
+  could name any case as `SubmitReport`'s second parameter and close it. The
+  caller must now also be a `viewer` of every other object given. This can
+  refuse calls that used to work: see **Breaking changes**.
+- **An object parameter must be an ID.** A caller could send a made-up object
+  instead (`{"_type": "Account", "_id": "..."}`), and the action used it as it
+  was: its fields decided what the preconditions saw, and its type and ID
+  decided which stored object was written. Anything but an ID, or a list of IDs
+  for a list parameter, now fails with `INVALID_PARAM`.
+
+### Breaking changes
+
+- **Grant `viewer` on the objects your actions refer to.** In the NHS pack,
+  `AdmitPatient` needs it on the ward, the consultant and the bed, and
+  `TransferWard` on the destination ward and bed. Staff who move patients to
+  wards they are not assigned to need a grant there. A refusal names the
+  parameter. `deploy/README.md` has the table.
+
 ## [0.4.3] - 2026-12-27
 
 ### Security

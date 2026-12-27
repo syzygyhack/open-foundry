@@ -167,7 +167,7 @@ export class ActionExecutor {
     // ------------------------------------------------------------------
     // Step 1: VALIDATE — schema validation of params
     // ------------------------------------------------------------------
-    const validationErrors = this.validateParams(actionTypeDef, params);
+    const validationErrors = this.validateParams(actionTypeDef, params, schema);
     if (validationErrors.length > 0) {
       return failResult(actionId, validationErrors);
     }
@@ -472,6 +472,7 @@ export class ActionExecutor {
   private validateParams(
     actionTypeDef: ActionType | undefined,
     params: Record<string, unknown>,
+    schema: ParsedSchema,
   ): ActionError[] {
     if (!actionTypeDef) {
       // If no schema definition, skip validation (structural-only mode)
@@ -487,6 +488,25 @@ export class ActionExecutor {
         errors.push({
           code: 'MISSING_REQUIRED_PARAM',
           message: `Required parameter "${field.name}" is missing`,
+          path: `params.${field.name}`,
+        });
+        continue;
+      }
+
+      // An object parameter is an ID, looked up in storage. Anything else is
+      // refused here: a caller-supplied object used to go into the context as
+      // it was, so its made-up `_type`, `_id` and fields decided what the
+      // preconditions saw and which stored object the effects wrote.
+      const value = params[field.name];
+      if (value === undefined || value === null) continue;
+      if (!schema.objectTypes.some((ot) => ot.name === field.type.name)) continue;
+      const isId = (v: unknown): boolean => typeof v === 'string';
+      if (field.type.isList ? !(Array.isArray(value) && value.every(isId)) : !isId(value)) {
+        errors.push({
+          code: 'INVALID_PARAM',
+          message: field.type.isList
+            ? `Parameter "${field.name}" must be a list of ${field.type.name} IDs`
+            : `Parameter "${field.name}" must be the ID of a ${field.type.name}`,
           path: `params.${field.name}`,
         });
       }

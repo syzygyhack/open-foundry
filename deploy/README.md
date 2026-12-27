@@ -360,6 +360,19 @@ Action authorization (`packages/api/src/config.ts`, `createSecurityLayer`) check
 roles. Per the NHS model, relations like `patient.can_discharge` resolve from
 direct `[user]` relations on the patient object (`clinician`, `nurse_in_charge`).
 
+The target is the action's **first** object parameter. The caller must also be a
+`viewer` of **every other object** passed in. For the NHS pack:
+
+| Action | `can_<verb>` on | `viewer` on |
+|---|---|---|
+| `AdmitPatient` | patient | ward, consultant, and bed if given |
+| `TransferWard` | patient | destination ward, and bed if given |
+
+`ward.viewer` comes from `assigned`, `bed.viewer` from the bed's ward, and
+`consultant.viewer` is a direct `[user]` grant. A clinician who transfers
+patients to a ward they are not assigned to needs a grant there first. Denials
+name the parameter: `not authorized to use the ward given as "toWard"`.
+
 **Footgun (mitigated in v0.2.0 — A1):** a freshly created object has no care-team
 tuples, so `can_admit` / `can_discharge` / `can_transfer` are checked *before any
 tuple exists* → denied for everyone. v0.2.0 adds a **governed tuple-write API**
@@ -408,7 +421,8 @@ curl -X POST http://localhost:4000/api/v1/actions/AdmitPatient \
   -d '{"patient":"<patient-id>","ward":"<ward-id>"}'
 
 # 3. A 200 returns { success, data, warnings? }; a 403 usually means the
-#    required can_<verb> tuple is missing (see "Authorization Tuples" above).
+#    required can_<verb> tuple, or `viewer` on another object passed in, is
+#    missing (see "Authorization Tuples" above).
 ```
 
 ## Action Pipeline Footguns (end-to-end)

@@ -9,8 +9,11 @@ import type { PostgresStorageConfig } from '@openfoundry/storage-postgres';
 import type { OpenFgaClientInterface, OidcAuthenticator } from '@openfoundry/security';
 import { AuthenticationError, AuthorizationService } from '@openfoundry/security';
 import type { SecurityLayer } from '@openfoundry/actions';
+import { actionPermissionRelation } from '@openfoundry/odl';
+import type { ParsedSchema } from '@openfoundry/odl';
 import type { Request } from 'express';
 import type { AuthenticatedUserInfo } from './graphql/types.js';
+import { toSnakeCase } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Postgres URL parsing
@@ -69,6 +72,53 @@ export interface ActionAuthzMapping {
   objectType: string;
   /** Action parameter name that holds the object ID (e.g., 'patient') */
   objectIdParam: string;
+  /**
+   * Every other object parameter. The caller must be a `viewer` of each object
+   * passed in one: the action reads it, and may write it.
+   */
+  otherObjects?: ReadonlyArray<{ param: string; objectType: string }>;
+}
+
+
+/**
+ * The authorization check each action needs, from its object parameters: its
+ * own permission on the first, `viewer` on the rest.
+ */
+export function deriveActionAuthzMappings(
+  schema: ParsedSchema,
+): Map<string, ActionAuthzMapping> {
+  const mappings = new Map<string, ActionAuthzMapping>();
+  const objectTypeNames = new Set(schema.objectTypes.map(o => o.name));
+
+  // Relation names come from @openfoundry/odl so the runtime checks exactly what
+  // the generated model declares. Deriving them independently here is what let
+  // the two drift (the generator strips words matching ObjectType names, so
+  // adding a `Transfer` ObjectType silently renamed TransferWard's relation from
+  // can_transfer to can_transfer_ward while this checked can_transfer).
+  const objectTypeNamesForPerm = new Set(schema.objectTypes.map(o => o.name));
+  for (const action of schema.actionTypes) {
+    const relation = actionPermissionRelation(action, objectTypeNamesForPerm);
+
+    // Find first @param field that references an ObjectType (the authorization target)
+    const paramFields = action.fields.filter(f =>
+      f.directives.some(d => d.kind === 'param'),
+    );
+    const objectParams = paramFields.filter(f => objectTypeNames.has(f.type.name));
+    const objectParam = objectParams[0];
+    if (!objectParam) continue;
+
+    mappings.set(action.name, {
+      relation,
+      objectType: toSnakeCase(objectParam.type.name),
+      objectIdParam: objectParam.name,
+      otherObjects: objectParams.slice(1).map(f => ({
+        param: f.name,
+        objectType: toSnakeCase(f.type.name),
+      })),
+    });
+  }
+
+  return mappings;
 }
 
 export function createSecurityLayer(
@@ -90,7 +140,26 @@ export function createSecurityLayer(
           mapping.relation,
           `${mapping.objectType}:${objectId}`,
         );
-        return { allowed };
+        if (!allowed) return { allowed: false };
+
+        // The action's own permission is defined on the first object only. The
+        // others used to be unchecked, so a caller could name any object there
+        // and have the action read or change it.
+        for (const { param, objectType } of mapping.otherObjects ?? []) {
+          const value = params?.[param];
+          if (value === undefined || value === null || value === '') continue;
+          for (const id of Array.isArray(value) ? value : [value]) {
+            const visible = typeof id === 'string'
+              && await authz.check(`user:${actor.id}`, 'viewer', `${objectType}:${id}`);
+            if (!visible) {
+              return {
+                allowed: false,
+                reason: `Actor ${actor.id} is not authorized to use the ${objectType} given as "${param}"`,
+              };
+            }
+          }
+        }
+        return { allowed: true };
       }
       // Unmapped actions have no ObjectType @param to ReBAC-authorize against
       // (e.g. creation actions like RegisterPatient). Authorization for these is

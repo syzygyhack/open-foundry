@@ -225,7 +225,10 @@ declare must re-declare every relation the runtime checks:
 - **`viewer`** — checked on every read. Omitting it does not restrict access, it
   *breaks reads entirely*: OpenFGA rejects a check against an undefined relation,
   and in production the gateway refuses to start rather than run without it.
-- **`can_<verb>`** — the relation each action targeting that type checks.
+- **`can_<verb>`** — the relation each action targeting that type checks. The
+  target is the action's first object parameter; the caller must also be a
+  `viewer` of every other object passed in, so borrowing a book needs
+  `can_borrow` on the book and `viewer` on the member.
 
 `permissions/library-roles.fga`:
 

@@ -14,7 +14,9 @@
  *   - the authenticated clinician then lists patients and CANNOT see the
  *     patient it just created (no `viewer` tuple — patient is not admitted),
  *     and a direct read of it is 403 (proves the OpenFGA listObjects/check
- *     filter, vs dev allow-all which would return it).
+ *     filter, vs dev allow-all which would return it);
+ *   - an action is refused until the caller is a `viewer` of every object
+ *     passed to it, not only allowed to act on the first.
  *
  * Production prerequisites the harness wires up in beforeAll:
  *   1. bring up Keycloak (realm `openfoundry` auto-imported with users
@@ -297,5 +299,57 @@ describeMaybe('security enforcement (production mode)', () => {
     // just-written tuple — so a "ward now appears in the list" assertion would be
     // flaky here. The 403 → 200 single-read flip already proves the grant took
     // effect under real enforcement.
+  });
+
+  it('refuses AdmitPatient until the caller may view the ward and consultant it names', async () => {
+    const scalar = (sql: string) => psqlScalar([BASE], sql);
+    const wardId = scalar(
+      `SELECT _id FROM public.ward WHERE _tenant_id = 'default' AND _id <> '${seededWardId}' LIMIT 1`,
+    );
+    const consultantId = scalar(
+      "SELECT _id FROM public.consultant WHERE _tenant_id = 'default' LIMIT 1",
+    );
+    expect(wardId).toBeTruthy();
+    expect(consultantId).toBeTruthy();
+
+    const asAdmin = async (url: string, body: Record<string, unknown>) => {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...auth(adminToken) },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+    };
+    const grant = (relation: string, objectType: string, objectId: string) =>
+      asAdmin(RELATIONSHIPS_URL, { user: drSub, relation, objectType, objectId });
+    const admit = async () => {
+      const res = await fetch(`${CONFIG.restBaseUrl}/actions/AdmitPatient`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...auth(drToken) },
+        body: JSON.stringify({ patient: createdPatientId, ward: wardId, consultant: consultantId }),
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as {
+        data: { success: boolean; errors: { code: string; message: string }[] | null };
+      }).data;
+    };
+
+    // The clinician may admit this patient, who consents: only the other
+    // objects can be the reason for a refusal.
+    await grant('clinician', 'patient', createdPatientId);
+    await asAdmin(`${CONFIG.restBaseUrl}/consent`, { subject: createdPatientId });
+
+    const noWard = await admit();
+    expect(noWard.success).toBe(false);
+    expect(noWard.errors![0]).toMatchObject({ code: 'AUTHORIZATION_DENIED' });
+    expect(noWard.errors![0]!.message).toContain('"ward"');
+
+    await grant('assigned', 'ward', wardId);
+    const noConsultant = await admit();
+    expect(noConsultant.success).toBe(false);
+    expect(noConsultant.errors![0]!.message).toContain('"consultant"');
+
+    await grant('viewer', 'consultant', consultantId);
+    expect(await admit()).toMatchObject({ success: true, errors: null });
   });
 });
