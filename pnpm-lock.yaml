@@ -110,6 +110,9 @@ importers:
       '@grpc/proto-loader':
         specifier: ^0.8.1
         version: 0.8.1
+      '@openfoundry/engine':
+        specifier: workspace:*
+        version: link:../engine
       '@openfoundry/observability':
         specifier: workspace:*
         version: link:../observability

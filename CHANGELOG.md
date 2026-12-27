@@ -24,6 +24,19 @@ are called out under **Breaking changes**.
   decided which stored object was written. Anything but an ID, or a list of IDs
   for a list parameter, now fails with `INVALID_PARAM`.
 
+### Fixed
+
+- **Actions validate what they write.** Validation (types, required fields,
+  enums, `@constraint`, `@immutable`, `@unique`) ran only in the engine's object
+  manager, which actions bypass, so `OpenCase` stored `priority: "BANANA"` and
+  `FileReport` stored a negative amount in a field declared `value > 0`. Every
+  create, update and link effect is now validated inside the transaction, and a
+  failure rolls the action back with `VALIDATION_ERROR` and the field's path.
+  Constraints too complex for the engine are evaluated by the CEL service. An
+  update checks only the fields it sets, so an old invalid value elsewhere on
+  the object does not block it. A constraint that cannot be evaluated is logged
+  and not enforced, as before.
+
 ### Breaking changes
 
 - **Grant `viewer` on the objects your actions refer to.** In the NHS pack,
@@ -31,6 +44,8 @@ are called out under **Breaking changes**.
   `TransferWard` on the destination ward and bed. Staff who move patients to
   wards they are not assigned to need a grant there. A refusal names the
   parameter. `deploy/README.md` has the table.
+- **Actions that store invalid values now fail.** Check manifests that write
+  enum, constrained or `@unique` fields before upgrading.
 
 ## [0.4.3] - 2026-12-27
 

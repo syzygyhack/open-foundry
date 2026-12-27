@@ -8,6 +8,8 @@
  * CEL expressions are evaluated against a context captured before the first
  * effect. Created objects are injected back into this context so subsequent
  * effects can reference them (e.g. createObject → createLink).
+ * Every effect is validated against the schema before it is written (types,
+ * required fields, enums, @constraint, @immutable, @unique).
  * If any effect fails, the transaction is rolled back.
  */
 
@@ -21,6 +23,8 @@ import type {
 } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
+import { validateLinkProperties, validateObjectProperties } from '@openfoundry/engine';
+import type { ValidationFailure } from '@openfoundry/engine';
 import type {
   ActionManifest,
   ActionEffect,
@@ -126,6 +130,13 @@ function stripSystemFields(obj: Record<string, unknown>): Record<string, unknown
     }
   }
   return result;
+}
+
+/** An effect whose values the schema does not allow. */
+class EffectValidationError extends Error {
+  constructor(readonly target: string, readonly failures: ValidationFailure[]) {
+    super(failures.map((f) => f.message).join('; '));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -291,6 +302,13 @@ export class ActionExecutor {
       await txn.commit();
     } catch (err) {
       await txn.rollback();
+      if (err instanceof EffectValidationError) {
+        return failResult(actionId, err.failures.map((f) => ({
+          code: 'VALIDATION_ERROR',
+          message: f.message,
+          path: f.field ? `${err.target}.${f.field}` : err.target,
+        })));
+      }
       return failResult(actionId, [
         {
           code: 'EFFECT_EXECUTION_ERROR',
@@ -674,7 +692,7 @@ export class ActionExecutor {
         await this.executeDeleteLink(effect, context, txn, reqCtx, affectedObjects, beforeStates, schema);
         break;
       case 'createObject':
-        await this.executeCreateObject(effect, context, txn, affectedObjects, afterStates);
+        await this.executeCreateObject(effect, context, txn, reqCtx, schema, affectedObjects, afterStates);
         break;
       case 'recordConsent':
         await this.executeRecordConsent(effect, context, reqCtx);
@@ -748,6 +766,18 @@ export class ActionExecutor {
       beforeStates.set(beforeKey, { ...target });
     }
 
+    // Validate against the object as this action has left it so far: an earlier
+    // effect may have updated it, and `target` was read before the first one.
+    if (schema) {
+      const current = { ...target, ...afterStates.get(beforeKey) };
+      const merged = { ...stripSystemFields(current), ...properties };
+      const { failures } = await validateObjectProperties(
+        schema, target._type, merged, reqCtx, this.config.storage,
+        target._id, new Set(Object.keys(properties)),
+      );
+      await this.assertValid(effect.target, failures, merged);
+    }
+
     const updated = await txn.updateObject(target._type, target._id, properties);
 
     afterStates.set(beforeKey, { ...updated });
@@ -785,6 +815,9 @@ export class ActionExecutor {
         properties[key] = this.resolveExpression(expr, context);
       }
     }
+
+    const { failures } = validateLinkProperties(schema, effect.linkType, properties);
+    await this.assertValid(effect.linkType, failures, properties);
 
     const link = await txn.createLink(effect.linkType, fromObj._id, toObj._id, properties);
 
@@ -843,6 +876,8 @@ export class ActionExecutor {
     effect: CreateObjectEffect,
     context: Record<string, unknown>,
     txn: Transaction,
+    reqCtx: RequestContext,
+    schema: ParsedSchema,
     affectedObjects: AffectedObject[],
     afterStates: Map<string, Record<string, unknown>>,
   ): Promise<void> {
@@ -851,6 +886,11 @@ export class ActionExecutor {
     for (const [key, expr] of Object.entries(effect.properties)) {
       properties[key] = this.resolveExpression(expr, context);
     }
+
+    const { failures } = await validateObjectProperties(
+      schema, effect.objectType, properties, reqCtx, this.config.storage,
+    );
+    await this.assertValid(effect.objectType, failures, properties);
 
     const created = await txn.createObject(effect.objectType, properties);
 
@@ -869,6 +909,44 @@ export class ActionExecutor {
       id: created._id,
       changeType: 'created',
     });
+  }
+
+  /**
+   * Throw if validation found an error. Constraints the engine cannot evaluate
+   * inline come back as warnings; they are evaluated here with CEL (`value` is
+   * the field, `this` the whole object). A field that is not set has nothing to
+   * constrain. A constraint that is false fails the action; one that cannot be
+   * evaluated is logged, since nothing enforced it before and its expression,
+   * not this write, is at fault.
+   */
+  private async assertValid(
+    target: string,
+    failures: ValidationFailure[],
+    properties: Record<string, unknown>,
+  ): Promise<void> {
+    const errors = failures.filter((f) => f.severity !== 'warning');
+    for (const pending of failures) {
+      if (pending.severity !== 'warning' || pending.expr === undefined) continue;
+      const value = pending.field === undefined ? undefined : properties[pending.field];
+      if (pending.field !== undefined && (value === undefined || value === null)) continue;
+      const result = await this.config.cel.evaluate(pending.expr, { value, this: properties });
+      if (result.value === true) continue;
+      if (result.error !== undefined || result.value !== false) {
+        logger.warn(
+          { target, field: pending.field, expr: pending.expr, err: result.error },
+          'Constraint could not be evaluated and is not enforced',
+        );
+        continue;
+      }
+      errors.push({
+        step: 'constraint',
+        field: pending.field,
+        message: pending.field === undefined
+          ? `Constraint violated on '${target}': ${pending.expr}`
+          : `Constraint violated on field '${pending.field}': ${pending.expr}`,
+      });
+    }
+    if (errors.length > 0) throw new EffectValidationError(target, errors);
   }
 
   // ─── deleteLink filter resolution (Section 5.3) ───

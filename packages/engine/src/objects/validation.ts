@@ -30,6 +30,12 @@ export interface ValidationFailure {
   message: string;
   /** Severity: 'error' (default, blocks write) or 'warning' (informational, does not block). */
   severity?: 'error' | 'warning';
+  /**
+   * Set on a 'constraint' warning: the expression that could not be evaluated
+   * inline. A caller with a CEL evaluator evaluates it (`value` is the field,
+   * `this` the whole object).
+   */
+  expr?: string;
 }
 
 /** Result of running the validation pipeline. */
@@ -48,9 +54,11 @@ const SCALAR_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   Int: (v) => typeof v === 'number' && Number.isInteger(v),
   Float: (v) => typeof v === 'number',
   Boolean: (v) => typeof v === 'boolean',
-  Date: (v) => typeof v === 'string',
-  DateTime: (v) => typeof v === 'string',
-  Duration: (v) => typeof v === 'string',
+  // PostgreSQL returns DATE/TIMESTAMPTZ columns as Date and INTERVAL as an
+  // object, so a value copied from a stored object arrives in that form.
+  Date: (v) => typeof v === 'string' || v instanceof Date,
+  DateTime: (v) => typeof v === 'string' || v instanceof Date,
+  Duration: (v) => typeof v === 'string' || (typeof v === 'object' && v !== null),
   GeoPoint: (v) => typeof v === 'object' && v !== null,
   JSON: (_v) => true,
   URI: (v) => typeof v === 'string',
@@ -66,6 +74,11 @@ const SCALAR_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
  *
  * Steps 4 (cardinality) and 5 (referential integrity) are for link
  * operations and are checked separately by the ObjectManager/LinkManager.
+ *
+ * On an update (`patchKeys` given) `properties` is the merged state, but only
+ * the fields in the patch are checked one by one: a stored value this update
+ * does not touch (written before a field became required, say) must not block
+ * it. Type-level constraints see the whole merged object.
  */
 export async function validateObjectProperties(
   schema: ParsedSchema,
@@ -95,8 +108,8 @@ export async function validateObjectProperties(
     enumMap.set(e.name, new Set(e.values.map((v) => v.name)));
   }
 
-  // Step 1: Schema validation (uses merged state for required-field checks)
-  const schemaFailures = validateSchema(objectType, properties, enumMap);
+  // Step 1: Schema validation (on updates, of the patched fields)
+  const schemaFailures = validateSchema(objectType.fields, properties, enumMap, patchKeys);
   failures.push(...schemaFailures);
 
   // Step 1b: Immutable field check (updates only, uses patch keys not merged state)
@@ -108,7 +121,7 @@ export async function validateObjectProperties(
   // Step 2: Constraint evaluation (field-level).
   // On updates, only evaluate constraints for fields in the patch.
   // On creates, evaluate all field constraints.
-  const constraintFailures = evaluateConstraints(objectType, properties, patchKeys);
+  const constraintFailures = evaluateConstraints(objectType.fields, properties, patchKeys);
   failures.push(...constraintFailures);
 
   // Step 2b: Type-level constraint evaluation (uses merged state, gated on field-level)
@@ -128,6 +141,7 @@ export async function validateObjectProperties(
       storage,
       typeName,
       existingId,
+      patchKeys,
     );
     failures.push(...uniquenessFailures);
   }
@@ -141,17 +155,47 @@ export async function validateObjectProperties(
 }
 
 /**
+ * Validates the properties given for a link: types, enum values and field
+ * constraints. Required link fields that are absent are not reported, because
+ * no provider has ever refused them and shipped packs rely on that (AdmitPatient
+ * creates OccupiesBed without its `assignedAt`).
+ */
+export function validateLinkProperties(
+  schema: ParsedSchema,
+  linkTypeName: string,
+  properties: Record<string, unknown>,
+): ValidationResult {
+  const linkType = schema.linkTypes.find((t) => t.name === linkTypeName);
+  if (!linkType) {
+    return {
+      valid: false,
+      failures: [{ step: 'schema', message: `Unknown link type: ${linkTypeName}` }],
+    };
+  }
+  const enumMap = new Map(schema.enums.map((e) => [e.name, new Set(e.values.map((v) => v.name))]));
+  const given = new Set(Object.keys(properties));
+  const failures = [
+    ...validateSchema(linkType.fields, properties, enumMap, given),
+    ...evaluateConstraints(linkType.fields, properties, given),
+  ];
+  return { valid: failures.every((f) => f.severity === 'warning'), failures };
+}
+
+/**
  * Step 1: Schema validation.
- * Checks field types, required fields, and enum values.
+ * Checks field types, required fields, and enum values; with `patchKeys`, of
+ * those fields only.
  */
 function validateSchema(
-  objectType: ObjectType,
+  fields: readonly FieldDefinition[],
   properties: Record<string, unknown>,
   enumMap: Map<string, Set<string>>,
+  patchKeys?: Set<string>,
 ): ValidationFailure[] {
   const failures: ValidationFailure[] = [];
 
-  for (const field of objectType.fields) {
+  for (const field of fields) {
+    if (patchKeys && !patchKeys.has(field.name)) continue;
     // Skip system fields (_id, etc.) and computed/link/primary fields
     if (isSystemField(field) || isComputedField(field) || isLinkField(field)) {
       continue;
@@ -257,13 +301,13 @@ function validateSchema(
  * the CEL sidecar integration is implemented.
  */
 function evaluateConstraints(
-  objectType: ObjectType,
+  fields: readonly FieldDefinition[],
   properties: Record<string, unknown>,
   patchKeys?: Set<string>,
 ): ValidationFailure[] {
   const failures: ValidationFailure[] = [];
 
-  for (const field of objectType.fields) {
+  for (const field of fields) {
     // On updates, only evaluate constraints for fields in the patch
     if (patchKeys && !patchKeys.has(field.name)) continue;
 
@@ -287,6 +331,7 @@ function evaluateConstraints(
           field: field.name,
           message: `Constraint on field '${field.name}' could not be evaluated inline (requires CEL sidecar): ${constraint.expr}`,
           severity: 'warning',
+          expr: constraint.expr,
         });
       }
     }
@@ -439,6 +484,7 @@ function evaluateTypeConstraints(
         step: 'constraint',
         message: `Type constraint on '${objectType.name}' could not be evaluated inline (requires CEL sidecar): ${constraint.expr}`,
         severity: 'warning',
+        expr: constraint.expr,
       });
     }
   }
@@ -463,6 +509,7 @@ async function checkUniqueness(
   storage: StorageProvider,
   typeName: string,
   existingId?: string,
+  patchKeys?: Set<string>,
 ): Promise<ValidationFailure[]> {
   const failures: ValidationFailure[] = [];
 
@@ -471,6 +518,7 @@ async function checkUniqueness(
   );
 
   for (const field of uniqueFields) {
+    if (patchKeys && !patchKeys.has(field.name)) continue;
     const value = properties[field.name];
     if (value === undefined || value === null) continue;
 

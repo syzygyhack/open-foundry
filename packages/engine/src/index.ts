@@ -3,6 +3,7 @@ export {
   ObjectManager,
   type ObjectManagerConfig,
   validateObjectProperties,
+  validateLinkProperties,
   validationError,
   type ValidationFailure,
   type ValidationResult,
