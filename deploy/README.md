@@ -385,7 +385,9 @@ DELETE /api/v1/relationships   { ... }            # + GraphQL grant/revokeRelati
 
 It grants only relations the merged FGA model declares directly-assignable to
 `user` (`patient.{clinician,nurse_in_charge,admin}`, `ward.{assigned,porter}`);
-computed/link relations like `can_admit`/`admitted_to` are rejected. The caller
+computed/link relations like `can_admit`/`admitted_to` are rejected. The object
+must exist in the caller's tenant, or the call fails with `OBJECT_NOT_FOUND`
+(tuples carry no tenant, so nothing later would stop it). The caller
 must hold a granter role — the generic platform default is `admin` only. A
 deployment broadens it via `RELATIONSHIP_GRANTER_ROLES`; consent recording is
 gated likewise by `CONSENT_RECORDER_ROLES`. Both default to `admin` in the

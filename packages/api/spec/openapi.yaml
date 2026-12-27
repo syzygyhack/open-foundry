@@ -5857,6 +5857,9 @@ paths:
         "403":
           description: Caller lacks a granter role
           content: *a1
+        "404":
+          description: No such object in the caller's tenant
+          content: *a1
         "429":
           $ref: "#/components/responses/RateLimited"
     delete:
@@ -5875,6 +5878,9 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           description: Caller lacks a granter role
+          content: *a1
+        "404":
+          description: No such object in the caller's tenant
           content: *a1
         "429":
           $ref: "#/components/responses/RateLimited"

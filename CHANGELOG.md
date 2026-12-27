@@ -24,6 +24,10 @@ are called out under **Breaking changes**.
 - **Actions check the consent of every data subject involved.** Only the first
   subject parameter was checked, not a second one, a list, or a record about a
   subject. No shipped pack has an action this affects.
+- **Access can be granted only on objects in the caller's tenant.** The
+  relationships API did not check, and OpenFGA tuples carry no tenant, so a
+  granter in one tenant could grant or revoke access to an object in another if
+  they knew its ID. That now fails with `OBJECT_NOT_FOUND` (404).
 
 ### Fixed
 
@@ -51,6 +55,8 @@ are called out under **Breaking changes**.
 - **Aggregates over more than 10,000 data subjects, or records about them, are
   refused** with `AGGREGATE_TOO_LARGE`. Narrow the filter. Other types have no
   limit.
+- **Create an object before granting access to it.** The relationships API used
+  to accept any ID.
 
 ## [0.4.4] - 2026-12-27
 

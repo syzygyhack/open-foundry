@@ -1301,7 +1301,7 @@ function generateRelationshipResolvers(resolvers: ResolverMap, deps: ApiDependen
       deps.grantAllowlist ?? new Map(),
       action,
       args.input,
-      { id: user.id, roles: user.roles },
+      { id: user.id, roles: user.roles, tenantId: requestContext.tenantId },
       requestContext.traceId,
     );
     if (!result.ok) {

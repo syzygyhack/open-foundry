@@ -107,22 +107,24 @@ function callerCanGrant(roles: string[], granterRoles: readonly string[]): boole
 export interface RelationshipChangeResult {
   ok: boolean;
   code?: string;
-  category?: 'validation' | 'authorization' | 'system';
+  category?: 'validation' | 'authorization' | 'not_found' | 'system';
   message?: string;
   data?: Record<string, unknown>;
 }
 
 /**
  * Core grant/revoke logic shared by the REST routes and the GraphQL resolvers:
- * parse → validate allowlist → authorize (granter role) → write → audit. Every
- * grant/revoke and every denial is audited.
+ * parse → validate allowlist → authorize (granter role) → check the object is in
+ * the caller's tenant → write → audit. Every grant/revoke and every denial is
+ * audited. OpenFGA tuples carry no tenant, so nothing after this would stop a
+ * granter in one tenant from changing access to another's objects.
  */
 export async function applyRelationshipChange(
   deps: ApiDependencies,
   allowlist: GrantAllowlist,
   action: 'grant' | 'revoke',
   body: unknown,
-  actor: { id: string; roles: string[] },
+  actor: { id: string; roles: string[]; tenantId: string },
   traceId: string | undefined,
 ): Promise<RelationshipChangeResult> {
   const parsed = parseBody(body);
@@ -162,6 +164,28 @@ export async function applyRelationshipChange(
       ok: false, code: 'FORBIDDEN', category: 'authorization',
       message: `Not permitted to ${action} relationships (requires one of: ${granterRoles.join(', ')}).`,
     };
+  }
+
+  // Soft-deleted objects count, so access to one can still be revoked. A type
+  // that exists only in the permission model has no stored object, or tenant.
+  const objectType = deps.schema.objectTypes.find((o) => toSnakeCase(o.name) === objectTypeSnake);
+  if (objectType) {
+    const found = await deps.objectManager.query(
+      objectType.name,
+      { field: '_id', operator: 'eq', value: parsed.objectId },
+      { limit: 1, offset: 0, includeDeleted: true },
+      { tenantId: actor.tenantId, actorId: actor.id, ...(traceId ? { traceId } : {}) },
+    );
+    if (found.items.length === 0) {
+      const message = `${objectType.name} ${parsed.objectId} not found`;
+      await deps.auditWriter?.write({
+        actor: auditActor,
+        operation: { type: opType, objectType: objectTypeSnake, objectId: parsed.objectId },
+        detail: { result: 'denied', denialReason: `${message} in the caller's tenant`, after: { subject, relation: parsed.relation } },
+        traceId,
+      });
+      return { ok: false, code: 'OBJECT_NOT_FOUND', category: 'not_found', message };
+    }
   }
 
   try {
@@ -204,7 +228,7 @@ export function generateRelationshipRoutes(
   ): Promise<RestResponse> => {
     const r = await applyRelationshipChange(
       deps, allowlist, action, req.body,
-      { id: ctx.user.id, roles: ctx.user.roles }, ctx.requestContext.traceId,
+      { id: ctx.user.id, roles: ctx.user.roles, tenantId: ctx.requestContext.tenantId }, ctx.requestContext.traceId,
     );
     if (!r.ok) {
       return createRestErrorResponse({

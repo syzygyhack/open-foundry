@@ -45,12 +45,17 @@ function mockDeps(granterRoles?: readonly string[]) {
   const writeRelationship = vi.fn().mockResolvedValue(undefined);
   const deleteRelationship = vi.fn().mockResolvedValue(undefined);
   const auditWrite = vi.fn().mockResolvedValue(undefined);
+  const query = vi.fn(async (_type: string, filter: { value: string }, _options: unknown, ctx: { tenantId: string }) => ({
+    items: filter.value === 'p-1' && ctx.tenantId === 'default' ? [{ _id: 'p-1' }] : [],
+  }));
   const deps = {
+    schema: { objectTypes: [{ name: 'Patient' }] },
+    objectManager: { query },
     authorizationService: { writeRelationship, deleteRelationship },
     auditWriter: { write: auditWrite },
     ...(granterRoles ? { granterRoles } : {}),
   } as unknown as ApiDependencies;
-  return { deps, writeRelationship, deleteRelationship, auditWrite };
+  return { deps, query, writeRelationship, deleteRelationship, auditWrite };
 }
 
 function ctxFor(roles: string[]): ResolverContext {
@@ -84,6 +89,31 @@ describe('relationship grant/revoke routes', () => {
       operation: expect.objectContaining({ type: 'link', objectType: 'patient', objectId: 'p-1' }),
       detail: expect.objectContaining({ result: 'success' }),
     }));
+  });
+
+  it('refuses an object of another tenant, or none, for grant and revoke alike', async () => {
+    // Tuples carry no tenant: an admin of one could give access to another's.
+    const other = ctxFor(['admin']);
+    other.requestContext.tenantId = 'other';
+    const attempts = [
+      [grantRoute(routes), body, other], [revokeRoute(routes), body, other],
+      [grantRoute(routes), { ...body, objectId: 'nope' }, ctxFor(['admin'])],
+    ] as const;
+    for (const [route, b, ctx] of attempts) {
+      const res = await route.handler({ body: b } as never, ctx);
+      expect(res.status).toBe(404);
+    }
+    expect(d.writeRelationship).not.toHaveBeenCalled();
+    expect(d.deleteRelationship).not.toHaveBeenCalled();
+    expect(d.auditWrite).toHaveBeenCalledTimes(3);
+    expect(d.auditWrite).toHaveBeenLastCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({ result: 'denied' }),
+    }));
+  });
+
+  it('looks for soft-deleted objects too, so their access can be revoked', async () => {
+    expect((await revokeRoute(routes).handler({ body } as never, ctxFor(['admin']))).status).toBe(200);
+    expect(d.query).toHaveBeenCalledWith('Patient', expect.anything(), expect.objectContaining({ includeDeleted: true }), expect.anything());
   });
 
   it('normalises an already-qualified user string', async () => {
