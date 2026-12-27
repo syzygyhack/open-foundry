@@ -10,6 +10,12 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-27
+
+Replaces 0.4.4, which was withdrawn the day it was released: it could stall under
+ten simultaneous actions (see **Fixed**). Upgrading from 0.4.3 or earlier, read
+the breaking changes of both.
+
 ### Security
 
 - **Consent now covers every way to read about a data subject.** Reading a
@@ -62,7 +68,9 @@ are called out under **Breaking changes**.
 - **Create an object before granting access to it.** The relationships API used
   to accept any ID.
 
-## [0.4.4] - 2026-12-27
+## [0.4.4] - 2026-12-27 [WITHDRAWN]
+
+Use 0.4.5, which contains everything below.
 
 ### Security
 
@@ -1021,8 +1029,9 @@ in-memory providers, ontology engine, action framework, security layer
 (OIDC/OpenFGA/consent/audit), sync engine, GraphQL/REST/FHIR APIs, Helm chart,
 and the NHS Acute, AML, and Supply Chain domain packs.
 
-[Unreleased]: https://github.com/syzygyhack/open-foundry/compare/v0.4.4...HEAD
-[0.4.4]: https://github.com/syzygyhack/open-foundry/compare/v0.4.3...v0.4.4
+[Unreleased]: https://github.com/syzygyhack/open-foundry/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/syzygyhack/open-foundry/compare/v0.4.3...v0.4.5
+[0.4.4]: https://github.com/syzygyhack/open-foundry/compare/v0.4.3...6195164bdfcc947c2c642451e7d48d768c8b5ae9
 [0.4.3]: https://github.com/syzygyhack/open-foundry/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/syzygyhack/open-foundry/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/syzygyhack/open-foundry/compare/v0.4.0...v0.4.1
