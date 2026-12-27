@@ -228,18 +228,23 @@ export class ActionExecutor {
     // ------------------------------------------------------------------
     // Step 3: CONSENT — call ConsentManager.checkConsent (if active)
     // ------------------------------------------------------------------
-    if (this.config.consentManager && ctx.consentPurpose && ctx.consentSubjectId) {
-      const consentDecision = await this.config.consentManager.checkConsent(
-        ctx.consentSubjectId,
-        ctx.consentPurpose,
-        actor.id,
-        reqCtx.tenantId,
-      );
-      if (!consentDecision.allowed) {
+    const consentSubjects = new Set([
+      ...(ctx.consentSubjectId ? [ctx.consentSubjectId] : []),
+      ...(ctx.consentSubjectIds ?? []),
+    ]);
+    if (this.config.consentManager && ctx.consentPurpose) {
+      for (const subjectId of consentSubjects) {
+        const consentDecision = await this.config.consentManager.checkConsent(
+          subjectId,
+          ctx.consentPurpose,
+          actor.id,
+          reqCtx.tenantId,
+        );
+        if (consentDecision.allowed) continue;
         const reason = `Consent denied for purpose ${ctx.consentPurpose}`;
         await this.auditDenied(actionId, actor, actionType, reqCtx, reason, {
           consentDenied: true,
-          subjectId: ctx.consentSubjectId,
+          subjectId,
         });
         return failResult(actionId, [
           {

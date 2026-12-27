@@ -10,6 +10,21 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+### Security
+
+- **Consent now covers every way to read about a data subject.** Reading a
+  patient who refuses consent was blocked, but not:
+  - aggregates: grouping by `name` and `nhsNumber` returned both for them;
+  - links: `GET /patients/:id/links/AdmittedTo`, the GraphQL `admissions` field
+    and other link fields gave their admission dates, reasons and ward;
+  - the CDM projection of records about them, such as `DischargeRecord`.
+
+  The caller needed `viewer` on the object at one end. A subject who refuses is
+  now left out of all three, and of GraphQL link lists such as `Ward.patients`.
+- **Actions check the consent of every data subject involved.** Only the first
+  subject parameter was checked, not a second one, a list, or a record about a
+  subject. No shipped pack has an action this affects.
+
 ### Fixed
 
 - **Actions no longer stall the gateway when several run at once.** An action
@@ -23,11 +38,19 @@ are called out under **Breaking changes**.
   `recordConsent` wrote through a second connection, so the record survived an
   action that then failed.
 
+### Documentation
+
+- **The README no longer says that redaction hides link fields.** It never did:
+  see "Production and security posture" for what protects them.
+
 ### Breaking changes
 
 - **Custom storage providers need three more methods.** `Transaction` in
   `@openfoundry/spi` gained `getObject`, `queryObjects` and `getLinks`. The
   conformance suite covers them.
+- **Aggregates over more than 10,000 data subjects, or records about them, are
+  refused** with `AGGREGATE_TOO_LARGE`. Narrow the filter. Other types have no
+  limit.
 
 ## [0.4.4] - 2026-12-27
 

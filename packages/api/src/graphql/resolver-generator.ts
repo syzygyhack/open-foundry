@@ -21,10 +21,12 @@ import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import { PubSub } from 'graphql-subscriptions';
 import type { ApiDependencies, ResolverContext, PaginationArgs } from './types.js';
-import { DEFAULT_CONSENT_PURPOSE, DEFAULT_CONSENT_SUBJECT_TYPES } from './types.js';
+import { DEFAULT_CONSENT_PURPOSE } from './types.js';
 import { resolvePagination, buildConnection, decodeCursor } from './pagination.js';
 import { paginateWithConsent } from '../consent-pagination.js';
-import { consentGateFor } from '../consent/subjects.js';
+import {
+  actionConsentSubjects, consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates, mayFollowLinks,
+} from '../consent/subjects.js';
 import { createOpenFoundryError, wrapError } from './errors.js';
 import {
   createIdFilteredSubscription,
@@ -305,6 +307,7 @@ function generateLinkFieldResolvers(
         const parentId = parent[primaryName] as string | undefined;
         if (!parentId) return isList ? [] : null;
         const { user, requestContext } = ctx;
+        if (!(await mayFollowLinks(obj, parentId, ctx, deps))) return isList ? [] : null;
 
         const page = await deps.linkManager.getLinks(
           parentId,
@@ -318,12 +321,14 @@ function generateLinkFieldResolvers(
         // Link-record fields (e.g. admissions): return the links themselves.
         if (returnsLinkRecords) {
           if (!linkTypeDef) return isList ? [] : null;
+          const gates = linkConsentGates(link.type, deps);
+          const visible = gates ? await filterLinksByConsent(links, gates, user.id, requestContext) : links;
           const mapped = deps.authorizationService
             .redactFieldsBatch(
               user.id,
               user.roles,
               link.type,
-              links.map((l) => linkToGraphQL(l, linkTypeDef)),
+              visible.map((l) => linkToGraphQL(l, linkTypeDef)),
             )
             .map((r: RedactionResult<Record<string, unknown>>) => r.data as Record<string, unknown>);
           return isList ? mapped : (mapped[0] ?? null);
@@ -363,6 +368,8 @@ function generateLinkFieldResolvers(
           gqlObj._redactedFields = redacted._redactedFields.length > 0 ? redacted._redactedFields : null;
 
           if (await consentGateFor(targetObjectType, deps)?.isRestricted(target, user.id, requestContext.tenantId)) {
+            // Left out of a list, as in list queries; blanked on its own.
+            if (isList) continue;
             gqlObj._consentRestricted = true;
             for (const f of targetObjectType.fields) {
               if (!isPrimaryField(f)) gqlObj[f.name] = null;
@@ -766,10 +773,10 @@ function generateAggregateResolver(
       const query: AggregateQuery = {
         fields,
         groupBy: args.groupBy,
-        filter: combinedFilter,
+        filter: await consentingFilter(obj, combinedFilter, ctx, deps),
       };
 
-      return deps.objectManager.aggregate(typeName, query, requestContext);
+      return await deps.objectManager.aggregate(typeName, query, requestContext);
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
     }
@@ -946,22 +953,12 @@ function generateMutationResolver(
         roles: user.roles,
       };
 
-      // Build ActionContext — derive consent from action schema. If the action
-      // has a @param whose type is a configured consent-subject type (default
-      // Patient), check consent for that subject under the default purpose.
-      const subjectTypes = deps.consentSubjectTypes ?? DEFAULT_CONSENT_SUBJECT_TYPES;
-      const subjectParam = action.fields.find(
-        f => isParamField(f) && subjectTypes.includes(f.type.name),
-      );
-      const consentSubjectId = subjectParam
-        ? String(args.input[subjectParam.name] ?? '')
-        : undefined;
+      // Every data subject the action's parameters name or refer to must
+      // consent, under the deployment's default purpose.
+      const consentSubjectIds = await actionConsentSubjects(action, args.input, requestContext, deps);
       const actionCtx: ActionContext = {
         requestContext,
-        ...(consentSubjectId ? {
-          consentPurpose: DEFAULT_CONSENT_PURPOSE,
-          consentSubjectId,
-        } : {}),
+        ...(consentSubjectIds.length > 0 ? { consentPurpose: DEFAULT_CONSENT_PURPOSE, consentSubjectIds } : {}),
       };
 
       // Resolve manifest from registry — fail closed if not found

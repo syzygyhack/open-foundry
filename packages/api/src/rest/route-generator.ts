@@ -16,11 +16,11 @@
  */
 
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
-import type { OntologyObject, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ObjectSetDefinition } from '@openfoundry/spi';
+import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ObjectSetDefinition } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
-import { DEFAULT_CONSENT_PURPOSE, DEFAULT_CONSENT_SUBJECT_TYPES, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../graphql/types.js';
+import { DEFAULT_CONSENT_PURPOSE, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../graphql/types.js';
 import type { RestRequest, RestResponse, RestRoute } from './types.js';
 import { createRestErrorResponse, wrapErrorToRest } from './errors.js';
 import {
@@ -34,7 +34,9 @@ import {
   visibleSearchFields,
 } from '../utils.js';
 import { paginateWithConsent } from '../consent-pagination.js';
-import { consentGateFor } from '../consent/subjects.js';
+import {
+  actionConsentSubjects, consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates,
+} from '../consent/subjects.js';
 
 // ─── Helpers ───
 
@@ -44,10 +46,6 @@ function pluralize(s: string): string {
 
 function isPrimaryField(field: FieldDefinition): boolean {
   return field.directives.some(d => d.kind === 'primary');
-}
-
-function isParamField(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'param');
 }
 
 /**
@@ -511,13 +509,23 @@ function generateLinksRoute(
         const { offset, limit } = parsePagination(req.query);
         const direction = (req.query['direction'] as string) || 'outbound';
 
-        const linkPage = await deps.linkManager.getLinks(
-          id,
-          linkType,
-          direction as 'inbound' | 'outbound',
-          { limit, offset },
-          requestContext,
+        const read = (range: { limit: number; offset: number }) => deps.linkManager.getLinks(
+          id, linkType, direction as 'inbound' | 'outbound', range, requestContext,
         );
+        // A link needs the consent of a data subject at either end. Consent
+        // drops links, so it is applied before the page is cut.
+        const gates = linkConsentGates(linkType, deps);
+        const linkPage = gates
+          ? await paginateWithConsent<OntologyLink, OntologyLink>(
+            offset,
+            limit,
+            async (windowLimit) => {
+              const scan = await read({ limit: windowLimit, offset: 0 });
+              return { items: scan.items, total: scan.totalCount };
+            },
+            (links) => filterLinksByConsent(links, gates, user.id, requestContext),
+          )
+          : await read({ limit, offset });
 
         // Field-level redaction on link properties
         const redacted = deps.authorizationService.redactFieldsBatch(
@@ -709,7 +717,7 @@ function generateAggregateRoute(
         const query: AggregateQuery = {
           fields,
           groupBy,
-          filter: combinedFilter,
+          filter: await consentingFilter(obj, combinedFilter, ctx, deps),
           // Not mapped: an aggregate orderBy names an output alias or a
           // grouping key, which may be spelled like the primary field.
           orderBy,
@@ -898,22 +906,12 @@ function generateActionRoute(
           roles: user.roles,
         };
 
-        // Derive consent from action schema — if the action has a @param whose
-        // type is a configured consent-subject type (default Patient), check
-        // consent for that subject under the deployment's default purpose.
-        const subjectTypes = deps.consentSubjectTypes ?? DEFAULT_CONSENT_SUBJECT_TYPES;
-        const subjectParam = action.fields.find(
-          f => isParamField(f) && subjectTypes.includes(f.type.name),
-        );
-        const consentSubjectId = subjectParam
-          ? String(input[subjectParam.name] ?? '')
-          : undefined;
+        // Every data subject the action's parameters name or refer to must
+        // consent, under the deployment's default purpose.
+        const consentSubjectIds = await actionConsentSubjects(action, input, requestContext, deps);
         const actionCtx: ActionContext = {
           requestContext,
-          ...(consentSubjectId ? {
-            consentPurpose: DEFAULT_CONSENT_PURPOSE,
-            consentSubjectId,
-          } : {}),
+          ...(consentSubjectIds.length > 0 ? { consentPurpose: DEFAULT_CONSENT_PURPOSE, consentSubjectIds } : {}),
         };
 
         // Resolve manifest from registry — fail closed if not found
@@ -1303,7 +1301,8 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
           }
 
           // Validate schema type before querying storage
-          if (!schema.objectTypes.find((o) => o.name === def.objectType)) {
+          const setType = schema.objectTypes.find((o) => o.name === def.objectType);
+          if (!setType) {
             return createRestErrorResponse({
               code: 'SCHEMA_TYPE_NOT_FOUND',
               category: 'system',
@@ -1360,6 +1359,7 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
           } else {
             aggregation.filter = authFilter;
           }
+          aggregation.filter = await consentingFilter(setType, aggregation.filter, ctx, deps);
 
           const result = await deps.objectManager.aggregate(def.objectType, aggregation, ctx.requestContext);
           return { status: 200, body: { data: result } };

@@ -476,7 +476,7 @@ describe('GraphQL API', () => {
         null, { input: { patient: 'p-1', destination: 'HOME' } }, createResolverContext(deps),
       );
       const actionCtx = executeMock.mock.calls[0]![3];
-      expect(actionCtx.consentSubjectId).toBe('p-1');
+      expect(actionCtx.consentSubjectIds).toEqual(['p-1']);
       expect(actionCtx.consentPurpose).toBeDefined();
     });
 
@@ -492,7 +492,7 @@ describe('GraphQL API', () => {
         null, { input: { patient: 'p-1', destination: 'HOME' } }, createResolverContext(deps),
       );
       const actionCtx = executeMock.mock.calls[0]![3];
-      expect(actionCtx.consentSubjectId).toBeUndefined();
+      expect(actionCtx.consentSubjectIds).toBeUndefined();
     });
   });
 
@@ -1218,6 +1218,8 @@ describe('GraphQL relationship resolvers', () => {
       ...deps.authorizationService, writeRelationship, deleteRelationship,
     } as unknown as ApiDependencies['authorizationService'];
     deps.auditWriter = { write: vi.fn().mockResolvedValue(undefined) } as unknown as ApiDependencies['auditWriter'];
+    vi.mocked(deps.objectManager.query).mockResolvedValue(
+      { items: [{ _id: 'p-1' }], totalCount: 1, hasNextPage: false } as never);
     deps.grantAllowlist = new Map([['patient', new Set(['clinician'])]]);
     return { parsed, deps, writeRelationship, deleteRelationship };
   }

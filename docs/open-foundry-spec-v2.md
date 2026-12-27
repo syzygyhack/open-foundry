@@ -2008,10 +2008,12 @@ For read operations, the consent check runs **after** the ReBAC permission check
 1. ReBAC check determines which objects the user can access.
 2. For each accessible object that represents a data subject (e.g., Patient), or that stores a reference to one in a field (e.g., `DischargeRecord.patient`), the consent manager checks whether the data subject has consented to the stated purpose. Objects of any other type have no data subject and are not subject to consent.
 3. If consent is denied, the object is either excluded from results (for list queries) or returned with all fields redacted except the identifier (for single-object queries), with `_consentRestricted: true`. This field is part of the generated schema (see Section 8.1.1).
+4. A link needs the consent of a data subject at either end, whichever end it is listed from. Fields that follow links from a withheld object return nothing.
+5. An aggregate covers only objects whose subjects consent. Each matching object has to be checked, so an aggregate over more than 10,000 of a type that consent applies to is refused with `AGGREGATE_TOO_LARGE` rather than answered in part.
 
 #### 7.3.2 Consent in the Action Pipeline
 
-For write operations, the consent check is a dedicated step in the execution pipeline (see Section 5.3). A consent denial prevents the action from executing and returns a `CONSENT_DENIED` error.
+For write operations, the consent check is a dedicated step in the execution pipeline (see Section 5.3). It covers every data subject that the action's object parameters name, or that a record passed to it refers to, and a record whose subject cannot be identified is refused. A consent denial prevents the action from executing and returns a `CONSENT_DENIED` error.
 
 #### 7.3.3 Legitimate-Relationship Exemption (NHS Direct Care)
 

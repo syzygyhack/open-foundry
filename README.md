@@ -209,7 +209,10 @@ Two things worth knowing before you rely on the defaults:
 - **Field redaction is policy-driven.** Marking a field `@sensitive` records
   intent; redaction engages for an object type only once a
   `permissions/field-permissions.yaml` lists it — after which every unlisted
-  field is hidden, link fields included.
+  stored field is hidden. Link fields are not redacted: following one checks
+  the caller's access to each linked object, and the links themselves
+  (admission dates, for example) are visible to a viewer of either end unless
+  a data subject at one end refuses consent.
 - **Audit covers governed actions**, plus relationship grants and consent
   records. Bootstrap seeds run outside that pipeline and are not audited. The
   record is written just after the action commits, so if the audit store is

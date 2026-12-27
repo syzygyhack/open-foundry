@@ -456,8 +456,9 @@ effects → audit). These bite a production single-trust pilot specifically.
   subjects are the types in `CONSENT_SUBJECT_TYPES` (default `Patient`; a
   non-NHS deployment sets e.g. `Customer`). Consent is checked when one is read,
   when a record with a field referring to one is read (`DischargeRecord.patient`),
-  and when one is an action's parameter. Other types, such as wards, need no
-  consent. The gateway logs the types covered at boot, and refuses to start if a
+  when a link to or from one is listed, when either is counted in an aggregate,
+  and when an action's parameters name one or a record about one: every subject
+  involved must consent. Other types, such as wards, need no consent. The gateway logs the types covered at boot, and refuses to start if a
   configured type is not declared by a loaded pack. This is an in-platform two-step flow (record consent →
   then admit).
 

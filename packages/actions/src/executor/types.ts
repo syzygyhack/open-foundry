@@ -31,6 +31,8 @@ export interface ActionContext {
   consentPurpose?: DataPurpose;
   /** Subject ID for consent checks (e.g. patient ID). */
   consentSubjectId?: string;
+  /** The same for an action that concerns several subjects: every one must consent. */
+  consentSubjectIds?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------

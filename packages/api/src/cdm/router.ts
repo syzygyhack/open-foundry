@@ -16,6 +16,7 @@
 
 import type { FilterExpression, FieldPredicate } from '@openfoundry/spi';
 import { DataPurpose } from '@openfoundry/spi';
+import { consentGateForType } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { logger } from '../logger.js';
 import { getAllLinks, toSnakeCase } from '../utils.js';
@@ -148,11 +149,6 @@ function ctxFor(user: AuthenticatedUserInfo) {
   return { tenantId: user.tenantId, actorId: user.id, traceId: `cdm-${Date.now()}` };
 }
 
-/** Patient is the consent subject; other types are not consent-gated here. */
-function isConsentSubject(sourceType: string): boolean {
-  return sourceType === 'Patient';
-}
-
 export async function handleObjectRead(
   deps: ApiDependencies,
   user: AuthenticatedUserInfo,
@@ -174,11 +170,8 @@ export async function handleObjectRead(
       user.id, user.roles, sourceType, obj as unknown as Record<string, unknown>,
     );
 
-    if (deps.consentService && isConsentSubject(sourceType)) {
-      const consent = await deps.consentService.checkSingleObject(
-        data, id, DataPurpose.DIRECT_CARE, user.id, user.tenantId,
-      );
-      if (consent._consentRestricted) return error(403, 'Consent denied for this record.');
+    if (await consentGateForType(sourceType, deps)?.isRestricted(obj, user.id, user.tenantId)) {
+      return error(403, 'Consent denied for this record.');
     }
 
     const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!;
@@ -248,22 +241,16 @@ async function collectObjectRecords(
 
   // Whether the query hit the cap (more rows may exist); drop the probe row.
   const capped = page.items.length > limit;
-  const items = capped ? page.items.slice(0, limit) : page.items;
+  const pageItems = capped ? page.items.slice(0, limit) : page.items;
+  // On the stored objects: redaction may hide the reference to the subject.
+  const gate = consentGateForType(sourceType, deps);
+  const items = gate ? await gate.filter(pageItems, user.id, user.tenantId) : pageItems;
 
   const redacted = deps.authorizationService.redactFieldsBatch(
     user.id, user.roles, sourceType, items as unknown as Record<string, unknown>[],
   );
 
-  let rows = redacted.map(r => r.data);
-
-  if (deps.consentService && isConsentSubject(sourceType)) {
-    const consentResult = await deps.consentService.filterList(
-      rows,
-      (item: Record<string, unknown>) => String(item['_id'] ?? item['id'] ?? ''),
-      DataPurpose.DIRECT_CARE, user.id, user.tenantId,
-    );
-    rows = consentResult.edges as Record<string, unknown>[];
-  }
+  const rows = redacted.map(r => r.data);
 
   return { records: rows.map(r => projectToCdm(r, mapping, NHS_ACUTE_CDM_PROFILE)), capped };
 }
