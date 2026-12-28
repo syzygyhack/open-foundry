@@ -17,6 +17,7 @@ import type { OpenFgaClientInterface } from '@openfoundry/security';
 import type { OntologySchema } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { createCdmRouter } from '../cdm/index.js';
+import { createFhirRouter } from '../fhir/index.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
@@ -115,6 +116,23 @@ describe('consent on the NHS pack', () => {
     expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, aggregation)).toMatchObject({
       status: 400, error: { code: 'AGGREGATE_TOO_LARGE', message: expect.stringContaining('at most 1000 ') },
     });
+  });
+
+  it('applies restrictions on admission fields to the Encounter views too', async () => {
+    env.deps.authorizationService = new AuthorizationService(
+      { check: async () => ({ allowed: true }), listObjects: async () => ({ objects: ['*'] }) } as unknown as OpenFgaClientInterface,
+      [{ objectType: 'AdmittedTo', alwaysVisible: ['id'], fieldsByRelation: { admin: ['reason', 'admissionDate'] } }],
+    );
+    const request = { method: 'GET', path: '/Encounter', query: { patient: `Patient/${yes}` } };
+    const seen = async (roles: string[]) => {
+      const cdm = await createCdmRouter({ deps: env.deps })({ ...request, user: { ...user, roles } });
+      const fhir = await createFhirRouter({ deps: env.deps })({ ...request, user: { ...user, roles } } as never);
+      expect([cdm.status, fhir.status]).toEqual([200, 200]);
+      const [a, b] = [JSON.stringify(cdm.body), JSON.stringify(fhir.body)];
+      return [a.includes(`r-${yes}`), a.includes('2026-01-01'), b.includes('2026-01-01')];
+    };
+    expect(await seen(['admin'])).toEqual([true, true, true]);
+    expect(await seen(['clinician'])).toEqual([false, false, false]);
   });
 
   it('pages a search past the first 1,000 matches', async () => {

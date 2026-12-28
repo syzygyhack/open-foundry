@@ -536,13 +536,14 @@ function validateFieldPermissions(
   configs: FieldPermissionConfig[],
   schema: ParsedSchema,
 ): void {
-  const objectTypes = new Map(schema.objectTypes.map(o => [o.name, o]));
+  // Restrictions apply to the properties of links as well.
+  const objectTypes = new Map([...schema.objectTypes, ...schema.linkTypes].map(o => [o.name, o]));
 
   for (const config of configs) {
     const objType = objectTypes.get(config.objectType);
     if (!objType) {
       logger.warn(
-        `Field permissions: unknown object type "${config.objectType}". ` +
+        `Field permissions: unknown object or link type "${config.objectType}". ` +
         `Known types: ${[...objectTypes.keys()].join(', ')}`,
       );
       continue;

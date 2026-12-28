@@ -19,8 +19,36 @@ are called out under **Breaking changes**.
   their own commands. Without it every write to the graph copy fails, with only a
   warning in the log. Objects, permissions, consent and audit are not affected.
 
+### Security
+
+- **Rules no longer get an answer to a question that cannot be answered.** The
+  gateway does not give rules an object's links or the caller's permissions, so
+  `count_links` was always 0, and `has_link` and `actor.hasPermission` always
+  false; `validateJsonSchema` accepted anything for a schema given by URI. A
+  precondition such as `count_links(ward, 'AdmittedTo') < 20` therefore always
+  passed. In a precondition, effect condition or constraint, each now fails the
+  action. No shipped pack uses them. If yours does, that check never worked.
+- **Error replies no longer carry database or network error text.** Failed
+  actions, relationship changes, GraphQL consent records and subscriptions could
+  return it, naming tables or internal hosts. The client now gets a general
+  message, or for an action a hint that a value has the wrong format or is
+  already in use. The reason is logged or audited; for actions, without the
+  submitted values that PostgreSQL adds. The platform's own messages are
+  unchanged.
+- **Field restrictions on admissions apply to Encounters.** A pack that restricts
+  fields of `AdmittedTo` hid them in REST and GraphQL, but the CDM Encounter
+  view still returned them. The shipped packs have no such restriction.
+
 ### Fixed
 
+- **A FHIR Encounter starts when the patient was admitted.** `period.start` was the
+  time the admission was recorded, which differs if it was entered later or
+  imported.
+- **Refused links and missing objects have error codes** in the storage providers:
+  `REFERENTIAL_INTEGRITY`, `CARDINALITY_VIOLATION`, `OBJECT_NOT_FOUND` and
+  `LINK_NOT_FOUND`, instead of plain errors.
+- **A field restriction on a link type is no longer reported as unknown** when
+  the pack loads. It was applied all the same.
 - **A CDM export says when it was cut short.** Storage returns at most 1,000 rows
   for one query, but the export assumed 10,000. A larger export stopped at 1,000
   rows with `X-CDM-Export-Truncated: false`. The header is now correct, and

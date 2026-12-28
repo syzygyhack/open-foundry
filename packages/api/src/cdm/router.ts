@@ -393,7 +393,10 @@ export async function handleEncounterSearch(
 
     // Flatten links to object shape for the profile-driven projection
     // (same approach as the FHIR Encounter path).
-    const encounterObjects = admissions.map(link => ({
+    // Redacted as the link listing is, before they take the shape of an object.
+    const visible = deps.authorizationService
+      .redactFieldsBatch(user.id, user.roles, 'AdmittedTo', admissions).map(r => r.data);
+    const encounterObjects = visible.map(link => ({
       _id: link._id,
       _version: link._version,
       _updatedAt: link._updatedAt,

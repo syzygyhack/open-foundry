@@ -327,7 +327,10 @@ async function handleEncounterSearch(
 
     // Convert links to OntologyObject-shaped records for the mapper.
     // AdmittedTo link properties: admissionDate, expectedDischarge, reason.
-    const encounterObjects = admissions.map(link => ({
+    // Redacted as the link listing is, before they take the shape of an object.
+    const visible = deps.authorizationService
+      .redactFieldsBatch(req.user.id, req.user.roles, 'AdmittedTo', admissions).map(r => r.data);
+    const encounterObjects = visible.map(link => ({
       _tenantId: link._tenantId,
       _type: 'Encounter',
       _id: link._id,

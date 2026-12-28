@@ -120,10 +120,17 @@ export function mapEncounterToFhir(
         }
       : undefined,
     period: {
-      start: obj._createdAt ? String(obj._createdAt) : undefined,
+      // When the stay began, not when it was recorded. Absent if hidden from the caller.
+      start: periodStart(obj),
       end: obj.dischargedAt ? String(obj.dischargedAt) : undefined,
     },
   };
+}
+
+function periodStart(obj: OntologyObject): string | undefined {
+  const start: unknown = 'admissionDate' in obj ? obj['admissionDate'] : obj._createdAt;
+  if (!start) return undefined;
+  return start instanceof Date ? start.toISOString() : String(start);
 }
 
 /**
