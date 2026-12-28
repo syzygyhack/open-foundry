@@ -65,7 +65,8 @@ chapter 2 on, a note under a heading says where the two differ:
 
 - **Not built.** Nothing you can use, although types or library code may exist.
 - **Partly built.** The note says what is missing or works differently.
-- No note: it works as described, or the section only introduces others.
+- No note: it works as described, apart from details, or the section only
+  introduces others.
 
 "This covers" in a note means that the sections below have no note of their own.
 
@@ -456,7 +457,7 @@ Namespaces are dot-separated. The `openfoundry.core` namespace is always availab
 
 ### 2.5 Schema Lifecycle
 
-> **Partly built.** Once PostgreSQL holds a schema, the gateway does not start with a different one. Earlier versions are stored but cannot be queried.
+> **Partly built.** Once PostgreSQL holds the tables of a schema, the gateway does not start with one that needs different tables. Earlier versions are stored but cannot be queried.
 
 1. **Author** — write or modify `.odl` files (which are valid `.graphql` files).
 2. **Validate** — the ODL compiler checks type consistency, directive correctness, link cardinality coherence, and constraint expressions.
@@ -1014,7 +1015,7 @@ Validation failures return structured errors with the specific constraint that f
 
 ### 4.4 Computed Field Cache Invalidation
 
-> **Not built.** `@computed` fields are left out of storage and are never filled in. This covers 4.4.1 to 4.4.3.
+> **Not built.** `@computed` fields of objects are not stored and never filled in. This covers 4.4.1 to 4.4.3.
 
 Computed fields (declared with `@computed`) have an evaluation strategy specified by the `cache` argument:
 
@@ -1332,7 +1333,7 @@ expectedArrival: "now() + 2h"    # INVALID — now is a variable, not a function
 
 #### 5.2.2 Null Propagation
 
-> **Partly built.** A missing link, or a field left out, is `null`, and `has()` is false for null. A rule that fails to evaluate refuses the action. There are no warnings when a pack loads.
+> **Partly built.** A missing link, or a field left out, is `null`, and `has()` is false for null. An optional parameter left out is `null` under its own name, but `params.x` then fails: use `has(params.x)`. A rule that fails to evaluate refuses the action. There are no warnings when a pack loads.
 
 CEL uses explicit null checking. Accessing a property on a null value is a runtime error, not null propagation. Action authors MUST guard against nulls explicitly:
 
@@ -1369,7 +1370,7 @@ CEL expressions are type-checked against the ODL schema. The compiler maps ODL t
 
 #### 5.2.4 CEL Runtime Strategy
 
-> **Partly built.** Rules run in the Go service, except simple comparisons in constraints. A development gateway without `CEL_EVALUATOR_URL` accepts every rule it would send there. In production, an action with rules fails if the service cannot be reached.
+> **Partly built.** Rules run in the Go service, except simple comparisons in constraints. A development gateway without `CEL_EVALUATOR_URL` accepts every rule it would send there. In production, an action fails if a rule must be sent and the service cannot be reached.
 
 The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use a canonical evaluator with compatibility guarantees:
 
@@ -1919,6 +1920,8 @@ This model encodes: a user assigned to a ward can view and edit patients admitte
 
 #### 7.1.3 Field-Level Security Behaviour
 
+> **Partly built.** The primary field keeps the nullability declared for it, and is best named `id`: another name is not filled in everywhere.
+
 Returning `null` for a non-null (`!`) field would trigger GraphQL's null-bubbling behaviour, which propagates the null up to the nearest nullable parent and can destroy entire response subtrees. Because Open Foundry always supports field-level redaction, the generated GraphQL API wraps non-primary ObjectType fields in a nullable envelope in all deployments.
 
 **Schema transformation:** The ODL compiler generates the *public* GraphQL schema with all non-primary ObjectType fields as nullable, regardless of their ODL nullability. The ODL-declared nullability (`!`) is enforced at the Ontology Engine level (writes are rejected if a required field is missing), not at the GraphQL transport level. This means:
@@ -2001,7 +2004,7 @@ Fail-closed policy:
 
 ### 7.2 Audit Trail
 
-> **Partly built.** Actions, relationship changes and consent records are audited. Reads and queries are not. Retention cannot be configured, and the database does not itself prevent changes to audit records.
+> **Partly built.** Actions, relationship changes and consent records are audited. Reads, queries and some refused actions are not. The record of an action is written after it has been committed. Retention cannot be configured, and the database does not itself prevent changes to audit records.
 
 Every operation produces an immutable audit record.
 
@@ -2131,7 +2134,7 @@ defaults preserve the NHS preset and `Patient` subject.
 
 #### 7.3.1 Consent in the Query Pipeline
 
-> **Partly built.** A FHIR or CDM read of one record answers 403 instead of a reduced record.
+> **Partly built.** A FHIR or CDM read of one record is refused (403, or `CDM_403` in GraphQL) instead of giving a reduced record.
 
 For read operations, the consent check runs **after** the ReBAC permission check and **before** the response is assembled:
 
@@ -2153,7 +2156,7 @@ The consent manager supports a configurable **legitimate-relationship exemption*
 
 #### 7.3.4 Consent Revocation
 
-> **Not built.** A `DENY` decision can be recorded; the relationship exemption (7.3.3) still applies to it.
+> **Not built.** A `DENY` decision can be recorded, but nothing described here follows from it.
 
 When consent is revoked via `revokeConsent`, the system MUST ensure the revocation takes effect promptly and consistently:
 
@@ -2219,6 +2222,8 @@ Both profiles MUST expose the same API and security semantics.
 ## 8. Query and API Layer
 
 ### 8.1 Auto-Generated GraphQL API
+
+> **Partly built.** The FHIR and CDM parts depend on the capabilities that packs declare, not on those of the storage provider.
 
 The ODL schema is compiled into a full GraphQL API. The compilation is deterministic for a given ODL schema and capability profile (from `StorageCapabilities`) — the same inputs produce the same GraphQL API.
 
@@ -2576,7 +2581,7 @@ Governance denials return structured `RATE_LIMITED` or `QUOTA_EXCEEDED` errors (
 
 ### 8.8 Unified Error Model
 
-> **Partly built.** Errors for sign-in and rate limits, and those of the CDM API, have a shorter form. An action that is refused answers 200 with `success: false`.
+> **Partly built.** Errors for sign-in and rate limits, and those of the CDM API, have a shorter form. An action that is refused answers 200 with `success: false`; one that breaks off can answer 500.
 
 All APIs return a consistent machine-readable error envelope.
 

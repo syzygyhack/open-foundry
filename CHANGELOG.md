@@ -28,7 +28,7 @@ are called out under **Breaking changes**.
 ### Added
 
 - **The specification says what is built.** A note under a heading marks what does
-  not exist, or works differently. A section without a note works as described.
+  not exist, or works differently.
 - **Backup and restore for the Compose stack**: `deploy/backup.sh`,
   `deploy/restore.sh` and a guide in `deploy/README.md`, covering data,
   permissions and logins together. A restore keeps the previous database.
