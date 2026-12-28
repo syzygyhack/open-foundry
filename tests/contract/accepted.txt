@@ -1,0 +1,3 @@
+# Breaking changes made on purpose since the last release, one per line, exactly
+# as check.mjs prints them. Describe each in CHANGELOG.md under "Breaking changes".
+# Empty this list in the first commit after a release.

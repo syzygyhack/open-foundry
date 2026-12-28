@@ -86,6 +86,14 @@ pnpm run build && pnpm run typecheck && pnpm run test
 
 `typecheck` covers test files that `build` excludes, so run both.
 
+### Breaking changes
+
+CI compares the APIs, event formats, settings, chart values and packs with the
+last release (`tests/contract/check.mjs`) and fails if something is gone. If you
+meant it, describe it in `CHANGELOG.md` under **Breaking changes** and add the
+line that the check prints to `tests/contract/accepted.txt`. The check cannot see
+a change of behaviour: describe that in the changelog too.
+
 ### Commit messages
 
 Conventional-commit style: `fix(api):`, `feat(odl):`, `docs(packs):`,

@@ -32,6 +32,10 @@ jobs:
         run: |
           pnpm --filter @openfoundry/api spec:all
           git diff --exit-code -- packages/api/spec
+      - name: No unlisted breaking change since the last release
+        run: |
+          git fetch --quiet --depth 1 origin 'refs/tags/v*:refs/tags/v*'
+          node tests/contract/check.mjs
       # Typecheck covers test files too (tsconfig.json), which `build`
       # (tsconfig.build.json) excludes — so this catches type errors in tests
       # that build + vitest (esbuild, no typecheck) would miss.
