@@ -524,13 +524,13 @@ func TestPreconditionFromAdmitPatientAction(t *testing.T) {
 	}
 }
 
-func TestValidateJsonSchemaURIPassthrough(t *testing.T) {
+func TestValidateJsonSchemaURIIsAnError(t *testing.T) {
 	eval, err := New()
 	if err != nil {
 		t.Fatalf("creating evaluator: %v", err)
 	}
 
-	// URI-based schemas are accepted without validation (no registry yet)
+	// There is no registry to look the schema up in.
 	params := mustStructVal(t, map[string]any{
 		"value":       map[string]any{"temperature": 36.6},
 		"valueSchema": "urn:json-schema:my-domain/temperature-v1",
@@ -544,11 +544,8 @@ func TestValidateJsonSchemaURIPassthrough(t *testing.T) {
 		`validateJsonSchema(params.value, params.valueSchema)`,
 		vars, te,
 	)
-	if err != nil {
-		t.Fatalf("evaluate validateJsonSchema (URI): %v", err)
-	}
-	if !result.GetBoolValue() {
-		t.Errorf("expected true for URI-based schema (passthrough), got %v", result)
+	if err == nil {
+		t.Errorf("expected an error for a schema that cannot be looked up, got %v", result)
 	}
 }
 
@@ -671,5 +668,27 @@ func TestParseISO8601Duration(t *testing.T) {
 				t.Errorf("parseISO8601Duration(%q): got %v, expected %v", tt.input, d, tt.expected)
 			}
 		})
+	}
+}
+
+// The gateway does not send links or permissions. "None" would then be a wrong
+// answer, and would let a guard such as count_links(ward, "AdmittedTo") < 20 pass.
+func TestMissingFactsAreErrors(t *testing.T) {
+	eval, err := New()
+	if err != nil {
+		t.Fatalf("creating evaluator: %v", err)
+	}
+	vars := map[string]*structpb.Value{
+		"ward":  mustStructVal(t, map[string]any{"id": "ward-001"}),
+		"actor": mustStructVal(t, map[string]any{"id": "u", "roles": []any{"clinician"}}),
+	}
+	for _, expr := range []string{
+		`!has_link(ward, "AdmittedTo")`,
+		`count_links(ward, "AdmittedTo") < 20`,
+		`!actor.hasPermission("viewer", "ward:ward-001")`,
+	} {
+		if result, err := eval.Evaluate(expr, vars, nil); err == nil {
+			t.Errorf("%s: expected an error, got %v", expr, result)
+		}
 	}
 }

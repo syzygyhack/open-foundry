@@ -5,7 +5,6 @@ package evaluator
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -297,7 +296,8 @@ func hasLinkImpl(lhs, rhs ref.Val) ref.Val {
 	// Look up _links map on the object
 	linksVal := extractField(obj, "_links")
 	if linksVal == nil {
-		return types.Bool(false)
+		// "No link" would be a guess, and would let a guard pass.
+		return types.NewErr("has_link cannot be answered: the links of this object were not supplied")
 	}
 
 	// Check if the linkType key exists in _links
@@ -319,7 +319,7 @@ func countLinksImpl(lhs, rhs ref.Val) ref.Val {
 
 	linksVal := extractField(obj, "_links")
 	if linksVal == nil {
-		return types.Int(0)
+		return types.NewErr("count_links cannot be answered: the links of this object were not supplied")
 	}
 
 	linkList := extractField(linksVal, string(linkType))
@@ -382,7 +382,7 @@ func hasPermissionImpl(args ...ref.Val) ref.Val {
 
 	permsVal := extractField(actor, "permissions")
 	if permsVal == nil {
-		return types.Bool(false)
+		return types.NewErr("hasPermission cannot be answered: the permissions of this actor were not supplied")
 	}
 
 	// permissions is expected to be a list of maps with "permission" and "resource" keys
@@ -479,10 +479,8 @@ func validateJsonSchemaImpl(data, schemaUri ref.Val) ref.Val {
 		return types.Bool(true)
 	}
 
-	// URI-based schema: no registry available yet (deferred post-MVP).
-	// Log a warning and return true to avoid blocking callers.
-	log.Printf("validateJsonSchema: URI-based schema %q accepted without validation (no schema registry)", schema)
-	return types.Bool(true)
+	// There is no registry to look a schema up in, and "valid" would be a guess.
+	return types.NewErr("validateJsonSchema cannot be answered: only inline schemas are supported, got %q", schema)
 }
 
 // parseISO8601Duration parses a subset of ISO 8601 durations used in the

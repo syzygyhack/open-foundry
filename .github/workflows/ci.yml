@@ -39,6 +39,12 @@ jobs:
         run: pnpm run typecheck
       - name: Unit tests
         run: pnpm run test
+      # With the toolchain the image is built with.
+      - name: Rule evaluator tests (Go)
+        working-directory: packages/cel-evaluator
+        run: |
+          image=$(sed -n 's/^FROM \(golang:[^ ]*\) .*/\1/p' Dockerfile)
+          docker run --rm -v "$PWD:/app" -w /app "$image" go test ./...
 
   postgres-integration:
     name: Postgres integration (AGE)
