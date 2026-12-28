@@ -23,7 +23,7 @@ import { OpenFoundryError } from '@openfoundry/spi';
 import type { ConsentService } from '@openfoundry/security';
 import { DEFAULT_CONSENT_PURPOSE, DEFAULT_CONSENT_SUBJECT_TYPES } from '../graphql/types.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
-import { CONSENT_SCAN_HARD_CAP } from '../consent-pagination.js';
+import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
 
 /** Fields of `obj` that store a reference to a consent subject. */
 export function consentReferenceFields(
@@ -184,7 +184,7 @@ export function mayFollowLinks(obj: ObjectType, id: string, ctx: ResolverContext
  * Restrict an aggregate's filter to objects whose subjects consent.
  *
  * Storage cannot see consent, so the matching objects are read and checked
- * first. Past the scan cap the aggregate is refused: a partial total would look
+ * first. Past what one query returns, the aggregate is refused: a partial total would look
  * like a real one, and an unchecked one is what consent forbids.
  */
 export async function consentingFilter(
@@ -197,14 +197,14 @@ export async function consentingFilter(
   if (!gate) return filter;
   const { user, requestContext } = ctx;
   const page = await deps.objectManager.query(
-    obj.name, filter, { limit: CONSENT_SCAN_HARD_CAP, offset: 0 }, requestContext,
+    obj.name, filter, { limit: STORAGE_QUERY_MAX, offset: 0 }, requestContext,
   );
   if (page.totalCount > page.items.length) {
     throw new OpenFoundryError({
       code: 'AGGREGATE_TOO_LARGE',
       category: 'validation',
       message: `Consent must be checked for each ${obj.name}, and too many match; `
-        + `at most ${CONSENT_SCAN_HARD_CAP} can be aggregated. Narrow the filter.`,
+        + `at most ${STORAGE_QUERY_MAX} can be aggregated. Narrow the filter.`,
     });
   }
   const allowed = await gate.filter(page.items, user.id, requestContext.tenantId);

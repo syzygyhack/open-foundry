@@ -16,6 +16,7 @@
 
 import type { FilterExpression, FieldPredicate } from '@openfoundry/spi';
 import { DataPurpose } from '@openfoundry/spi';
+import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
 import { consentGateForType } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { logger } from '../logger.js';
@@ -45,11 +46,12 @@ export interface CdmRouterConfig {
 
 const QUERY_LIMIT = 100;
 /**
- * Row cap for dataset export. Larger sets are truncated to this many rows and
- * the response flags truncation (X-CDM-Export-Truncated). A paged/streaming
- * export would be needed to lift the cap.
+ * Row cap for dataset export: the most storage returns for one query. Larger
+ * sets are truncated to this many rows and the response flags truncation
+ * (X-CDM-Export-Truncated). A paged/streaming export would be needed to lift
+ * the cap.
  */
-const EXPORT_LIMIT = 10_000;
+const EXPORT_LIMIT = STORAGE_QUERY_MAX;
 
 /** Export formats supported by the dataset-export route. */
 const EXPORT_FORMATS = ['ndjson', 'csv'] as const;
@@ -198,10 +200,10 @@ interface CollectedRecords {
  * Fetch the authorised, redacted, consent-filtered, CDM-projected records for an
  * object-kind source type. Shared by the list and export routes.
  *
- * Queries `limit + 1` rows so a full page can be distinguished from a page that
- * exactly fills the limit; the extra row is dropped and `capped` reflects
- * whether rows were left behind (measured before redaction/consent so the
- * signal is honest regardless of how many rows those stages remove).
+ * `capped` reflects whether rows were left behind. It compares the total with
+ * the rows returned, because storage may return fewer than were asked for, and
+ * is measured before redaction/consent so the signal is honest regardless of how
+ * many rows those stages remove.
  */
 async function collectObjectRecords(
   deps: ApiDependencies,
@@ -235,13 +237,12 @@ async function collectObjectRecords(
   const page = await deps.objectManager.query(
     sourceType,
     filter,
-    { limit: limit + 1, offset: 0 },
+    { limit, offset: 0 },
     ctx,
   );
 
-  // Whether the query hit the cap (more rows may exist); drop the probe row.
-  const capped = page.items.length > limit;
-  const pageItems = capped ? page.items.slice(0, limit) : page.items;
+  const pageItems = page.items;
+  const capped = page.totalCount > pageItems.length;
   // On the stored objects: redaction may hide the reference to the subject.
   const gate = consentGateForType(sourceType, deps);
   const items = gate ? await gate.filter(pageItems, user.id, user.tenantId) : pageItems;

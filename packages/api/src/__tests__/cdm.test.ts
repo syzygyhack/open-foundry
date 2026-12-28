@@ -204,7 +204,10 @@ function makeDeps(over: {
     },
     objectManager: {
       get: vi.fn(async () => over.getResult ?? null),
-      query: vi.fn(async () => ({ items: over.queryItems ?? [] })),
+      query: vi.fn(async (_type: string, _filter: unknown, options: { limit: number }) => {
+        const all = over.queryItems ?? [];
+        return { items: all.slice(0, options.limit), totalCount: all.length, hasNextPage: all.length > options.limit };
+      }),
     },
     linkManager: { getLinks: vi.fn(async () => ({ items: [] })) },
   } as unknown as ApiDependencies;
@@ -408,9 +411,7 @@ describe('CDM dataset export (v0.2.0 B3)', () => {
 });
 
 describe('CDM truncation signalling', () => {
-  // The mock objectManager.query ignores the limit and returns all queryItems,
-  // so a queryItems set larger than the route limit exercises the +1 probe and
-  // the capped/slice logic. The list route uses QUERY_LIMIT=100.
+  // The list route uses QUERY_LIMIT=100, so one more row than that is left behind.
   const overLimit = Array.from({ length: 101 }, (_, i) => ({
     _id: `p-${i}`, _version: 1, name: `Pat ${i}`, status: 'ACTIVE',
   }));

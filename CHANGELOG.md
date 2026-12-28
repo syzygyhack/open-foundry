@@ -10,6 +10,17 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A CDM export says when it was cut short.** Storage returns at most 1,000 rows
+  for one query, but the export assumed 10,000. A larger export stopped at 1,000
+  rows with `X-CDM-Export-Truncated: false`. The header is now correct, and
+  `X-CDM-Export-Limit` gives the real limit.
+- **The limit on aggregates that need consent is stated correctly.** It is 1,000
+  matching objects, not the 10,000 given in the 0.4.5 changelog, the
+  specification and the `AGGREGATE_TOO_LARGE` message. What is accepted and
+  refused has not changed.
+
 ## [0.4.5] - 2026-12-27
 
 Replaces 0.4.4, which was withdrawn the day it was released: it could stall under
@@ -62,8 +73,8 @@ the breaking changes of both.
 - **Custom storage providers need three more methods.** `Transaction` in
   `@openfoundry/spi` gained `getObject`, `queryObjects` and `getLinks`. The
   conformance suite covers them.
-- **Aggregates over more than 10,000 data subjects, or records about them, are
-  refused** with `AGGREGATE_TOO_LARGE`. Narrow the filter. Other types have no
+- **Aggregates over more than 1,000 data subjects, or records about them, are
+  refused** (corrected: this entry first said 10,000) with `AGGREGATE_TOO_LARGE`. Narrow the filter. Other types have no
   limit.
 - **Create an object before granting access to it.** The relationships API used
   to accept any ID.

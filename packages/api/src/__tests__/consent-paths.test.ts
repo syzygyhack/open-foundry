@@ -4,7 +4,7 @@
  * actions on more than one subject. Real engine and in-memory storage.
  */
 import { resolve } from 'node:path';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ActionExecutor, parseActionManifest } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
 import {
@@ -17,7 +17,6 @@ import type { OpenFgaClientInterface } from '@openfoundry/security';
 import type { OntologySchema } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { createCdmRouter } from '../cdm/index.js';
-import { CONSENT_SCAN_HARD_CAP } from '../consent-pagination.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
@@ -106,10 +105,36 @@ describe('consent on the NHS pack', () => {
   });
 
   it('refuses an aggregate over more subjects than it can check, rather than guess', async () => {
-    vi.spyOn(env.deps.objectManager, 'query').mockResolvedValue(
-      { items: [], totalCount: CONSENT_SCAN_HARD_CAP + 1, hasNextPage: true } as never);
-    const res = await env.rest('POST', '/api/v1/patients/aggregate', {}, aggregation);
-    expect(res).toMatchObject({ status: 400, error: { code: 'AGGREGATE_TOO_LARGE' } });
+    const more = async (n: number) => {
+      for (let i = 0; i < n; i++) await env.create('Patient', { nhsNumber: `n${i}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' });
+    };
+    await more(998);
+    expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, aggregation)).toMatchObject({ status: 200 });
+    await more(1);
+    // The message must give the limit that really applies.
+    expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, aggregation)).toMatchObject({
+      status: 400, error: { code: 'AGGREGATE_TOO_LARGE', message: expect.stringContaining('at most 1000 ') },
+    });
+  });
+
+  it('pages a search past the first 1,000 matches', async () => {
+    for (let i = 0; i < 1004; i++) {
+      await env.decide(await env.create('Patient', { nhsNumber: `n${i}`, name: 'Findable', dateOfBirth: '1950-01-01', status: 'ACTIVE' }), 'GRANT');
+    }
+    const page = await env.rest('GET', '/api/v1/patients/search', {}, undefined, { q: 'Findable', limit: '10', offset: '1000' });
+    expect(page.data).toHaveLength(4);
+    expect(page.pagination).toMatchObject({ totalCount: 1004, hasNextPage: false });
+  });
+
+  it('says when a CDM export was cut short', async () => {
+    const exported = async () => {
+      const res = await createCdmRouter({ deps: env.deps })({ method: 'GET', path: '/Ward/export', query: {}, user });
+      return { rows: String(res.body).split('\n').length, truncated: res.headers['X-CDM-Export-Truncated'], limit: res.headers['X-CDM-Export-Limit'] };
+    };
+    for (let i = 0; i < 999; i++) await env.create('Ward', { name: `w${i}`, specialty: 's', capacity: 1 });
+    expect(await exported()).toEqual({ rows: 1000, truncated: 'false', limit: '1000' });
+    await env.create('Ward', { name: 'one more', specialty: 's', capacity: 1 });
+    expect(await exported()).toEqual({ rows: 1000, truncated: 'true', limit: '1000' });
   });
 
   it('lists no link of a subject who refuses, from either end, and pages over the rest', async () => {

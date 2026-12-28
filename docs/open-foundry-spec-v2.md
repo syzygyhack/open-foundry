@@ -2009,7 +2009,7 @@ For read operations, the consent check runs **after** the ReBAC permission check
 2. For each accessible object that represents a data subject (e.g., Patient), or that stores a reference to one in a field (e.g., `DischargeRecord.patient`), the consent manager checks whether the data subject has consented to the stated purpose. Objects of any other type have no data subject and are not subject to consent.
 3. If consent is denied, the object is either excluded from results (for list queries) or returned with all fields redacted except the identifier (for single-object queries), with `_consentRestricted: true`. This field is part of the generated schema (see Section 8.1.1).
 4. A link needs the consent of a data subject at either end, whichever end it is listed from. Fields that follow links from a withheld object return nothing.
-5. An aggregate covers only objects whose subjects consent. Each matching object has to be checked, so an aggregate over more than 10,000 of a type that consent applies to is refused with `AGGREGATE_TOO_LARGE` rather than answered in part.
+5. An aggregate covers only objects whose subjects consent. Each matching object has to be checked, so an aggregate over more than 1,000 of a type that consent applies to is refused with `AGGREGATE_TOO_LARGE` rather than answered in part.
 
 #### 7.3.2 Consent in the Action Pipeline
 

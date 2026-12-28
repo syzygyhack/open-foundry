@@ -18,6 +18,12 @@
 export const CONSENT_SCAN_FLOOR = 1000;
 /** Hard ceiling on rows scanned in one consent-aware page request. */
 export const CONSENT_SCAN_HARD_CAP = 10_000;
+/**
+ * The most rows storage returns for one object or link query, whatever limit is
+ * asked for. Search has no such limit. So a consent-aware list reaches only the
+ * first 1,000 matching rows, and a search the first CONSENT_SCAN_HARD_CAP.
+ */
+export const STORAGE_QUERY_MAX = 1000;
 
 export interface ConsentPage<T> {
   items: T[];
