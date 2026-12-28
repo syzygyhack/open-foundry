@@ -8,6 +8,8 @@
  *
  * With a pool of ONE, any query that bypasses the open transaction cannot get a
  * connection at all, so these tests catch that without depending on timing.
+ * Every shipped action runs that way, against the real audit and consent stores;
+ * a new action without a case here fails the run.
  *
  * Requires PostgreSQL with Apache AGE; set PG_TEST_URL or they are skipped.
  */
@@ -15,21 +17,22 @@
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ActionExecutor } from '@openfoundry/actions';
-import { ConsentService, MemoryAuditStore, AuditWriter } from '@openfoundry/security';
+import { ConsentService, AuditWriter } from '@openfoundry/security';
 import type { AuthorizationService } from '@openfoundry/security';
-import { PostgresConsentStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
+import { PostgresAuditStore, PostgresConsentStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
 import { parsePostgresUrl } from '../config.js';
 import { loadDomainPacks } from '../schema-loader.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
 const PACKS = resolve(import.meta.dirname, '../../../../domain-packs');
+const EXAMPLES = resolve(import.meta.dirname, '../../../../examples');
 const ctx = { tenantId: 'actions-pg', actorId: 'tester' };
 const actor = { id: 'tester', type: 'user' as const, roles: ['admin'] };
 
 type Packs = Awaited<ReturnType<typeof loadDomainPacks>>;
 
-async function environment(packNames: string[], maxPoolSize: number) {
-  const packs: Packs = await loadDomainPacks(PACKS, packNames);
+async function environment(packNames: string[], maxPoolSize: number, root = PACKS) {
+  const packs: Packs = await loadDomainPacks(root, packNames);
   const dataSchema = `actions_pg_${process.pid}_${packNames.at(-1)!.replace(/\W/g, '_')}_${maxPoolSize}`;
   const storage = new PostgresStorageProvider({ ...parsePostgresUrl(PG_TEST_URL!), maxPoolSize, dataSchema });
   await storage.pool.query(`CREATE SCHEMA "${dataSchema}"`);
@@ -37,12 +40,14 @@ async function environment(packNames: string[], maxPoolSize: number) {
   const consent = new ConsentService(new PostgresConsentStore(storage.pool), {} as AuthorizationService, {
     directCareExemptionEnabled: false,
   });
+  const audit = new AuditWriter(new PostgresAuditStore(storage.pool));
+  const ran = new Set<string>();
   let failConsentAfterWrite = false;
   const executor = new ActionExecutor({
     storage,
     security: { checkPermission: async () => ({ allowed: true }) },
     cel: { evaluate: async () => ({ value: true }) },
-    auditWriter: { write: async (r) => { await new AuditWriter(new MemoryAuditStore()).write(r); } },
+    auditWriter: { write: async (r) => { await audit.write(r); } },
     consentManager: new Proxy(consent, {
       get(target, key) {
         if (key !== 'recordConsent') return Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key);
@@ -57,12 +62,20 @@ async function environment(packNames: string[], maxPoolSize: number) {
     storage,
     consent,
     failConsentAfterWrite(on: boolean) { failConsentAfterWrite = on; },
-    run: (name: string, params: Record<string, unknown>) =>
-      executor.execute(packs.manifestRegistry.get(name)!, params, actor, { requestContext: ctx }, packs.parsed),
+    /** Actions of the pack that no test has run successfully yet. */
+    notRun: () => packs.parsed.actionTypes.map((a) => a.name).filter((name) => !ran.has(name)),
+    create: async (type: string, properties: Record<string, unknown>) =>
+      (await storage.createObject(ctx, type, properties))._id,
+    async run(name: string, params: Record<string, unknown>) {
+      const result = await executor.execute(packs.manifestRegistry.get(name)!, params, actor, { requestContext: ctx }, packs.parsed);
+      if (result.success) ran.add(name);
+      return result;
+    },
     async close() {
       try {
         await storage.pool.query(`DROP SCHEMA "${dataSchema}" CASCADE`);
         await storage.pool.query(`DELETE FROM "consent"."consent_records" WHERE "tenant_id" = $1`, [ctx.tenantId]);
+        await storage.pool.query(`DELETE FROM "audit"."audit_records" WHERE "actor_id" = $1`, [actor.id]);
       } finally {
         await storage.close();
       }
@@ -76,11 +89,23 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
   describe('with a pool of one', () => {
     let nhs: Env;
     let aml: Env;
+    let supply: Env;
+    let library: Env;
     beforeAll(async () => {
       nhs = await environment(['core', 'nhs-acute'], 1);
       aml = await environment(['aml'], 1);
+      supply = await environment(['supply-chain'], 1);
+      library = await environment(['library-pack'], 1, EXAMPLES);
     }, 60_000);
-    afterAll(async () => { await nhs?.close(); await aml?.close(); });
+    afterAll(async () => { for (const env of [nhs, aml, supply, library]) await env?.close(); });
+
+    const runAll = async (env: Env, steps: [string, Record<string, unknown>][]) => {
+      for (const [name, params] of steps) {
+        const result = await env.run(name, params);
+        expect(result.errors, name).toEqual([]);
+        expect(result.success, name).toBe(true);
+      }
+    };
 
     const registered = async (nhsNumber: string) => {
       const result = await nhs.run('RegisterPatient', { name: 'P', dateOfBirth: '1950-01-01', nhsNumber });
@@ -101,17 +126,68 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       const consultant = (await nhs.storage.createObject(ctx, 'Consultant', { name: 'Dr', gmcNumber: 'G1', specialty: 's' }))._id;
       const patient = await registered('1000000001');
 
-      for (const [name, params] of [
+      await runAll(nhs, [
         ['AdmitPatient', { patient, ward: a, bed: bedA, consultant }],
         ['TransferWard', { patient, toWard: b, toBed: bedB }],
         ['DischargePatient', { patient, destination: 'HOME' }],
         ['CleanBed', { bed: bedB }],
-      ] as const) {
-        const result = await nhs.run(name, params);
-        expect(result.errors, name).toEqual([]);
-        expect(result.success, name).toBe(true);
-      }
+      ]);
       expect((await nhs.storage.getLinks(ctx, patient, 'AdmittedTo', 'outbound')).items).toHaveLength(0);
+      expect(nhs.notRun()).toEqual([]);
+    }, 60_000);
+
+    it('runs every anti-money-laundering action', async () => {
+      const at = '2026-01-01T00:00:00Z';
+      const customer = await aml.create('Customer', { externalId: 'X1', name: 'n', type: 'INDIVIDUAL', riskLevel: 'LOW', kycStatus: 'VERIFIED', country: 'GB' });
+      const account = await aml.create('Account', { accountNumber: 'A1', type: 'CHECKING', status: 'ACTIVE', currency: 'GBP', customer, openDate: '2026-01-01' });
+      const transaction = await aml.create('Transaction', { referenceId: 'T1', type: 'WIRE', status: 'CLEARED', amount: 5, currency: 'GBP', sourceAccount: account, transactionDate: at });
+      const made = async (name: string, params: Record<string, unknown>, type: string) => {
+        const result = await aml.run(name, params);
+        expect(result.errors, name).toEqual([]);
+        return result.affectedObjects.find((o) => o.type === type)!.id;
+      };
+      const investigationCase = await made('OpenCase', { caseNumber: 'C-all', priority: 'HIGH', assignedAnalyst: 'x' }, 'Case');
+      const alert = await made('FlagTransaction', { transaction, customer, alertNumber: 'AL1', severity: 'HIGH', ruleName: 'r' }, 'Alert');
+      await runAll(aml, [['AssignAlertToCase', { alert, investigationCase }], ['FreezeAccount', { account, reason: 'r' }]]);
+      const sar = await made('FileReport', { investigationCase, sarNumber: 'S1', narrative: 'n', amount: 5, reportingEntity: 'e' }, 'SuspiciousActivityReport');
+      await runAll(aml, [['SubmitReport', { sar, investigationCase }]]);
+      expect(aml.notRun()).toEqual([]);
+    }, 60_000);
+
+    it('runs every supply-chain action', async () => {
+      const at = '2026-01-01T00:00:00Z';
+      const facility = (code: string) => supply.create('Facility', { name: code, code, type: 'WAREHOUSE', status: 'OPERATIONAL', country: 'GB', capacity: 9 });
+      const [origin, destination] = [await facility('F1'), await facility('F2')];
+      const supplier = await supply.create('Supplier', { name: 's', code: 'S1', tier: 'APPROVED', country: 'GB' });
+      const product = await supply.create('Product', { sku: 'P1', name: 'p', category: 'c', unitOfMeasure: 'each', reorderPoint: 1, reorderQuantity: 1 });
+      const inventoryRecord = await supply.create('InventoryRecord', { quantity: 1, reservedQuantity: 0, stockLevel: 'LOW', product, facility: destination });
+      const order = async (orderNumber: string) => {
+        const result = await supply.run('CreateOrder', { supplier, product, orderNumber, quantity: 2, unitCost: 1.5, currency: 'GBP', requestedDeliveryDate: at });
+        expect(result.errors).toEqual([]);
+        return result.affectedObjects[0]!.id;
+      };
+      const [shipped, cancelled] = [await order('O1'), await order('O2')];
+      const ship = await supply.run('ShipOrder', { order: shipped, origin, destination, trackingNumber: 'K1', transportMode: 'ROAD', estimatedArrival: at });
+      expect(ship.errors).toEqual([]);
+      const shipment = ship.affectedObjects.find((o) => o.type === 'Shipment')!.id;
+      await runAll(supply, [
+        ['ReceiveShipment', { shipment, order: shipped, destination, product, inventoryRecord, receivedQuantity: 2, stockLevel: 'ADEQUATE' }],
+        ['CancelOrder', { order: cancelled, reason: 'r' }],
+      ]);
+      expect(supply.notRun()).toEqual([]);
+    }, 60_000);
+
+    it('runs every action of the example pack', async () => {
+      const book = await library.create('Book', { title: 't', author: 'a', status: 'AVAILABLE' });
+      const member = await library.create('Member', { name: 'm' });
+      await runAll(library, [['BorrowBook', { book, member }], ['ReturnBook', { book }]]);
+      expect(library.notRun()).toEqual([]);
+    }, 60_000);
+
+    it('writes the audit record of each action', async () => {
+      const { rows } = await nhs.storage.pool.query(
+        `SELECT DISTINCT "op_action_type" AS name FROM "audit"."audit_records" WHERE "actor_id" = $1`, [actor.id]);
+      expect(rows.map((r) => r.name)).toEqual(expect.arrayContaining(['AdmitPatient', 'SubmitReport', 'ReceiveShipment', 'ReturnBook']));
     }, 60_000);
 
     it('checks @unique inside the transaction', async () => {
