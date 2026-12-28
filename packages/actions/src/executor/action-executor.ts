@@ -204,18 +204,22 @@ function storedFields(schema: ParsedSchema, obj: OntologyObject): Record<string,
   return Object.fromEntries(Object.entries(obj).filter(([name]) => !links.has(name)));
 }
 
+/** A rule split at its string literals, which are the odd entries. */
+const splitStrings = (expr: string): string[] => expr.split(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/);
+
 /**
  * The first path in a rule that names a link or computed field whose value is not
  * known: a list of links, a link whose object cannot be read, or a computed field.
- * Leaving it to CEL would make `!has(x)` true.
+ * Leaving it to CEL would make `!has(x)` true. `thisType` is the type of `this`.
  */
-function unknownPath(expr: string, context: Record<string, unknown>, schema: ParsedSchema): string | undefined {
-  for (const [path] of expr.matchAll(/[a-zA-Z_]\w*(?:\.\w+)+/g)) {
+function unknownPath(expr: string, context: Record<string, unknown>, schema: ParsedSchema, thisType?: string): string | undefined {
+  const code = splitStrings(expr).filter((_, i) => i % 2 === 0).join(' ');
+  for (const [path] of code.matchAll(/[a-zA-Z_]\w*(?:\s*\.\s*\w+)+/g)) {
     let current: unknown = context;
-    for (const part of path.split('.')) {
+    for (const part of path.split(/\s*\.\s*/)) {
       if (typeof current !== 'object' || current === null) break;
       const obj = current as Record<string, unknown>;
-      if (obj[part] === undefined && fieldsOf(schema, String(obj['_type'])).some((f) => (
+      if (obj[part] === undefined && fieldsOf(schema, obj === context['this'] && thisType ? thisType : String(obj['_type'])).some((f) => (
         f.name === part && f.directives.some((d) => d.kind === 'link' || d.kind === 'computed')
       ))) return path;
       current = obj[part];
@@ -1020,12 +1024,12 @@ export class ActionExecutor {
   ): Promise<void> {
     const errors = failures.filter((f) => f.severity !== 'warning');
     // A field left out is null to a constraint, as it will be once stored.
-    const whole = { _type: type, ...Object.fromEntries(fieldsOf(schema, type).filter(isStored).map((f) => [f.name, null])), ...properties };
+    const whole = { ...Object.fromEntries(fieldsOf(schema, type).filter(isStored).map((f) => [f.name, null])), ...properties };
     for (const pending of failures) {
       if (pending.severity !== 'warning' || pending.expr === undefined) continue;
       const value = pending.field === undefined ? undefined : properties[pending.field];
       if (pending.field !== undefined && (value === undefined || value === null)) continue;
-      const result = await this.evaluateRule(pending.expr, { value, this: whole }, schema);
+      const result = await this.evaluateRule(pending.expr, { value, this: whole }, schema, type);
       if (result.value === true) continue;
       if (typeof result.value !== 'boolean') {
         logger.warn({ target, field: pending.field, expr: pending.expr, err: result.error }, 'Constraint could not be evaluated');
@@ -1230,10 +1234,12 @@ export class ActionExecutor {
   }
 
   /** Evaluate a rule. CEL's `has(x)` is true for a null; here a null counts as not there. */
-  private async evaluateRule(expr: string, context: Record<string, unknown>, schema: ParsedSchema): Promise<{ value?: unknown; error?: string }> {
-    const unknown = unknownPath(expr, context, schema);
+  private async evaluateRule(expr: string, context: Record<string, unknown>, schema: ParsedSchema, thisType?: string): Promise<{ value?: unknown; error?: string }> {
+    const unknown = unknownPath(expr, context, schema, thisType);
     if (unknown !== undefined) return { error: `the value of ${unknown} is not known` };
-    return this.config.cel.evaluate(expr.replace(/\bhas\(\s*([\w.]+)\s*\)/g, '(has($1) && $1 != null)'), context);
+    const nullAware = splitStrings(expr)
+      .map((part, i) => (i % 2 ? part : part.replace(/\bhas\(\s*([\w.\s]+?)\s*\)/g, '(has($1) && $1 != null)'))).join('');
+    return this.config.cel.evaluate(nullAware, context);
   }
 
   /** Whether an effect's condition holds. One that cannot be evaluated fails the action. */

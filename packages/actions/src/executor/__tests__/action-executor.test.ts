@@ -1277,8 +1277,20 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
         expect(vars['patient']).toMatchObject({ bed: null, ward: { _id: ward._id } });
       });
 
+      it('leaves quoted text in a rule alone, and adds nothing to what a constraint sees', async () => {
+        const rule = "patient.name != 'has(patient.wards)' && has(patient.name)";
+        const schema = {
+          ...WITH_LINKS,
+          objectTypes: WITH_LINKS.objectTypes.map((o) => (o.name === 'Patient'
+            ? { ...o, directives: [...o.directives, { kind: 'constraint' as const, expr: 'this.exists(k, this[k] != null)' }] } : o)),
+        };
+        await run(schema, rule);
+        expect(seen[0]![0]).toBe("patient.name != 'has(patient.wards)' && (has(patient.name) && patient.name != null)");
+        expect(seen[1]![1]['this']).not.toHaveProperty('_type');
+      });
+
       it('refuses a rule that reads a list of links, whichever way it asks', async () => {
-        for (const rule of ['size(patient.wards) < 5', '!has(patient.wards)']) {
+        for (const rule of ['size(patient.wards) < 5', '!has(patient.wards)', '!has(patient . wards)']) {
           expect((await run(WITH_LINKS, rule)).result.errors[0]?.message).toContain('cannot be checked');
         }
         const constrained = {
