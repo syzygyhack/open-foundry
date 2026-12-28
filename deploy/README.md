@@ -588,7 +588,9 @@ you, and should be encrypted before it goes anywhere else.
 
 ### Restore
 
-Use the same release that made the backup, with its `.env` in place:
+Use the same release that made the backup, with its `.env` in place. The script
+refuses if `OPENFGA_STORE_ID` is not the one in use when the backup was made,
+because permissions would then be missing or wrong.
 
 ```bash
 ./restore.sh ~/openfoundry-backup.sql

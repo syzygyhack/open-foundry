@@ -35,9 +35,13 @@ const TYPES = {
   facilitys: 'Facility', purchaseOrders: 'PurchaseOrder', shipments: 'Shipment',
 };
 
+// Set here because the caller's own COMPOSE_PROJECT_NAME would win over the name in
+// compose.yaml, and `down` would then remove that project. Run one check at a time.
+const PROJECT = { COMPOSE_PROJECT_NAME: 'of-upgrade' };
+
 export function compose(args, env = {}, options = {}) {
   return execFileSync('docker', ['compose', '-f', `${HERE}/compose.yaml`, ...args], {
-    env: { ...process.env, JWKS, ...env }, stdio: ['pipe', 'pipe', 'inherit'], maxBuffer: 1 << 28, ...options,
+    env: { ...process.env, ...PROJECT, JWKS, ...env }, stdio: ['pipe', 'pipe', 'inherit'], maxBuffer: 1 << 28, ...options,
   });
 }
 
@@ -98,7 +102,7 @@ export async function call(user, method, path, body) {
 /** Run deploy/backup.sh or deploy/restore.sh against this stack. */
 export function deployScript(name, file) {
   execFileSync(`${HERE}/../../deploy/${name}`, [file], {
-    env: { ...process.env, JWKS, ...IMAGES, COMPOSE_FILE: `${HERE}/compose.yaml` }, stdio: ['ignore', 'ignore', 'inherit'],
+    env: { ...process.env, ...PROJECT, JWKS, ...IMAGES, COMPOSE_FILE: `${HERE}/compose.yaml` }, stdio: ['ignore', 'ignore', 'inherit'],
   });
 }
 
@@ -153,9 +157,9 @@ export async function permissions(store) {
   return { model, tuples };
 }
 
-/** How many nodes, and admissions leading from them, the graph copy has for a patient. */
-export function graphCopy(id) {
+/** How many nodes the graph copy has for an object, and admissions leading from it. */
+export function graphCopy(type, id) {
   const count = (pattern) => Number(sql(`LOAD 'age'; SET search_path = ag_catalog, public;
     SELECT * FROM cypher('openfoundry', $$ MATCH ${pattern} RETURN count(*) $$) AS (n agtype)`));
-  return { nodes: count(`(p:Patient {id: '${id}'})`), admissions: count(`(p:Patient {id: '${id}'})-[a:AdmittedTo]->()`) };
+  return { nodes: count(`(o:${type} {id: '${id}'})`), admissions: count(`(o:${type} {id: '${id}'})-[a:AdmittedTo]->()`) };
 }

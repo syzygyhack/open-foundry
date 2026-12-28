@@ -12,13 +12,31 @@ tail -n 20 -- "$file" | grep -q 'PostgreSQL database dump complete' || { echo "$
 
 services=$(docker compose ps --services --status running)
 others=$(grep -vx postgresql <<<"$services" || true)
+# The OpenFGA store the gateway uses: as it runs now, or else as configured.
+if grep -qx api-gateway <<<"$services"; then
+  store=$(docker compose exec -T api-gateway printenv OPENFGA_STORE_ID || true)
+else
+  store=$(docker compose config --environment | sed -n 's/^OPENFGA_STORE_ID=//p')
+fi
+saved=$(tail -n 1 -- "$file" | sed -n 's/^-- Open Foundry: OPENFGA_STORE_ID=//p')
+if [ -n "$saved" ] && [ "$saved" != "$store" ]; then
+  echo "This backup's permissions are in OpenFGA store $saved, but the gateway is set to '${store}'." >&2
+  echo "Set OPENFGA_STORE_ID=$saved in .env, recreate the gateway if it is running, and try again." >&2
+  exit 1
+fi
 db() { docker compose exec -T postgresql sh -euc "$1"; }
+# Names of their own: PostgreSQL cuts a name at 63 bytes, so one made by adding to
+# the database's name could turn out to be the database itself.
+now=$(date -u +%Y%m%d%H%M%S)
+new="restoring_${now}_$$"
+kept="replaced_${now}_$$"
+created=
 
 finish() {
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "Restore failed. The current database is unchanged." >&2
-    db 'dropdb -U "$POSTGRES_USER" --if-exists "${POSTGRES_DB}_restoring"' || true
+    [ -z "$created" ] || db "dropdb -U \"\$POSTGRES_USER\" $new" || true
   fi
   # `start`, not `up`: it keeps each container's settings, such as production mode.
   # shellcheck disable=SC2086
@@ -32,13 +50,13 @@ grep -qx postgresql <<<"$services" || docker compose up -d --wait --no-recreate 
 
 # template0: the database the image creates already contains Apache AGE, and so
 # may template1, but the backup brings its own.
-db 'dropdb -U "$POSTGRES_USER" --if-exists "${POSTGRES_DB}_restoring"
-    createdb -U "$POSTGRES_USER" -T template0 "${POSTGRES_DB}_restoring"'
-db 'psql -q -o /dev/null -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" "${POSTGRES_DB}_restoring"' < "$file"
-db 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "${POSTGRES_DB}_restoring"' < repair-graph-after-restore.sql
+db "createdb -U \"\$POSTGRES_USER\" -T template0 $new"
+created=yes
+db "psql -q -o /dev/null -v ON_ERROR_STOP=1 --single-transaction -U \"\$POSTGRES_USER\" $new" < "$file"
+db "psql -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" $new" < repair-graph-after-restore.sql
 
-kept="replaced_$(date -u +%Y%m%d%H%M%S)"
 db "psql -q -v ON_ERROR_STOP=1 --single-transaction -U \"\$POSTGRES_USER\" -d postgres \
-  -c \"ALTER DATABASE \\\"\$POSTGRES_DB\\\" RENAME TO \\\"\${POSTGRES_DB}_$kept\\\"\" \
-  -c \"ALTER DATABASE \\\"\${POSTGRES_DB}_restoring\\\" RENAME TO \\\"\$POSTGRES_DB\\\"\""
-echo "Restored. The previous database is kept with the suffix _$kept; drop it once you have checked the result."
+  -c \"ALTER DATABASE \\\"\$POSTGRES_DB\\\" RENAME TO $kept\" \
+  -c \"ALTER DATABASE $new RENAME TO \\\"\$POSTGRES_DB\\\"\""
+created=
+echo "Restored. The previous database is kept as $kept; drop it once you have checked the result."

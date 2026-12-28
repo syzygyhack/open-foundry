@@ -15,7 +15,8 @@ services:
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-openfoundry}"]
+      # Over TCP: while the database is first set up it listens on a socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-openfoundry}"]
       interval: 5s
       timeout: 3s
       retries: 10

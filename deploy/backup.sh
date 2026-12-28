@@ -14,10 +14,18 @@ cd "$(dirname "$0")"
 services=$(docker compose ps --services --status running)
 grep -qx postgresql <<<"$services" || { echo "PostgreSQL is not running." >&2; exit 1; }
 others=$(grep -vx postgresql <<<"$services" || true)
+# The OpenFGA store the gateway uses: as it runs now, or else as configured.
+if grep -qx api-gateway <<<"$services"; then
+  store=$(docker compose exec -T api-gateway printenv OPENFGA_STORE_ID || true)
+else
+  store=$(docker compose config --environment | sed -n 's/^OPENFGA_STORE_ID=//p')
+fi
 
+# Beside FILE, under a name nobody else uses, and readable by its owner only.
+partial=$(mktemp -- "$file.XXXXXX")
 finish() {
   status=$?
-  rm -f -- "$file.partial"
+  rm -f -- "$partial"
   # `start`, not `up`: it keeps each container's settings, such as production mode.
   # shellcheck disable=SC2086
   [ -z "$others" ] || docker compose start $others || status=1
@@ -27,8 +35,10 @@ trap finish EXIT
 # shellcheck disable=SC2086
 [ -z "$others" ] || docker compose stop $others
 
-umask 077
-docker compose exec -T postgresql sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$file.partial"
-tail -n 20 -- "$file.partial" | grep -q 'PostgreSQL database dump complete' || { echo "The backup is incomplete." >&2; exit 1; }
-mv -- "$file.partial" "$file"
+docker compose exec -T postgresql sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$partial"
+tail -n 20 -- "$partial" | grep -q 'PostgreSQL database dump complete' || { echo "The backup is incomplete." >&2; exit 1; }
+# restore.sh refuses to run with another OpenFGA store than the one used here.
+echo "-- Open Foundry: OPENFGA_STORE_ID=$store" >> "$partial"
+mv -n -- "$partial" "$file"
+[ ! -e "$partial" ] || { echo "$file already exists." >&2; exit 1; }
 echo "Saved $file"

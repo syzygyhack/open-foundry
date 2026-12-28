@@ -39,7 +39,7 @@ async function samePermissions() {
   const { model, tuples } = await permissions(openfgaStore);
   const saved = read('openfga');
   assert.deepEqual(tuples, saved.tuples, 'every permission is kept');
-  assert.deepEqual(model.type_definitions, saved.model.type_definitions, 'the permission rules are the same');
+  assert.deepEqual({ ...model, id: '' }, { ...saved.model, id: '' }, 'the permission rules are the same');
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'of-upgrade-'));
@@ -60,12 +60,14 @@ try {
   // It is a working system, not only a readable one.
   const { clinicianA } = USERS;
   const patient = objects.patients.stays;
-  assert.deepEqual(graphCopy(patient), { nodes: 1, admissions: 1 });
+  assert.deepEqual(graphCopy('Patient', patient), { nodes: 1, admissions: 1 });
   const { status, body } = await call(clinicianA, 'POST', '/actions/DischargePatient', { patient, destination: 'HOME' });
   assert.equal(body?.data?.success, true, `a discharge works: ${status} ${JSON.stringify(body)}`);
   assert.equal((await call(clinicianA, 'GET', `/patients/${patient}`)).status, 403, 'and ends the ward\'s access');
   assert.equal(sql(`SELECT count(*) FROM audit.audit_records WHERE op_action_type = 'DischargePatient'`), '2', 'and is audited');
-  assert.deepEqual(graphCopy(patient), { nodes: 1, admissions: 0 }, 'and reaches the graph copy');
+  assert.deepEqual(graphCopy('Patient', patient), { nodes: 1, admissions: 0 }, 'and reaches the graph copy');
+  const record = body.data.affectedObjects.find((o) => o.typeName === 'DischargeRecord').id;
+  assert.deepEqual(graphCopy('DischargeRecord', record), { nodes: 1, admissions: 0 });
 
   // Its own backup restores to the same state, and the services come back.
   const before = contents();
