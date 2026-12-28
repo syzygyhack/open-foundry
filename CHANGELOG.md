@@ -12,12 +12,12 @@ are called out under **Breaking changes**.
 
 ### Added
 
-- **A tested guide to backup and restore** in `deploy/README.md`, for data,
-  permissions and logins together.
-- **`deploy/repair-graph-after-restore.sql`**, to run after restoring a database
-  dump. Without it every write to the graph copy fails, with only a warning in
-  the log. Objects, permissions, consent and audit are not affected, so an
-  existing restored system can run it at any time with the gateway stopped.
+- **Backup and restore for the Compose stack**: `deploy/backup.sh`,
+  `deploy/restore.sh` and a guide in `deploy/README.md`, covering data,
+  permissions and logins together. A restore keeps the previous database.
+- **`deploy/repair-graph-after-restore.sql`**, for those who restore a dump with
+  their own commands. Without it every write to the graph copy fails, with only a
+  warning in the log. Objects, permissions, consent and audit are not affected.
 
 ### Fixed
 

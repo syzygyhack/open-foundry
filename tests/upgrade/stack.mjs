@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createSign, generateKeyPairSync } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -64,7 +63,12 @@ export async function until(what, check, seconds = 90) {
 /** Start (or restart) the gateway and wait until it answers. */
 export async function startGateway(env) {
   up(['--force-recreate', '--no-deps', 'api-gateway'], env);
-  await until('the gateway', async () => (await fetch(`${GATEWAY}/.well-known/apollo/server-health`)).ok)
+  await gatewayReady();
+}
+
+/** Wait until a signed-in request is answered: that needs the token issuer too. */
+export async function gatewayReady() {
+  await until('the gateway', async () => (await call(USERS.adminA, 'GET', '/wards')).status === 200)
     .catch((err) => { console.error(logs('api-gateway').split('\n').slice(-25).join('\n')); throw err; });
 }
 
@@ -91,16 +95,11 @@ export async function call(user, method, path, body) {
   return { status: response.status, body: await response.json().catch(() => null) };
 }
 
-/**
- * Load a plain SQL dump, as the backup guide does: into a database made from
- * template0, because the image has already put AGE into the one it creates.
- */
-export function restore(dump) {
-  for (const command of [['dropdb'], ['createdb', '-T', 'template0']]) {
-    compose(['exec', '-T', 'postgresql', ...command, '-U', 'openfoundry', 'openfoundry'], IMAGES);
-  }
-  compose(['exec', '-T', 'postgresql', 'psql', '-U', 'openfoundry', '-d', 'openfoundry', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-q', '-o', '/dev/null'], IMAGES, { input: dump });
-  sql(readFileSync(`${HERE}/../../deploy/repair-graph-after-restore.sql`, 'utf8'));
+/** Run deploy/backup.sh or deploy/restore.sh against this stack. */
+export function deployScript(name, file) {
+  execFileSync(`${HERE}/../../deploy/${name}`, [file], {
+    env: { ...process.env, JWKS, ...IMAGES, COMPOSE_FILE: `${HERE}/compose.yaml` }, stdio: ['ignore', 'ignore', 'inherit'],
+  });
 }
 
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -128,10 +127,35 @@ export async function observe() {
   return JSON.parse(JSON.stringify(seen)); // as it is saved: without undefined values
 }
 
-/** Rows in every table of ours, so that nothing is lost unnoticed. */
-export function rowCounts() {
+const eachTable = (columns) => {
   const tables = sql(`SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) FROM pg_tables
     WHERE schemaname IN ('public', 'openfoundry', 'consent', 'audit', 'lineage') ORDER BY 1`).split('\n');
-  return Object.fromEntries(sql(tables.map((t) => `SELECT '${t.replaceAll("'", "''")}', count(*) FROM ${t}`).join(' UNION ALL ') + ' ORDER BY 1')
-    .split('\n').map((line) => { const [t, n] = line.split('|'); return [t, Number(n)]; }));
+  return Object.fromEntries(sql(tables.map((t) => `SELECT '${t}', ${columns} FROM ${t} t`).join(' UNION ALL ') + ' ORDER BY 1')
+    .split('\n').map((line) => line.split('|')));
+};
+/** The number of rows in every table. */
+export const rowCounts = () => Object.fromEntries(Object.entries(eachTable('count(*)')).map(([t, n]) => [t, Number(n)]));
+/** A digest of everything in every table. */
+export const contents = () => eachTable(`md5(coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), ''))`);
+
+/** The permissions OpenFGA holds, and the model it checks them with. */
+export async function permissions(store) {
+  const get = async (path, body) => (await fetch(`${OPENFGA}/stores/${store}${path}`, body && {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })).json();
+  const tuples = [];
+  for (let token = ''; ;) {
+    const page = await get('/read', { page_size: 100, continuation_token: token });
+    tuples.push(...page.tuples.map(({ key, timestamp }) => ({ user: key.user, relation: key.relation, object: key.object, timestamp })));
+    if (!(token = page.continuation_token)) break;
+  }
+  const [model] = (await get('/authorization-models?page_size=1')).authorization_models;
+  return { model, tuples };
+}
+
+/** How many nodes, and admissions leading from them, the graph copy has for a patient. */
+export function graphCopy(id) {
+  const count = (pattern) => Number(sql(`LOAD 'age'; SET search_path = ag_catalog, public;
+    SELECT * FROM cypher('openfoundry', $$ MATCH ${pattern} RETURN count(*) $$) AS (n agtype)`));
+  return { nodes: count(`(p:Patient {id: '${id}'})`), admissions: count(`(p:Patient {id: '${id}'})-[a:AdmittedTo]->()`) };
 }

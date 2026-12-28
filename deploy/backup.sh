@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Back up the database of the Compose stack: ./backup.sh FILE
+#
+# Stops every service but PostgreSQL, so that data, permissions and logins are
+# from the same moment, and afterwards starts the ones that were running, as they
+# were. FILE appears only once the backup is complete.
+set -euo pipefail
+
+[ $# -eq 1 ] || { echo "Usage: $0 FILE" >&2; exit 2; }
+file=$(realpath -m -- "$1")
+cd "$(dirname "$0")"
+[ ! -e "$file" ] || { echo "$file already exists." >&2; exit 1; }
+
+services=$(docker compose ps --services --status running)
+grep -qx postgresql <<<"$services" || { echo "PostgreSQL is not running." >&2; exit 1; }
+others=$(grep -vx postgresql <<<"$services" || true)
+
+finish() {
+  status=$?
+  rm -f -- "$file.partial"
+  # `start`, not `up`: it keeps each container's settings, such as production mode.
+  # shellcheck disable=SC2086
+  [ -z "$others" ] || docker compose start $others || status=1
+  exit "$status"
+}
+trap finish EXIT
+# shellcheck disable=SC2086
+[ -z "$others" ] || docker compose stop $others
+
+umask 077
+docker compose exec -T postgresql sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$file.partial"
+tail -n 20 -- "$file.partial" | grep -q 'PostgreSQL database dump complete' || { echo "The backup is incomplete." >&2; exit 1; }
+mv -- "$file.partial" "$file"
+echo "Saved $file"

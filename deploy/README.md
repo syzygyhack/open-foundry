@@ -578,40 +578,39 @@ without which the gateway cannot find its permissions.
 
 ### Back up
 
-Stop everything that writes, take the dump, and start again:
-
 ```bash
-docker compose stop api-gateway openfga keycloak
-docker compose exec -T postgresql sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
-docker compose up -d
+./backup.sh ~/openfoundry-backup.sql
 ```
 
-The file contains personal data and login secrets. Encrypt it and limit who can
-read it.
+This stops everything but PostgreSQL while it runs, then starts what was running
+before. The file contains personal data and login secrets: it is readable only by
+you, and should be encrypted before it goes anywhere else.
 
 ### Restore
 
-Use the same release that made the backup, with its `.env` in place. **This
-replaces the current database.**
+Use the same release that made the backup, with its `.env` in place:
 
 ```bash
-docker compose stop
-docker compose up -d --wait postgresql
-docker compose exec -T postgresql sh -c 'dropdb -U "$POSTGRES_USER" --if-exists "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -T template0 "$POSTGRES_DB"'
-docker compose exec -T postgresql sh -c 'psql -q -o /dev/null -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" "$POSTGRES_DB"' < backup.sql
-docker compose exec -T postgresql sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < repair-graph-after-restore.sql
-docker compose up -d
+./restore.sh ~/openfoundry-backup.sql
 ```
 
-- `template0` matters: the image puts Apache AGE into any other new database, and
-  the restore then stops at `schema "ag_catalog" already exists`.
-- `repair-graph-after-restore.sql` matters: without it the gateway starts and
-  works, but every write to its graph copy fails with only a warning in the log.
-- Do not run `init-services.sh` after a restore. It would create a new, empty
-  OpenFGA store.
+The backup is loaded into a new database, which replaces the current one only if
+everything worked. The previous database is kept under another name until you drop
+it. On a new machine, start the stack afterwards the way you normally do. Do not
+run `init-services.sh`: it would create a new, empty OpenFGA store.
 
 Then sign in as an ordinary user and check that they see what they should. A
 backup counts only once a restore of it has been tested.
+
+If you restore with your own commands, note two traps, which the script handles:
+
+- Restore into a database made from `template0`. The one the image creates already
+  contains Apache AGE, and the restore stops at `schema "ag_catalog" already
+  exists`.
+- Run `repair-graph-after-restore.sql` before starting the gateway. Without it the
+  gateway works, but every write to its graph copy fails with only a warning in
+  the log. Changes missed that way are not added later. Nothing reads the copy
+  today.
 
 ### Kubernetes and external services
 

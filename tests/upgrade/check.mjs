@@ -7,9 +7,13 @@
  *                                            backup can be restored
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import { HERE, OPENFGA, USERS, call, down, logs, observe, restore, rowCounts, sql, startGateway, until, up, useImages } from './stack.mjs';
+import {
+  HERE, OPENFGA, USERS, call, contents, deployScript, down, gatewayReady, graphCopy, observe, permissions, rowCounts, sql, startGateway, until, up, useImages,
+} from './stack.mjs';
 
 const FIXTURE = `${HERE}/v0.4.5`;
 const read = (name) => JSON.parse(readFileSync(`${FIXTURE}/${name}.json`, 'utf8'));
@@ -23,35 +27,57 @@ if (process.argv.includes('--released')) {
 }
 
 /**
- * Rows a start must not change: all but OpenFGA's own tables, the graph copy, and
- * the schema registry, to which each start of v0.4.5 adds a row.
+ * Tables a start must not change: all but OpenFGA's own, which are compared through
+ * its API, the graph copy, and the two that every start writes to: the schema
+ * registry and the list of loaded packs.
  */
-function ours(counts) {
-  const theirs = /^public\.(assertion|authorization_model|changelog|goose_db_version|store|tuple)$|^openfoundry\.(?!_(object_sets|domain_packs)$)/;
-  return Object.fromEntries(Object.entries(counts).filter(([table]) => !theirs.test(table)));
+function ours(tables) {
+  const theirs = /^public\.(assertion|authorization_model|changelog|goose_db_version|store|tuple)$|^openfoundry\.(?!_object_sets$)/;
+  return Object.fromEntries(Object.entries(tables).filter(([table]) => !theirs.test(table)));
+}
+async function samePermissions() {
+  const { model, tuples } = await permissions(openfgaStore);
+  const saved = read('openfga');
+  assert.deepEqual(tuples, saved.tuples, 'every permission is kept');
+  assert.deepEqual(model.type_definitions, saved.model.type_definitions, 'the permission rules are the same');
 }
 
+const scratch = mkdtempSync(join(tmpdir(), 'of-upgrade-'));
 down();
 try {
-  up(['--wait', 'postgresql']);
-  restore(gunzipSync(readFileSync(`${FIXTURE}/database.sql.gz`)));
+  writeFileSync(join(scratch, 'fixture.sql'), gunzipSync(readFileSync(`${FIXTURE}/database.sql.gz`)));
+  deployScript('restore.sh', join(scratch, 'fixture.sql'));
   assert.deepEqual(rowCounts(), read('rows'), 'the restored database has every row');
+  const restored = contents();
 
   up(['openfga', 'issuer', 'cel-evaluator']);
   await until('OpenFGA', async () => (await fetch(`${OPENFGA}/healthz`)).ok);
   await startGateway({ OPENFGA_STORE_ID: openfgaStore });
-  assert.deepEqual(ours(rowCounts()), ours(read('rows')), 'starting the gateway changes no row');
+  assert.deepEqual(ours(contents()), ours(restored), 'starting the gateway changes no record');
+  await samePermissions();
   assert.deepEqual(await observe(), read('seen'), 'every user sees what they saw');
 
   // It is a working system, not only a readable one.
   const { clinicianA } = USERS;
-  const { status, body } = await call(clinicianA, 'POST', '/actions/DischargePatient', { patient: objects.patients.stays, destination: 'HOME' });
+  const patient = objects.patients.stays;
+  assert.deepEqual(graphCopy(patient), { nodes: 1, admissions: 1 });
+  const { status, body } = await call(clinicianA, 'POST', '/actions/DischargePatient', { patient, destination: 'HOME' });
   assert.equal(body?.data?.success, true, `a discharge works: ${status} ${JSON.stringify(body)}`);
-  assert.equal((await call(clinicianA, 'GET', `/patients/${objects.patients.stays}`)).status, 403, 'and ends the ward\'s access');
+  assert.equal((await call(clinicianA, 'GET', `/patients/${patient}`)).status, 403, 'and ends the ward\'s access');
   assert.equal(sql(`SELECT count(*) FROM audit.audit_records WHERE op_action_type = 'DischargePatient'`), '2', 'and is audited');
-  // Only a warning in the log says so when the graph copy can no longer be written.
-  assert.ok(!logs('api-gateway').includes('AGE graph operation failed'), 'the graph copy is still written');
+  assert.deepEqual(graphCopy(patient), { nodes: 1, admissions: 0 }, 'and reaches the graph copy');
+
+  // Its own backup restores to the same state, and the services come back.
+  const before = contents();
+  deployScript('backup.sh', join(scratch, 'backup.sql'));
+  await gatewayReady();
+  await call(clinicianA, 'POST', '/actions/RegisterPatient', { name: 'After The Backup', dateOfBirth: '1990-01-01', nhsNumber: '9111111111' });
+  assert.notDeepEqual(ours(contents()), ours(before));
+  deployScript('restore.sh', join(scratch, 'backup.sql'));
+  await gatewayReady();
+  assert.deepEqual(ours(contents()), ours(before), 'a backup restores every record');
   console.log('Restored, unchanged for every user, and working.');
 } finally {
   if (!process.env.KEEP) down();
+  rmSync(scratch, { recursive: true });
 }

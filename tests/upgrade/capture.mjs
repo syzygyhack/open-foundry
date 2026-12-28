@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { HERE, OPENFGA, USERS, call, compose, down, observe, rowCounts, sql, startGateway, until, up, useImages } from './stack.mjs';
+import { HERE, OPENFGA, USERS, call, compose, down, observe, permissions, rowCounts, sql, startGateway, until, up, useImages } from './stack.mjs';
 
 const VERSION = '0.4.5';
 const REGISTRY = 'ghcr.io/syzygyhack/open-foundry';
@@ -135,13 +135,7 @@ try {
 
   // ── Save ──
   await startGateway({ OPENFGA_STORE_ID: store });
-  const tuples = [];
-  for (let token = ''; ;) {
-    const page = await fga(`/stores/${store}/read`, { page_size: 100, continuation_token: token });
-    tuples.push(...page.tuples.map(({ key, timestamp }) => ({ user: key.user, relation: key.relation, object: key.object, timestamp })));
-    if (!(token = page.continuation_token)) break;
-  }
-  const [model] = (await fga(`/stores/${store}/authorization-models?page_size=1`, null, 'GET')).authorization_models;
+  const { model, tuples } = await permissions(store);
   const seen = await observe();
   compose(['stop', 'api-gateway'], { GATEWAY_IMAGE: 'x', CEL_IMAGE: 'x' });
   const out = `${HERE}/v${VERSION}`;
