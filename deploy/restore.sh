@@ -6,24 +6,28 @@
 set -euo pipefail
 
 [ $# -eq 1 ] || { echo "Usage: $0 FILE" >&2; exit 2; }
-file=$(realpath -e -- "$1")
+case $1 in /*) file=$1 ;; *) file=$PWD/$1 ;; esac
+[ -f "$file" ] || { echo "$file does not exist." >&2; exit 1; }
 cd "$(dirname "$0")"
 tail -n 20 -- "$file" | grep -q 'PostgreSQL database dump complete' || { echo "$file is not a complete backup." >&2; exit 1; }
 
 services=$(docker compose ps --services --status running)
 others=$(grep -vx postgresql <<<"$services" || true)
-# The OpenFGA store the gateway uses: as it runs now, or else as configured.
-if grep -qx api-gateway <<<"$services"; then
-  store=$(docker compose exec -T api-gateway printenv OPENFGA_STORE_ID || true)
+# The OpenFGA store the gateway uses. A container keeps the one it was created with,
+# also while stopped; without a container, it is the one configured.
+gateway=$(docker compose ps -a -q api-gateway)
+if [ -n "$gateway" ]; then
+  store=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $gateway | sed -n 's/^OPENFGA_STORE_ID=//p' | sort -u)
 else
   store=$(docker compose config --environment | sed -n 's/^OPENFGA_STORE_ID=//p')
 fi
 saved=$(tail -n 1 -- "$file" | sed -n 's/^-- Open Foundry: OPENFGA_STORE_ID=//p')
 if [ -n "$saved" ] && [ "$saved" != "$store" ]; then
   echo "This backup's permissions are in OpenFGA store $saved, but the gateway is set to '${store}'." >&2
-  echo "Set OPENFGA_STORE_ID=$saved in .env, recreate the gateway if it is running, and try again." >&2
+  echo "Set OPENFGA_STORE_ID=$saved in .env, recreate the gateway if it exists, and try again." >&2
   exit 1
 fi
+[ -n "$saved" ] || echo "Note: this file does not say which OpenFGA store it belongs to. Check OPENFGA_STORE_ID yourself." >&2
 db() { docker compose exec -T postgresql sh -euc "$1"; }
 # Names of their own: PostgreSQL cuts a name at 63 bytes, so one made by adding to
 # the database's name could turn out to be the database itself.
@@ -55,7 +59,7 @@ created=yes
 db "psql -q -o /dev/null -v ON_ERROR_STOP=1 --single-transaction -U \"\$POSTGRES_USER\" $new" < "$file"
 db "psql -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" $new" < repair-graph-after-restore.sql
 
-db "psql -q -v ON_ERROR_STOP=1 --single-transaction -U \"\$POSTGRES_USER\" -d postgres \
+db "psql -q -v ON_ERROR_STOP=1 --single-transaction -U \"\$POSTGRES_USER\" -d template1 \
   -c \"ALTER DATABASE \\\"\$POSTGRES_DB\\\" RENAME TO $kept\" \
   -c \"ALTER DATABASE $new RENAME TO \\\"\$POSTGRES_DB\\\"\""
 created=

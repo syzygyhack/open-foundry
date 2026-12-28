@@ -7,16 +7,18 @@
 set -euo pipefail
 
 [ $# -eq 1 ] || { echo "Usage: $0 FILE" >&2; exit 2; }
-file=$(realpath -m -- "$1")
+case $1 in /*) file=$1 ;; *) file=$PWD/$1 ;; esac
 cd "$(dirname "$0")"
 [ ! -e "$file" ] || { echo "$file already exists." >&2; exit 1; }
 
 services=$(docker compose ps --services --status running)
 grep -qx postgresql <<<"$services" || { echo "PostgreSQL is not running." >&2; exit 1; }
 others=$(grep -vx postgresql <<<"$services" || true)
-# The OpenFGA store the gateway uses: as it runs now, or else as configured.
-if grep -qx api-gateway <<<"$services"; then
-  store=$(docker compose exec -T api-gateway printenv OPENFGA_STORE_ID || true)
+# The OpenFGA store the gateway uses. A container keeps the one it was created with,
+# also while stopped; without a container, it is the one configured.
+gateway=$(docker compose ps -a -q api-gateway)
+if [ -n "$gateway" ]; then
+  store=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $gateway | sed -n 's/^OPENFGA_STORE_ID=//p' | sort -u)
 else
   store=$(docker compose config --environment | sed -n 's/^OPENFGA_STORE_ID=//p')
 fi
