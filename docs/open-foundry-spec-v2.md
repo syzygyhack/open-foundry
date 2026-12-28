@@ -58,6 +58,24 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHALL NOT`, `SHOULD`, `S
 
 Unless a section explicitly says otherwise, code snippets and examples are informative (non-normative).
 
+### 1.5 What Is Built
+
+This document describes the full design, which is larger than what exists. From
+chapter 2 on, a note under a heading says where the two differ:
+
+- **Not built.** Nothing you can use, although types or library code may exist.
+- **Partly built.** The note says what is missing or works differently.
+- No note: it works as described, or the section only introduces others.
+
+"This covers" in a note means that the sections below have no note of their own.
+
+The largest parts that are not built are the sync engine (6), federation (9),
+functions (2.1.5), computed fields (4.4), bulk actions (5.5), undo (5.6), the
+client SDKs (8.4) and the application framework (8.5).
+
+The notes are about features. To report a security problem, see
+[`SECURITY.md`](../SECURITY.md).
+
 ---
 
 ## 2. Ontology Definition Language (ODL)
@@ -71,6 +89,8 @@ This decision means: developers already know the syntax, existing GraphQL toolin
 ODL adds the following semantic concepts on top of GraphQL SDL via directives.
 
 #### 2.1.1 Object Types
+
+> **Partly built.** The gateway does not check at start that a type has exactly one `@primary` field; `odl validate` does. IDs come from a clock and a counter, not UUIDv7.
 
 An ObjectType models a real-world entity or event. It is declared as a standard GraphQL `type` with the `@objectType` directive.
 
@@ -103,6 +123,8 @@ enum TriageCategory {
 Every ObjectType MUST have exactly one field marked `@primary`. This is the globally unique identifier for instances of this type.
 
 #### 2.1.2 Interfaces
+
+> **Not built.** Interfaces are parsed but do not appear in the generated API.
 
 Interfaces define shared shapes that ObjectTypes can implement. They work exactly as in GraphQL.
 
@@ -139,6 +161,8 @@ type Ward implements Identifiable & Locatable & Auditable @objectType {
 ```
 
 #### 2.1.3 Link Types
+
+> **Partly built.** Links made by actions do not get UUIDv7 IDs. A list of links in GraphQL has no paging and stops at 1,000.
 
 Links are first-class relationships between ObjectTypes. They are declared as GraphQL types with the `@linkType` directive.
 
@@ -204,6 +228,8 @@ Action behaviour (preconditions, effects, side-effects) is defined in a companio
 
 #### 2.1.5 Functions
 
+> **Not built.** Do not use `@function`: the type becomes an ordinary object type.
+
 Functions are named computations over the ontology. They are declared with `@function` and implemented in code (TypeScript or Python).
 
 ```graphql
@@ -230,6 +256,8 @@ Function sandbox requirements:
 
 ### 2.2 Scalar Types
 
+> **Partly built.** The API does not check the format of `Date`, `DateTime`, `Duration`, `GeoPoint` and `URI`. PostgreSQL refuses what it cannot read as a date or duration. `GeoPoint` has no geographic queries.
+
 ODL extends GraphQL's built-in scalars with types commonly needed in operational systems.
 
 | Scalar | Description | Example |
@@ -249,6 +277,8 @@ ODL extends GraphQL's built-in scalars with types commonly needed in operational
 Domain Packs MAY register additional scalars.
 
 #### 2.2.1 CodeableConcept
+
+> **Not built.** The core pack declares `CodeableConcept` as an interface with three text fields, and interfaces do not appear in the API.
 
 `CodeableConcept` is a structured type (not a scalar) representing a terminology-bound code. It is defined as a GraphQL type so that its constituent fields are individually queryable and filterable.
 
@@ -284,6 +314,8 @@ type Diagnosis @objectType {
 
 ### 2.3 Directives Reference
 
+> **Partly built.** Without effect: `@function`, `@readonly`, `@deprecated`, `@terminology`. `@computed` fields are never filled in. `@sensitive` only changes the generated TypeScript types. `@default` lifts the check that a required field is given, but the value is not filled in, and PostgreSQL then refuses the object.
+
 | Directive | Applies To | Description |
 |-----------|-----------|-------------|
 | `@objectType` | type | Marks a type as an ontology ObjectType |
@@ -307,6 +339,8 @@ type Diagnosis @objectType {
 
 #### 2.3.1 `@searchable` Directive Semantics
 
+> **Partly built.** See 8.1.5. `weight` and `analyzer` have no effect.
+
 The `@searchable` directive controls full-text index inclusion and is distinct from `@indexed` (which creates structured/exact-match indices for filter predicates).
 
 ```graphql
@@ -328,6 +362,8 @@ Behaviour:
 5. A field MAY have both `@indexed` and `@searchable` — they create independent indices for different query paths.
 
 #### 2.3.2 `@constraint` Directive Semantics
+
+> **Partly built.** Expressions are not type-checked when a pack loads. A violation has the code `VALIDATION_ERROR`, not `CONSTRAINT_VIOLATION`.
 
 The `@constraint` directive validates values using CEL expressions. It can be applied at two levels:
 
@@ -376,6 +412,8 @@ Constraint evaluation rules:
 
 #### 2.3.3 `@immutable` Directive Semantics
 
+> **Partly built.** A violation has the code `VALIDATION_ERROR`, not `IMMUTABLE_FIELD`. Combinations with `@computed` and `@primary` are not refused, and links are not covered.
+
 The `@immutable` directive prevents a field's value from being changed after object creation. The field MUST be set during `createObject` (if required) and is rejected on any subsequent `updateObject` that includes the field.
 
 ```graphql
@@ -398,6 +436,8 @@ Behaviour:
 
 ### 2.4 Namespaces
 
+> **Partly built.** Types of all loaded packs share one set of names. If two packs define the same object type, the first is used; for an action's manifest, the last.
+
 Schemas are organised into namespaces to avoid collisions across Domain Packs and instances.
 
 ```graphql
@@ -416,6 +456,8 @@ Namespaces are dot-separated. The `openfoundry.core` namespace is always availab
 
 ### 2.5 Schema Lifecycle
 
+> **Partly built.** Once PostgreSQL holds a schema, the gateway does not start with a different one. Earlier versions are stored but cannot be queried.
+
 1. **Author** — write or modify `.odl` files (which are valid `.graphql` files).
 2. **Validate** — the ODL compiler checks type consistency, directive correctness, link cardinality coherence, and constraint expressions.
 3. **Diff** — the compiler produces a migration diff showing additions, modifications, and removals. The diff tool also supports generating a **reverse diff** for rollback purposes.
@@ -426,6 +468,8 @@ Namespaces are dot-separated. The `openfoundry.core` namespace is always availab
 Schema versions are monotonic. Clients MAY query the ontology at any historical schema version.
 
 #### 2.5.1 Schema Rollback
+
+> **Not built.** `odl rollback` compares two local files and prints the difference.
 
 Schema versions are forward-only — there is no "undo" operation. To roll back a problematic schema change, the operator generates a reverse diff from the failed version and applies it as a new, higher-numbered version. The ODL compiler provides a command for this:
 
@@ -438,6 +482,8 @@ odl apply --migration rollback-migration.yaml
 The reverse diff is subject to the same classify step as any other migration. If the original change was additive (e.g., adding an ObjectType), the rollback is a removal, which is a breaking change and requires an explicit migration plan that addresses any data created under the schema being rolled back.
 
 #### 2.5.2 Data Migration Plans
+
+> **Not built.**
 
 Breaking schema changes that require data reshaping MUST include a machine-readable data migration plan. The plan is executed by the migration runner before the new schema version is activated for writes.
 
@@ -481,6 +527,8 @@ Migration execution contract:
 
 ### 2.6 Schema Workspaces
 
+> **Not built.**
+
 Ontology development supports isolated workspaces to allow branching and validation before production apply.
 
 ```typescript
@@ -512,6 +560,8 @@ Workspaces MUST be isolated by default and MUST NOT affect production reads/writ
 The SPI defines the contract between the Ontology Engine and the persistence backend. Any database that implements the SPI MAY serve as the storage layer.
 
 ### 3.1 SPI Operations
+
+> **Partly built.** TypeScript only. The gateway does not use bulk mutation, traversal, reads by time, or index management.
 
 The SPI is defined as an interface (TypeScript shown; equivalent definitions in Java, Python, Go).
 
@@ -556,6 +606,8 @@ interface StorageProvider {
 ```
 
 ### 3.2 Key Types
+
+> **Partly built.** `asOfVersion` and `asOfTime` in query options are ignored.
 
 ```typescript
 interface OntologyObject {
@@ -694,6 +746,8 @@ Link paging: `getLinks` returns links oldest first (creation time, then ID), 100
 
 ### 3.3 Soft-Delete Semantics
 
+> **Partly built.** There is no retention period, automatic purge or archive, and no API to delete an object.
+
 Soft-deleted objects (those with a non-null `_deletedAt`) follow these rules:
 
 1. `queryObjects` **excludes** soft-deleted objects by default. Set `includeDeleted: true` in `QueryOptions` to include them.
@@ -704,7 +758,7 @@ Soft-deleted objects (those with a non-null `_deletedAt`) follow these rules:
 
 6. **Hard-delete** physically removes the object and all its inbound and outbound links from the store. This is irreversible and SHOULD be restricted to data retention compliance workflows.
 
-> **Current implementation:** the part of rule 4 about active links whose endpoint was soft-deleted is not yet implemented: such a link keeps its cardinality slot. Rule 5 is enforced, but the rejection is a plain error describing the referential-integrity failure rather than a `REFERENTIAL_INTEGRITY` code.
+> **Current implementation:** the part of rule 4 about active links whose endpoint was soft-deleted is not yet implemented: such a link keeps its cardinality slot.
 
 7. **Soft-delete TTL and auto-purge:** ObjectTypes MAY declare a soft-delete retention period via schema configuration. When configured, the Ontology Engine schedules automatic hard-deletion of soft-deleted objects after the TTL expires.
 
@@ -728,6 +782,8 @@ TTL auto-purge rules:
 - When no `softDeleteTTL` is configured for an ObjectType, soft-deleted objects are retained indefinitely (current default behaviour).
 
 ### 3.4 Transaction Semantics
+
+> **Partly built.** The PostgreSQL provider only. The in-memory provider, for tests and development, writes at once and has no isolation.
 
 The SPI requires ACID transactions for all write operations. A single Action execution maps to a single transaction — all effects either commit together or roll back.
 
@@ -753,6 +809,8 @@ On PostgreSQL, an object's row and its version history are written in one transa
 
 ### 3.5 Optimistic Concurrency
 
+> **Partly built.** The providers support `expectedVersion`, but no API or action passes it on, and there is no `If-Match`.
+
 The SPI supports optimistic concurrency control via the `expectedVersion` parameter on `updateObject` and `updateLink`.
 
 1. When `expectedVersion` is provided, the SPI MUST compare it against the object's current `_version`. If they do not match, the operation MUST fail with a `VERSION_CONFLICT` error containing the current version.
@@ -764,6 +822,8 @@ The SPI supports optimistic concurrency control via the `expectedVersion` parame
 5. `VERSION_CONFLICT` errors are retryable. The caller SHOULD re-read the object, resolve the conflict, and retry.
 
 ### 3.6 Replication Requirements
+
+> **Not built.** Both providers report `NONE`. Set up replication in PostgreSQL itself.
 
 Storage providers used in production deployments MUST support data replication sufficient to meet the RPO target of < 1 hour defined in Section 13.4. Acceptable replication methods:
 
@@ -787,6 +847,8 @@ Each provider MUST pass the SPI conformance test suite (see Section 11).
 
 ### 3.8 Bulk Mutation Contract
 
+> **Not built.** The providers have a simple `bulkMutate` that nothing calls.
+
 User-initiated bulk operations MUST execute through SPI bulk primitives so that validation, audit, and idempotency are consistent across providers.
 
 Bulk mutation requirements:
@@ -798,6 +860,8 @@ Bulk mutation requirements:
 5. Bulk operations remain tenant-scoped and MUST never cross tenant boundaries inside a single request.
 
 ### 3.9 Backup and Restore Contract
+
+> **Not built.** For the Compose stack, use the scripts described in [`deploy/README.md`](../deploy/README.md#backup-and-restore).
 
 Storage providers used in production MUST expose backup and restore capabilities to meet the RPO/RTO targets in Section 13.4.
 
@@ -859,9 +923,13 @@ Backup/restore requirements:
 
 ## 4. Ontology Engine
 
+> **Partly built.** The engine runs inside the API gateway, not as its own service.
+
 The Ontology Engine sits above the SPI and provides schema-aware operations. It is the core service that all other layers interact with.
 
 ### 4.1 Responsibilities
+
+> **Partly built.** Not built: computed fields, field provenance, data quality rules, queries for a point in time.
 
 1. **Schema registry** — stores, versions, and serves ontology schemas. Validates schema changes and computes migrations (including reverse diffs for rollback).
 2. **Object lifecycle** — creates, reads, updates, and (soft-)deletes objects through the SPI, enforcing schema validation, constraints, and computed fields.
@@ -873,6 +941,8 @@ The Ontology Engine sits above the SPI and provides schema-aware operations. It 
 8. **Data quality evaluation** — evaluates cross-object and temporal quality rules (see Section 4.7).
 
 ### 4.2 Event Format
+
+> **Partly built.** Of these, only `object.created`, `object.updated`, `link.created` and `link.deleted` are published. Those from actions always carry version 1 and no list of changes. Actions also publish the events that their pack defines.
 
 All state changes produce CloudEvents published to the event bus.
 
@@ -918,6 +988,8 @@ Event types:
 
 #### 4.2.1 Event Ordering Guarantees
 
+> **Partly built.** Events are sent after the transaction commits, so a crash in between loses them. The partition key has no tenant, and consumers cannot use the version to order or deduplicate.
+
 Events are partitioned and ordered as follows:
 
 1. **Partition key:** Events are partitioned by `(tenantId, objectType, objectId)` for object events and `(tenantId, linkType, linkId)` for link events. Action-level events are partitioned by `(tenantId, actionId)`.
@@ -927,6 +999,8 @@ Events are partitioned and ordered as follows:
 5. **Idempotency:** Each event has a unique `id`. Consumers MUST handle duplicate delivery (at-least-once semantics). The `(objectId, version)` pair is a natural deduplication key for object events.
 
 ### 4.3 Validation Pipeline
+
+> **Partly built.** A missing required property of a link is refused by PostgreSQL, not by this validation.
 
 Every write operation passes through:
 
@@ -939,6 +1013,8 @@ Every write operation passes through:
 Validation failures return structured errors with the specific constraint that failed.
 
 ### 4.4 Computed Field Cache Invalidation
+
+> **Not built.** `@computed` fields are left out of storage and are never filled in. This covers 4.4.1 to 4.4.3.
 
 Computed fields (declared with `@computed`) have an evaluation strategy specified by the `cache` argument:
 
@@ -1012,9 +1088,13 @@ interface InvalidationTrigger {
 
 ### 4.5 Observability
 
+> **Partly built.** See 4.5.1 and 4.5.2.
+
 The Ontology Engine emits OpenTelemetry traces and metrics for all operations.
 
 #### 4.5.1 Traces
+
+> **Partly built.** The engine and security layers emit spans, with shorter names and fewer attributes. Actions, sync and federation have none.
 
 Every operation creates a span. Span naming follows the convention `openfoundry.<layer>.<operation>`.
 
@@ -1036,6 +1116,8 @@ Every operation creates a span. Span naming follows the convention `openfoundry.
 
 #### 4.5.2 Metrics
 
+> **Not built.** `/metrics` has other metrics: HTTP requests, storage health, loaded packs and rate limiting.
+
 | Metric | Type | Labels |
 |--------|------|--------|
 | `openfoundry.engine.operations` | Counter | `operation`, `object_type`, `result` |
@@ -1054,6 +1136,8 @@ Every operation creates a span. Span naming follows the convention `openfoundry.
 All metrics MUST be exported via the OpenTelemetry SDK and MAY be scraped by Prometheus or pushed to any OTLP-compatible backend.
 
 ### 4.6 Lineage and Provenance
+
+> **Not built.** The table and a recorder exist but are not used.
 
 Open Foundry tracks value provenance so operators can answer: where did this value come from, when, and through which transformation path.
 
@@ -1080,6 +1164,8 @@ Lineage requirements:
 4. Federation responses MUST preserve lineage origin metadata (source instance + provenance reference) for shared fields.
 
 ### 4.7 Data Quality Rules
+
+> **Not built.**
 
 Beyond schema validation, deployments MAY register cross-object and temporal data quality rules.
 
@@ -1109,6 +1195,8 @@ Quality rule requirements:
 The Action Framework is the kinetic layer. It defines how the ontology changes in response to operational decisions.
 
 ### 5.1 Action Manifest
+
+> **Partly built.** There is no `deleteObject` effect. `condition` works on updates, new links and consent records only. For webhooks, `method` and `retryDelay` are ignored and the body is sent as written. `RETRY_INDEFINITELY` has no effect.
 
 Each ActionType declared in ODL has a companion YAML manifest that defines its behaviour.
 
@@ -1187,6 +1275,8 @@ rollback:
 
 #### 5.1.1 Action Versioning
 
+> **Not built.** The version is parsed only. One manifest per action is loaded at start.
+
 Each action manifest declares a `version` (integer). Versioning rules:
 
 1. **Single active version:** At any point in time, exactly one version of an ActionType is active per tenant. The Action Framework resolves the active version when an action is submitted.
@@ -1197,11 +1287,15 @@ Each action manifest declares a `version` (integer). Versioning rules:
 
 ### 5.2 Expression Language
 
+> **Partly built.** Preconditions, conditions and constraints are CEL. Values in effects are a literal or a path such as `patient.currentWard`. Expressions are not checked when a pack loads.
+
 Preconditions and effect expressions use **CEL (Common Expression Language)**, Google's open-source expression language designed for exactly this use case: evaluating security policies and business rules in a safe, sandboxed, performant manner.
 
 CEL is chosen because it is well-specified with a formal grammar, type-checked at schema compilation time (not just at runtime), fast to evaluate (microsecond-scale), safe by design (no loops, no I/O, no side-effects, guaranteed termination), and has production-quality implementations in Go, Java, and C++.
 
 #### 5.2.1 CEL Environment
+
+> **Partly built.** `has_link`, `count_links` and `actor.hasPermission` are refused, because the gateway does not supply links or permissions. So are lists of links and computed fields. `now` is text, so date arithmetic on it fails.
 
 Actions execute CEL expressions within a defined environment. The following variables and functions are available.
 
@@ -1238,6 +1332,8 @@ expectedArrival: "now() + 2h"    # INVALID — now is a variable, not a function
 
 #### 5.2.2 Null Propagation
 
+> **Partly built.** A missing link, or a field left out, is `null`, and `has()` is false for null. A rule that fails to evaluate refuses the action. There are no warnings when a pack loads.
+
 CEL uses explicit null checking. Accessing a property on a null value is a runtime error, not null propagation. Action authors MUST guard against nulls explicitly:
 
 ```yaml
@@ -1255,6 +1351,8 @@ The ODL compiler validates CEL expressions at schema compilation time and warns 
 
 #### 5.2.3 Type System
 
+> **Not built.** Values are typed as they arrive. Every number is a double and dates are text.
+
 CEL expressions are type-checked against the ODL schema. The compiler maps ODL types to CEL types:
 
 | ODL Type | CEL Type |
@@ -1271,6 +1369,8 @@ CEL expressions are type-checked against the ODL schema. The compiler maps ODL t
 
 #### 5.2.4 CEL Runtime Strategy
 
+> **Partly built.** Rules run in the Go service, except simple comparisons in constraints. A development gateway without `CEL_EVALUATOR_URL` accepts every rule it would send there. In production, an action with rules fails if the service cannot be reached.
+
 The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use a canonical evaluator with compatibility guarantees:
 
 1. Preferred: WASM-compiled CEL engine derived from a reference implementation.
@@ -1279,6 +1379,8 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
 4. Runtime conformance tests MUST verify parity across compilation, precondition execution, and effect expression execution.
 
 ### 5.3 Execution Pipeline
+
+> **Partly built.** Side effects run once the transaction has committed, within the same request. `deleteLink` errors have the code `EFFECT_EXECUTION_ERROR`. Audit records and events are written after the commit.
 
 ```
      ┌──────────┐
@@ -1335,7 +1437,7 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
 4. If `expect: ALL`, all matched links are deleted.
 5. The resolved link IDs are recorded in the audit trail for traceability.
 
-> **Current implementation:** the executor resolves links with cursor-paged provider reads made outside the action transaction (outbound from `from`, or inbound to `to` when only `to` is given), skips deleted links, and deletes the matches inside the transaction. An `expect: ONE` mismatch fails the action with `EFFECT_EXECUTION_ERROR`. On PostgreSQL, links created earlier in the same action are therefore not visible to the resolution; on the memory provider, whose transaction writes through to the store, they can be.
+> **Current implementation:** the executor resolves links with cursor-paged reads inside the action transaction (outbound from `from`, or inbound to `to` when only `to` is given), skips deleted links, and deletes the matches inside the transaction. An `expect: ONE` mismatch fails the action with `EFFECT_EXECUTION_ERROR`. Links created earlier in the same action are therefore included.
 
 The **Consent** step is REQUIRED when the Security Layer's consent manager is active (i.e., when a Domain Pack enables it). It runs after authorisation because a user can be authorised to perform an action in general but the specific data subject might have withheld consent for the relevant purpose. Consent failures produce a structured error distinct from authorisation failures:
 
@@ -1351,6 +1453,8 @@ The **Consent** step is REQUIRED when the Security Layer's consent manager is ac
 If the Execute step fails, nothing is committed. If a side-effect fails, behaviour depends on the `rollback.onSideEffectFailure` policy.
 
 ### 5.4 Action API
+
+> **Partly built.** `AffectedObject` has `typeName` instead of `type`. Links are reported as `CREATED` or `DELETED`.
 
 ```graphql
 # Auto-generated mutation from the DischargePatient ActionType
@@ -1397,6 +1501,8 @@ enum ChangeType {
 
 ### 5.5 Bulk Action Execution
 
+> **Not built.**
+
 Bulk user operations execute through the same validation/authorisation/consent/audit pipeline as single actions.
 
 ```graphql
@@ -1435,6 +1541,8 @@ Execution contract:
 **Relationship to SPI bulk mutations:** `submitBulkAction` and `SPI.bulkMutate` operate at different layers. `submitBulkAction` is an API-layer operation that runs N action instances through the full pipeline (validation, auth, consent, preconditions, effects, audit). Each action instance produces one or more SPI mutations. When `allOrNothing: true` and the SPI advertises `supportsBulkMutations: true`, the Action Executor batches the SPI-level mutations from all items into a single `bulkMutate` call for atomicity. When `allOrNothing: false` (default), each action item executes in its own SPI transaction independently. The SPI's `bulkMutate` is never exposed directly to API consumers — it is an internal optimisation path only.
 
 ### 5.6 Action Undo
+
+> **Not built.** `reversible` and `undo` are parsed only. This covers 5.6.1 and 5.6.2.
 
 The Action Framework supports reversible actions via auto-generated reverse manifests.
 
@@ -1488,6 +1596,8 @@ Actions and Functions are designed to be invocable as tools by external AI agent
 
 #### 5.7.1 Tool Discovery Endpoint
 
+> **Partly built.** `availableTools` lists actions, not functions. `dryRunSupported` and `reversible` are always false and `tags` is empty.
+
 ```graphql
 type Query {
   """Returns all ActionTypes and Functions as tool descriptions."""
@@ -1516,6 +1626,8 @@ enum ToolKind { ACTION FUNCTION }
 
 #### 5.7.2 Agent Execution Mode
 
+> **Not built.**
+
 When an external agent invokes an action, it uses the standard action API with an additional `agentContext` header:
 
 ```json
@@ -1537,6 +1649,8 @@ Agent execution semantics:
 ---
 
 ## 6. Sync Engine
+
+> **Not built.** No data is synchronised. Libraries for connectors, mapping, transforms, conflicts and overlays exist in `packages/sync`, but no service runs them, and the `sync-engine` service only answers health checks. A pack's connector files are read and logged. This covers the whole chapter.
 
 The Sync Engine keeps the ontology in sync with external source systems.
 
@@ -1794,6 +1908,8 @@ This model encodes: a user assigned to a ward can view and edit patients admitte
 
 #### 7.1.2 Permission Levels
 
+> **Partly built.** There is no permission for a whole type, or for editing a single field.
+
 | Level | Scope | Examples |
 |-------|-------|---------|
 | Schema-level | Which ObjectTypes/Properties a role can access | "Analysts can read Patient but not the `name` field" |
@@ -1843,6 +1959,8 @@ A hidden field is refused: REST answers 403 (error code `ACCESS_DENIED` for list
 
 #### 7.1.4 Permission Evaluation
 
+> **Partly built.** Which fields a user sees depends on the roles in their token and the pack's field permissions, not on OpenFGA.
+
 Every API request:
 
 1. Authenticates the caller (via OIDC token).
@@ -1854,6 +1972,8 @@ Check latency target: < 5ms per check (OpenFGA is designed for this).
 
 #### 7.1.5 Permission Check Batching
 
+> **Partly built.** There is no cache between requests, and consent is looked up for each subject.
+
 List queries can generate a large number of permission checks (N objects x M fields). To meet latency targets, the Security Layer MUST implement batching and pre-filtering strategies:
 
 1. **Batch checks:** The Security Layer MUST use OpenFGA's `ListObjects` API to pre-compute the set of accessible object IDs for the requesting user and object type, then intersect this set with query results. This replaces per-object `Check` calls with a single `ListObjects` call per query.
@@ -1862,6 +1982,8 @@ List queries can generate a large number of permission checks (N objects x M fie
 4. **Consent pre-filter:** When the consent manager is active, the Query Layer SHOULD issue a batch consent check for all data-subject IDs in the result set before assembling the response, rather than checking consent per-object sequentially.
 
 #### 7.1.6 Security Layer Circuit Breaker
+
+> **Not built.** If OpenFGA or the consent store cannot be reached, requests fail. The evaluator has a circuit breaker.
 
 The Security Layer MUST implement circuit breaker logic for its external dependencies (OpenFGA, consent store, OIDC provider) to prevent cascade failures when a dependency becomes unavailable or degraded.
 
@@ -1878,6 +2000,8 @@ Fail-closed policy:
 - Circuit breaker state transitions emit `openfoundry.security.circuit_breaker` events and are visible in the health endpoint (Section 3.1).
 
 ### 7.2 Audit Trail
+
+> **Partly built.** Actions, relationship changes and consent records are audited. Reads and queries are not. Retention cannot be configured, and the database does not itself prevent changes to audit records.
 
 Every operation produces an immutable audit record.
 
@@ -1915,6 +2039,8 @@ Audit records are stored in an append-only log, separate from the ontology store
 Audit records MUST include the OpenTelemetry `traceId` so that they can be correlated with distributed traces for debugging.
 
 #### 7.2.1 Audit Query API
+
+> **Not built.** Read `audit.audit_records` in the database.
 
 The platform MUST expose a query interface for audit records. Audit queries are themselves audited.
 
@@ -1963,6 +2089,8 @@ Audit query access MUST be restricted to users with the `audit:read` permission.
 
 ### 7.3 Consent Management
 
+> **Partly built.** `restrictions` is not used. There is no API to read consent records or manage opt-outs.
+
 The consent layer is **integrated into the Action and Query execution pipelines** (not a standalone bolt-on). When activated by a Domain Pack, consent checks run as part of every data access operation.
 
 ```typescript
@@ -2003,6 +2131,8 @@ defaults preserve the NHS preset and `Patient` subject.
 
 #### 7.3.1 Consent in the Query Pipeline
 
+> **Partly built.** A FHIR or CDM read of one record answers 403 instead of a reduced record.
+
 For read operations, the consent check runs **after** the ReBAC permission check and **before** the response is assembled:
 
 1. ReBAC check determines which objects the user can access.
@@ -2017,9 +2147,13 @@ For write operations, the consent check is a dedicated step in the execution pip
 
 #### 7.3.3 Legitimate-Relationship Exemption (NHS Direct Care)
 
+> **Partly built.** It cannot be combined with several consent subject types: the gateway then does not start.
+
 The consent manager supports a configurable **legitimate-relationship exemption**: when the stated purpose matches the configured exemption purpose and the actor has a legitimate relationship with the subject (verified via ReBAC), consent is presumed. The exemption is **off by default** and enabled per-deployment (`CONSENT_DIRECT_CARE_EXEMPTION`), with a configurable purpose (`CONSENT_EXEMPTION_PURPOSE`, default `DIRECT_CARE`). The NHS instance of this is the direct-care exemption under Section 251 of the NHS Act 2006 (purpose `DIRECT_CARE`); the mechanism itself is purpose-agnostic. It MAY be overridden by subject-level opt-outs (e.g. the NHS National Data Opt-Out service).
 
 #### 7.3.4 Consent Revocation
+
+> **Not built.** A `DENY` decision can be recorded; the relationship exemption (7.3.3) still applies to it.
 
 When consent is revoked via `revokeConsent`, the system MUST ensure the revocation takes effect promptly and consistently:
 
@@ -2044,6 +2178,8 @@ Revocation semantics:
 
 ### 7.4 Authentication
 
+> **Partly built.** OIDC only: no SAML, mTLS or API keys. Groups are not turned into relationships.
+
 Open Foundry does not manage credentials. It delegates to external identity providers via:
 
 | Protocol | Use Case |
@@ -2056,6 +2192,8 @@ Open Foundry does not manage credentials. It delegates to external identity prov
 The platform extracts user identity, roles, and group memberships from the OIDC token and maps them to the authorisation model.
 
 ### 7.5 Multi-Tenancy Model
+
+> **Partly built.** Objects, links and consent are kept per tenant. There are no quotas per tenant.
 
 Open Foundry uses a **shared control plane + logically isolated tenant data planes** model.
 
@@ -2085,6 +2223,8 @@ Both profiles MUST expose the same API and security semantics.
 The ODL schema is compiled into a full GraphQL API. The compilation is deterministic for a given ODL schema and capability profile (from `StorageCapabilities`) — the same inputs produce the same GraphQL API.
 
 #### 8.1.1 Generated Query Types
+
+> **Partly built.** Search returns `SearchResult_Foo` with scored hits. `searchAll` and `typeahead` do not exist, and `last` works only with `before`.
 
 For each ObjectType `Foo`, the compiler generates:
 
@@ -2169,6 +2309,8 @@ For each ActionType, the compiler generates a mutation (as shown in Section 5.4)
 
 #### 8.1.3 FHIR Mapping for Mutations
 
+> **Not built.** The FHIR API is read-only.
+
 When a loaded pack declares the `fhir` capability (Section 10.2) and a FHIR `POST`, `PUT`, or `DELETE` request is received for a resource type that maps to an ObjectType, the FHIR API facade translates the request into the appropriate Action:
 
 1. The facade identifies which ActionType corresponds to the FHIR operation and HTTP method (configured in the Domain Pack's FHIR mapping — see `fhir.mutations` in Section 10.2).
@@ -2179,6 +2321,8 @@ When a loaded pack declares the `fhir` capability (Section 10.2) and a FHIR `POS
 This ensures that all mutations — including those arriving via FHIR — pass through the full Action pipeline (validation, authorisation, consent, preconditions, audit). Every FHIR write method (POST, PUT, DELETE) MUST have a corresponding ActionType mapping in the Domain Pack; unmapped methods return `405 Method Not Allowed`. There MUST be no direct FHIR write bypass around the Action pipeline.
 
 #### 8.1.4 Generated Subscription Types
+
+> **Partly built.** WebSocket only. An event carries the object's ID and type, not its fields, so a filter works on `id`, `_type` and `changeType` only. No `changeTypes`, `OVERFLOW` or `resumeAfter`.
 
 ```graphql
 type Subscription {
@@ -2210,6 +2354,8 @@ Subscription filtering and delivery:
 
 #### 8.1.5 Search and Discovery
 
+> **Partly built.** Per-type search only. See the note below.
+
 Search is capability-gated and security-aware.
 
 If `supportsFullTextSearch = true`, the API MUST expose:
@@ -2229,6 +2375,8 @@ Search contract:
 
 ### 8.2 REST API
 
+> **Partly built.** Paths use the plural with a lower-case first letter, as in `/api/v1/dischargeRecords`. A list of links returns the link records, not the objects they lead to.
+
 A REST API is auto-generated alongside GraphQL for clients that prefer it. It follows standard conventions:
 
 ```
@@ -2241,6 +2389,8 @@ GET    /health                            # Aggregate health (see below)
 ```
 
 #### 8.2.1 Aggregate Health Endpoint
+
+> **Not built.** `/health` reports storage only, and `/healthz` that the process is running.
 
 The platform exposes a single `/health` endpoint that aggregates health status from all subsystems. This is intended for load balancer probes, monitoring dashboards, and ops runbooks.
 
@@ -2276,6 +2426,8 @@ Health endpoint contract:
 
 ### 8.3 FHIR R4 API
 
+> **Partly built.** FHIR covers reading and searching `Patient`, and searching `Encounter` by patient. No writes, `_include`, `_revinclude` or paging.
+
 When a loaded domain pack declares the `fhir` capability (Section 10.2), ObjectTypes that map to FHIR Resources are additionally available via a FHIR R4-compliant API. The facade is **capability-gated**: a deployment whose loaded packs do not declare `fhir` does not mount `/fhir/*` and those routes return `404`.
 
 ```
@@ -2300,6 +2452,8 @@ GET /api/v1/cdm/{ResourceType}/export  # dataset export (NDJSON | CSV)
 The equivalent GraphQL queries (`cdmMetadata`, `cdmRecord`, `cdmRecords`, `cdmEncounters`) are generated alongside the REST mount and gated identically — the `cdm*` fields are omitted from the generated schema when no loaded pack declares the capability. Every projected record carries a `_provenance` envelope (source type/version/timestamp plus the list of lossy fields), and reads reuse the same authorization, field-level redaction, and consent pipeline as the native API. The reference profile and gap register are documented in `docs/nhs/cdm-mapping-profile.md`. As with FHIR, a deployment whose packs do not declare `cdm` returns `404` on `/api/v1/cdm/*`.
 
 ### 8.4 Client SDKs
+
+> **Not built.** The generated TypeScript client has types, but its calls throw `Not implemented`.
 
 Auto-generated typed SDKs are produced from the ODL schema.
 
@@ -2338,6 +2492,8 @@ SDK targets: TypeScript/JavaScript (primary), Python, Java, Go.
 
 ### 8.5 Application Framework
 
+> **Not built.**
+
 The Application Framework provides the operational UI layer (widgets, dashboards, app builder) on top of ontology queries and actions.
 
 ```typescript
@@ -2372,6 +2528,8 @@ Application framework requirements:
 
 ### 8.6 Webhook Integrations
 
+> **Not built.** An action can send a webhook as a side effect, unsigned (5.1).
+
 External systems MAY subscribe to platform events without operating a Kafka consumer.
 
 ```yaml
@@ -2401,6 +2559,8 @@ Webhook requirements:
 
 ### 8.7 API Governance and Quotas
 
+> **Partly built.** Rate limits per user, tenant and address, and a limit on GraphQL complexity. PostgreSQL stops a statement after 30 seconds. No quotas, limits per application, overall time limit or response size limit.
+
 API governance applies across GraphQL, REST, FHIR, and federation ingress.
 
 Required controls:
@@ -2415,6 +2575,8 @@ Required controls:
 Governance denials return structured `RATE_LIMITED` or `QUOTA_EXCEEDED` errors (Section 8.8).
 
 ### 8.8 Unified Error Model
+
+> **Partly built.** Errors for sign-in and rate limits, and those of the CDM API, have a shorter form. An action that is refused answers 200 with `success: false`.
 
 All APIs return a consistent machine-readable error envelope.
 
@@ -2453,6 +2615,8 @@ Transport mapping:
 
 ### 8.9 API Versioning Strategy
 
+> **Partly built.** Paths carry a version. There is no deprecation process or compatibility manifest yet.
+
 Schema versioning and API versioning are related but distinct.
 
 Versioning rules:
@@ -2466,6 +2630,8 @@ Versioning rules:
 ---
 
 ## 9. Federation Protocol
+
+> **Not built.** This covers the whole chapter.
 
 ### 9.1 Instance Identity
 
@@ -2638,6 +2804,8 @@ Conflict resolution requirements:
 
 ### 10.1 Structure
 
+> **Partly built.** Loaded: `schema`, `actions`, `permissions`, `seed`, and `connectors` (logged only). Not `functions`, `consent`, `quality`, `webhooks` or `apps`.
+
 A Domain Pack is a distributable bundle containing:
 
 ```
@@ -2677,6 +2845,8 @@ nhs-acute/
 ```
 
 ### 10.2 Pack Manifest
+
+> **Partly built.** `provides`, `fhir` and `terminology` are ignored. An unmet dependency is only a warning.
 
 ```yaml
 # pack.yaml
@@ -2729,6 +2899,8 @@ terminology:
 
 ### 10.3 Core Domain Pack
 
+> **Partly built.** `CodeableConcept` is an interface, and interfaces do not appear in the API.
+
 The `openfoundry.core` pack ships with every installation and provides:
 
 ```graphql
@@ -2771,6 +2943,8 @@ scalar URI
 
 ### 10.4 Healthcare Domain Pack — Key Object Types
 
+> **Partly built.** `Theatre`, `TheatreSlot`, `WaitingListEntry`, `VaccinationRecord` and `Trust` do not exist. The pack's own schema files are authoritative.
+
 The initial `nhs-acute` pack includes the following ObjectTypes (non-exhaustive):
 
 | ObjectType | Key Properties | Key Links |
@@ -2791,6 +2965,8 @@ The initial `nhs-acute` pack includes the following ObjectTypes (non-exhaustive)
 ## 11. Testing and Conformance
 
 ### 11.1 SPI Conformance Suite
+
+> **Partly built.** No separate categories for bulk, traversal, governance or performance.
 
 Every Storage Provider MUST pass a standardised conformance test suite covering:
 
@@ -2817,9 +2993,13 @@ The conformance suite includes capability-consistency checks that verify adverti
 
 ### 11.2 Integration Test Harness
 
+> **Partly built.** The stack is tested with a handful of records, not 50,000 patients.
+
 An end-to-end test harness exercises the full stack from API to storage. It uses the Healthcare Domain Pack as its test fixture, deploying a complete instance with test data representing a synthetic NHS trust with 50,000 patients, 30 wards, and 200 consultants.
 
 ### 11.3 Action Conformance
+
+> **Partly built.** The actions of the shipped packs are tested, but not from their manifests in a systematic way.
 
 Each ActionType's manifest is testable in isolation. The test framework:
 
@@ -2835,6 +3015,8 @@ Each ActionType's manifest is testable in isolation. The test framework:
 
 ### 11.4 API and App Conformance
 
+> **Partly built.** Errors, complexity limits and search are tested. Webhook registrations, applications and degraded mode do not exist.
+
 Cross-layer conformance tests validate API contracts and app-builder behaviour:
 
 1. Unified error envelope presence and code/category mappings across GraphQL/REST/FHIR.
@@ -2845,6 +3027,8 @@ Cross-layer conformance tests validate API contracts and app-builder behaviour:
 6. Degraded mode behaviour matrix (auth outage, storage read-only, federation partial failure).
 
 ### 11.5 Governance Enforcement Conformance
+
+> **Partly built.** Only the security suite runs in production mode. The other two use the development setup, which still checks tokens, hidden fields and consent, and evaluates rules.
 
 A development deployment (`NODE_ENV != production`) runs **allow-all stubs** for fast local iteration: the OpenFGA client, CEL evaluator, and security layer all permit everything, and an absent `Authorization` header yields a synthetic admin user. Functional tests that run in this mode therefore **do not** exercise authentication, ReBAC authorization, field redaction, or consent enforcement — those layers are inert.
 
@@ -2863,6 +3047,8 @@ Because these boot the stack in non-default modes (production, a distinct pack s
 
 ### 12.1 Container Architecture
 
+> **Partly built.** The API gateway does all the work, with the rule evaluator beside it. `ontology-engine`, `action-executor`, `sync-engine` and `security-service` only answer health checks. `audit-writer` and `federation-gateway` do not exist, nor do providers for TypeDB and Neo4j.
+
 Open Foundry ships as a set of OCI-compliant container images.
 
 | Service | Image | Scaling |
@@ -2878,6 +3064,8 @@ Open Foundry ships as a set of OCI-compliant container images.
 | `storage` | TypeDB/Neo4j/PostgreSQL (or external) | Per vendor guidance |
 
 ### 12.2 Kubernetes Deployment
+
+> **Partly built.** To run a single replica without a broker, lower the replica count and turn off autoscaling in the chart values.
 
 A Helm chart provides production-grade deployment. It needs an external PostgreSQL 17 server with Apache AGE (the chart does not run a database server), an OIDC issuer, an OpenFGA store, a Kafka-compatible broker (the gateway starts without one, but then delivers subscriptions only within each replica, so run a single replica), and a source-system (PAS) database URL, which the chart requires. `deploy/README.md` ("Installing a released version", "Database prerequisites") explains each value used here; `values.yaml` documents every value.
 
@@ -2921,6 +3109,8 @@ docker compose up -d --build
 
 ### 12.4 Degraded Mode and Outage Behaviour
 
+> **Not built.** If a required service cannot be reached, requests that need it fail.
+
 Deployments MUST define deterministic behaviour for dependency outages.
 
 | Dependency Degraded | Required Behaviour |
@@ -2943,6 +3133,8 @@ Degraded mode requirements:
 
 ### 13.1 Performance Targets
 
+> **Targets, not results.** They have not been measured at these volumes.
+
 | Operation | Target (p99) | Notes |
 |-----------|-------------|-------|
 | Single object read | < 50ms | Includes LAZY computed field evaluation for simple fields |
@@ -2957,6 +3149,8 @@ Degraded mode requirements:
 
 ### 13.2 Scalability Targets
 
+> **Targets, not results.** They have not been measured.
+
 | Dimension | Target |
 |-----------|--------|
 | Objects per instance | 100M |
@@ -2967,6 +3161,8 @@ Degraded mode requirements:
 | Events per second (sustained) | 10,000 |
 
 ### 13.3 Security Requirements
+
+> **Partly built.** Provide encryption at rest and TLS in your own infrastructure. No SAML, mTLS, quotas, function sandbox or Vault integration.
 
 | Requirement | Specification |
 |-------------|---------------|
@@ -2983,6 +3179,8 @@ Degraded mode requirements:
 | Vulnerability scanning | All images scanned on build. No critical CVEs in release. |
 
 ### 13.4 Availability
+
+> **Partly built.** The uptime and recovery targets have not been measured, and replication must be set up in PostgreSQL.
 
 | Metric | Target | Notes |
 |--------|--------|-------|
@@ -3047,6 +3245,8 @@ Degraded mode requirements:
 
 ## Appendix B: Event Type Registry
 
+> **Partly built.** Only `object.created`, `object.updated`, `link.created` and `link.deleted` are published, besides the events that packs define (4.2).
+
 | Event Type | Trigger | Payload |
 |------------|---------|---------|
 | `openfoundry.object.created` | Object instantiated | Full object state |
@@ -3073,6 +3273,8 @@ Degraded mode requirements:
 | `openfoundry.consent.denied` | Consent check failed | Subject, purpose, actor |
 
 ## Appendix C: Directive Quick Reference
+
+> **Partly built.** All are parsed, but not all have an effect (2.3).
 
 | Directive | Target | Signature |
 |-----------|--------|-----------|
