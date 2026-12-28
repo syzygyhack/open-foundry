@@ -52,8 +52,8 @@ export interface OpenFGAModel {
 
 // ─── Helpers ───
 
-/** Convert PascalCase to snake_case. */
-function toSnakeCase(s: string): string {
+/** The name of an object type in the permission rules: PascalCase to snake_case. */
+export function toSnakeCase(s: string): string {
   return s
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
     .replace(/([a-z\d])([A-Z])/g, '$1_$2')

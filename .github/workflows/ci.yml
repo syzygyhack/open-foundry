@@ -88,8 +88,21 @@ jobs:
             -c "LOAD 'age';" \
             -c "SET search_path = ag_catalog, public;" \
             -c "SELECT create_graph('openfoundry');"
+      # The permission tests ask a real OpenFGA the same questions, in the version
+      # that the Compose stack runs.
+      - name: Start OpenFGA
+        run: |
+          image=$(sed -n 's/^ *image: \(openfga\/openfga:.*\)$/\1/p' deploy/docker-compose.yaml | sort -u)
+          docker run -d --name openfga -p 127.0.0.1:18080:8080 "$image" run
+          for _ in $(seq 1 30); do
+            curl -sf http://127.0.0.1:18080/healthz && exit 0
+            sleep 1
+          done
+          docker logs openfga
+          exit 1
       - name: Storage-postgres integration tests
         env:
+          OPENFGA_TEST_URL: http://127.0.0.1:18080
           PG_TEST_URL: postgresql://postgres:postgres@localhost:5432/openfoundry_test
         run: pnpm --filter @openfoundry/storage-postgres test
       # Graph-mirror writes on a server that does not preload AGE, as many
