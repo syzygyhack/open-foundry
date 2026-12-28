@@ -564,6 +564,63 @@ api-gateway image. A stale image will **404 a newly added action** (e.g. a
 `POST /api/v1/actions/CleanBed` against an image built before the action existed).
 After changing a pack, rebuild: `docker compose up -d --build api-gateway`.
 
+## Backup and Restore
+
+Objects, consent and audit records are in PostgreSQL. **Access permissions are
+kept by OpenFGA**, and logins by your identity provider. Back them up together: if
+one is older than the other, people can keep access they lost, or lose access
+they have. In the default Compose stack all three share one database, so one dump
+holds everything. Events waiting in Redpanda and counters in Redis are not
+included.
+
+Also keep a safe copy of `.env`. It holds the passwords and `OPENFGA_STORE_ID`,
+without which the gateway cannot find its permissions.
+
+### Back up
+
+Stop everything that writes, take the dump, and start again:
+
+```bash
+docker compose stop api-gateway openfga keycloak
+docker compose exec -T postgresql sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > backup.sql
+docker compose up -d
+```
+
+The file contains personal data and login secrets. Encrypt it and limit who can
+read it.
+
+### Restore
+
+Use the same release that made the backup, with its `.env` in place. **This
+replaces the current database.**
+
+```bash
+docker compose stop
+docker compose up -d --wait postgresql
+docker compose exec -T postgresql sh -c 'dropdb -U "$POSTGRES_USER" --if-exists "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" -T template0 "$POSTGRES_DB"'
+docker compose exec -T postgresql sh -c 'psql -q -o /dev/null -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" "$POSTGRES_DB"' < backup.sql
+docker compose exec -T postgresql sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < repair-graph-after-restore.sql
+docker compose up -d
+```
+
+- `template0` matters: the image puts Apache AGE into any other new database, and
+  the restore then stops at `schema "ag_catalog" already exists`.
+- `repair-graph-after-restore.sql` matters: without it the gateway starts and
+  works, but every write to its graph copy fails with only a warning in the log.
+- Do not run `init-services.sh` after a restore. It would create a new, empty
+  OpenFGA store.
+
+Then sign in as an ordinary user and check that they see what they should. A
+backup counts only once a restore of it has been tested.
+
+### Kubernetes and external services
+
+The chart connects to the PostgreSQL, OpenFGA and identity provider that you
+supply. Scale the gateway to zero, back up the database of each while nothing is
+writing, and restore them from the same moment. Keep the value of
+`authz.openfga.storeId`. Managed PostgreSQL may not allow the repair script, which
+needs a superuser.
+
 ## Teardown
 
 ```bash

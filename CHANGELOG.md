@@ -10,6 +10,15 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+### Added
+
+- **A tested guide to backup and restore** in `deploy/README.md`, for data,
+  permissions and logins together.
+- **`deploy/repair-graph-after-restore.sql`**, to run after restoring a database
+  dump. Without it every write to the graph copy fails, with only a warning in
+  the log. Objects, permissions, consent and audit are not affected, so an
+  existing restored system can run it at any time with the gateway stopped.
+
 ### Fixed
 
 - **A CDM export says when it was cut short.** Storage returns at most 1,000 rows
