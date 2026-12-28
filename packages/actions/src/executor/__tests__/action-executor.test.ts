@@ -9,7 +9,7 @@
  */
 
 import { inspect } from 'node:util';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import type { ParsedSchema } from '@openfoundry/odl';
@@ -1188,6 +1188,7 @@ effects:
   // -------------------------------------------------------------------------
 
   describe('a rule that asks about facts it was not given', () => {
+    afterEach(() => { vi.restoreAllMocks(); });
     const unanswerable: CelEvaluator = {
       evaluate: async (expr, vars) => (expr.includes('has_link')
         ? { error: `evaluating expression "${expr}": has_link cannot be answered: the links of this object were not supplied` }
@@ -1245,7 +1246,57 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
       const seen = (part: string) => evaluate.mock.calls.find(([expr]) => expr.includes(part))![1] as Record<string, Record<string, unknown>>;
       expect(seen('patient.ward')['patient']).toHaveProperty('ward', null);
       expect(seen('this.number')['this']).toHaveProperty('number', null);
-      evaluate.mockRestore();
+    });
+
+    it('has() is false for what is null, and a list of links is not passed as one object', async () => {
+      const seen: Record<string, Record<string, Record<string, unknown>>> = {};
+      vi.spyOn(unanswerable, 'evaluate').mockImplementation(async (expr, vars) => {
+        seen[expr] = vars as never;
+        return { value: true };
+      });
+      await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
+      const type = { name: 'Ward', nonNull: false, isList: false, listElementNonNull: false };
+      const link = (name: string, isList: boolean, linkType: string) => ({
+        name, type: { ...type, isList }, directives: [{ kind: 'link' as const, type: linkType, direction: 'OUTBOUND' as const }],
+      });
+      const schema: ParsedSchema = {
+        ...NHS_SCHEMA,
+        objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient'
+          ? { ...o, fields: [...o.fields, link('ward', false, 'AdmittedTo'), link('bed', false, 'OccupiesBed'), link('wards', true, 'AdmittedTo')] }
+          : o)),
+      };
+      const guard = 'has(patient.ward) && !has(patient.bed)';
+      const list = 'size(patient.wards) < 5';
+      await run(schema, guard);
+      await run(schema, list);
+      expect(seen[guard]!['patient']).toHaveProperty('ward');
+      expect(seen[guard]!['patient']).not.toHaveProperty('bed');
+      expect(seen[list]!['patient']).not.toHaveProperty('wards');
+
+      // What a rule looked at does not end up in the audit record.
+      const audited = JSON.stringify(auditWriter.records);
+      expect(audited).toContain(patient._id);
+      expect(audited).not.toContain('"ward":{');
+    });
+
+    it('does not pass a link off as absent when its object cannot be read', async () => {
+      let seen: Record<string, unknown> = {};
+      vi.spyOn(unanswerable, 'evaluate').mockImplementation(async (_expr, vars) => {
+        seen = vars['patient'] as Record<string, unknown>;
+        return { value: true };
+      });
+      await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
+      const getObject = storage.getObject.bind(storage);
+      vi.spyOn(storage, 'getObject').mockImplementation(async (ctx, type, id) => (type === 'Ward' ? null : getObject(ctx, type, id)));
+      const type = { name: 'Ward', nonNull: false, isList: false, listElementNonNull: false };
+      await run({
+        ...NHS_SCHEMA,
+        objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient'
+          ? { ...o, fields: [...o.fields, { name: 'ward', type, directives: [{ kind: 'link' as const, type: 'AdmittedTo', direction: 'OUTBOUND' as const }] }] }
+          : o)),
+      }, 'patient.ward == null');
+      expect(seen).toHaveProperty('status');
+      expect(seen).not.toHaveProperty('ward');
     });
 
     it('refuses the action when it is a constraint', async () => {
@@ -1295,10 +1346,10 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
         code: '23505', constraint: 'uq_patient', detail: 'Key (nhs_number)=(9555555555) already exists.',
       }));
       await failWith(Object.assign(new Error('invalid input syntax for type date: "9555555555"'), { code: '22007' }));
-      // Raised by a trigger of the deployment.
-      await failWith(Object.assign(new Error('number 9555555555 refused'), { code: 'P0001' }));
+      // Raised by a trigger of the deployment, which chooses the code.
+      for (const code of ['P0001', '42501', 'PABCD']) await failWith(Object.assign(new Error('number 9555555555 refused'), { code }));
       [write, ...spies].forEach((spy) => spy.mockRestore());
-      expect(logged).toHaveLength(3);
+      expect(logged).toHaveLength(5);
       expect(logged[0]).toContain('uq_patient');
       expect(logged[1]).toContain('22007');
       expect(logged.join()).not.toContain('9555555555');

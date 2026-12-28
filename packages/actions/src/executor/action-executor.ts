@@ -177,16 +177,14 @@ const ACTION_FAILED = 'The action could not be applied';
 
 /**
  * What is logged of an error. PostgreSQL and its triggers can put submitted values,
- * such as a patient's number, in the message and detail. The text is kept only for
- * the classes about the system itself: connections (08), roles (28), SQL (42),
- * resources (53, 57, 58).
+ * such as a patient's number, in the text of any error, so of those only the
+ * SQLSTATE and the names are kept.
  */
 function loggable(err: unknown): unknown {
   if (!(err instanceof Error)) return String(err);
   const { code, table, column, constraint } = err as { code?: unknown; table?: unknown; column?: unknown; constraint?: unknown };
-  const isDatabase = typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) && /\d/.test(code);
-  if (isDatabase && !/^(08|28|42|53|57|58)/.test(code)) return { type: err.name, message: 'database error', code, table, column, constraint };
-  return { type: err.name, message: err.message, stack: err.stack, code, table };
+  if (typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code)) return { type: err.name, message: 'database error', code, table, column, constraint };
+  return { type: err.name, message: err.message, stack: err.stack, code };
 }
 
 /** An effect that cannot be applied as the manifest describes it. */
@@ -198,6 +196,21 @@ const fieldsOf = (schema: ParsedSchema, type: string): readonly FieldDefinition[
 /** Whether a field has a stored value of its own, so that leaving it out means null. */
 const isStored = (field: FieldDefinition): boolean =>
   !field.directives.some((d) => d.kind === 'link' || d.kind === 'computed' || d.kind === 'primary');
+
+/** An object's stored fields, without the linked objects resolved into it for rules. */
+function storedFields(schema: ParsedSchema | undefined, obj: OntologyObject): Record<string, unknown> {
+  const links = new Set((schema ? fieldsOf(schema, obj._type) : [])
+    .filter((f) => f.directives.some((d) => d.kind === 'link')).map((f) => f.name));
+  return Object.fromEntries(Object.entries(obj).filter(([name]) => !links.has(name)));
+}
+
+/** `value` without the entry at `path`, if that is null. Copies what it changes. */
+function withoutNull(value: unknown, [head, ...rest]: string[]): unknown {
+  if (head === undefined || typeof value !== 'object' || value === null || !(head in value)) return value;
+  const { [head]: entry, ...others } = value as Record<string, unknown>;
+  if (rest.length === 0) return entry === null ? others : value;
+  return { ...others, [head]: withoutNull(entry, rest) };
+}
 
 /** An effect whose values the schema does not allow. */
 class EffectValidationError extends Error {
@@ -323,10 +336,7 @@ export class ActionExecutor {
     await this.preResolveLinkPaths(manifest, resolvedVariables, schema, reqCtx);
 
     for (const precondition of manifest.preconditions) {
-      const result = await this.config.cel.evaluate(
-        precondition.expr,
-        resolvedVariables,
-      );
+      const result = await this.evaluateRule(precondition.expr, resolvedVariables);
       if (result.error) {
         return failResult(actionId, [
           {
@@ -837,13 +847,13 @@ export class ActionExecutor {
     // Capture before state
     const beforeKey = `${target._type}:${target._id}`;
     if (!beforeStates.has(beforeKey)) {
-      beforeStates.set(beforeKey, { ...target });
+      beforeStates.set(beforeKey, storedFields(schema, target));
     }
 
     // Validate against the object as this action has left it so far: an earlier
     // effect may have updated it, and `target` was read before the first one.
     if (schema) {
-      const current = { ...target, ...afterStates.get(beforeKey) };
+      const current = { ...storedFields(schema, target), ...afterStates.get(beforeKey) };
       const merged = { ...stripSystemFields(current), ...properties };
       const { failures } = await validateObjectProperties(
         schema, target._type, merged, reqCtx, uniquenessSource(txn),
@@ -1001,7 +1011,7 @@ export class ActionExecutor {
       if (pending.severity !== 'warning' || pending.expr === undefined) continue;
       const value = pending.field === undefined ? undefined : properties[pending.field];
       if (pending.field !== undefined && (value === undefined || value === null)) continue;
-      const result = await this.config.cel.evaluate(pending.expr, { value, this: whole });
+      const result = await this.evaluateRule(pending.expr, { value, this: whole });
       if (result.value === true) continue;
       if (typeof result.value !== 'boolean') {
         logger.warn({ target, field: pending.field, expr: pending.expr, err: result.error }, 'Constraint could not be evaluated');
@@ -1205,9 +1215,16 @@ export class ActionExecutor {
     }
   }
 
+  /** Evaluate a rule. CEL's `has(x)` asks whether x is there at all; a null counts as not. */
+  private evaluateRule(expr: string, context: Record<string, unknown>): ReturnType<ActionExecutorConfig['cel']['evaluate']> {
+    let visible: unknown = context;
+    for (const [, path] of expr.matchAll(/\bhas\(\s*([\w.]+)\s*\)/g)) visible = withoutNull(visible, path!.split('.'));
+    return this.config.cel.evaluate(expr, visible as Record<string, unknown>);
+  }
+
   /** Whether an effect's condition holds. One that cannot be evaluated fails the action. */
   private async conditionHolds(condition: string, context: Record<string, unknown>): Promise<boolean> {
-    const result = await this.config.cel.evaluate(condition, context);
+    const result = await this.evaluateRule(condition, context);
     if (typeof result.value !== 'boolean') {
       logger.warn({ condition, err: result.error }, 'Condition could not be evaluated');
       throw effectError(`Condition cannot be checked: ${condition}`);
@@ -1304,6 +1321,8 @@ export class ActionExecutor {
             | { kind: 'link'; type: string; direction: string }
             | undefined;
 
+          // A list of links has no single target. Left out, so a rule that reads it is refused.
+          if (linkDir && linkField?.type.isList) return null;
           if (linkDir) {
             const direction = linkDir.direction.toLowerCase() as 'outbound' | 'inbound';
             const page = await reader.getLinks(
@@ -1324,8 +1343,9 @@ export class ActionExecutor {
                 continue;
               }
             }
-            // Link doesn't exist (e.g. patient has no current bed): null to rules.
-            (current as Record<string, unknown>)[part] = null;
+            // No link (e.g. patient has no current bed) is null to rules. One whose
+            // object cannot be read is left out, so a rule that asks is refused.
+            if (!link) (current as Record<string, unknown>)[part] = null;
             return null;
           }
         }

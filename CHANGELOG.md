@@ -18,7 +18,11 @@ are called out under **Breaking changes**.
   precondition always did, and so does an answer other than true or false. The
   shipped packs need no change. In your own packs, look for conditions that read
   an optional parameter as `params.x`: write `x != null` or `has(params.x)`. A
-  link the object does not have, and a field left out, are now `null` to rules.
+  link the object does not have, and a field left out, are now `null` to rules,
+  and `has()` is false for anything null.
+- **A rule that reads a list of links, such as `size(ward.patients)`, is
+  refused.** It was given the first linked object instead of the list, so the
+  size was that object's number of fields. No shipped pack does this.
 
 ### Added
 
@@ -42,9 +46,13 @@ are called out under **Breaking changes**.
   actions, relationship changes, GraphQL consent records and subscriptions could
   return it, naming tables or internal hosts. The client now gets a general
   message, or for an action a hint that a value has the wrong format or is
-  already in use. The reason is logged or audited. For a failed action, errors
-  about data are logged by code, table and constraint only, as PostgreSQL can
-  put submitted values in the text. The platform's own messages are unchanged.
+  already in use. The reason is logged or audited. For a failed action, a
+  database error is logged by its code, table and constraint only, as PostgreSQL
+  can put submitted values in the text. The platform's own messages are
+  unchanged.
+- **Audit records of an action no longer contain linked objects.** The state
+  before a change could include a whole object that a rule had looked at, such as
+  the patient in a bed.
 - **Field restrictions on admissions apply to Encounters.** A pack that restricts
   fields of `AdmittedTo` hid them in REST and GraphQL, but the CDM Encounter
   view still returned them. The shipped packs have no such restriction.
