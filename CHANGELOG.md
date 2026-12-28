@@ -20,9 +20,10 @@ are called out under **Breaking changes**.
   an optional parameter as `params.x`: write `x != null` or `has(params.x)`. A
   link the object does not have, and a field left out, are now `null` to rules,
   and `has()` is false for anything null.
-- **A rule that reads a list of links, such as `size(ward.patients)`, is
-  refused.** It was given the first linked object instead of the list, so the
-  size was that object's number of fields. No shipped pack does this.
+- **A rule that reads a list of links, such as `size(ward.patients)`, or a
+  computed field is refused.** It was given the first linked object instead of
+  the list, so the size was that object's number of fields, and computed fields
+  are not filled in yet. No shipped pack does this.
 
 ### Added
 

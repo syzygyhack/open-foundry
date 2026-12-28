@@ -1248,55 +1248,62 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
       expect(seen('this.number')['this']).toHaveProperty('number', null);
     });
 
-    it('has() is false for what is null, and a list of links is not passed as one object', async () => {
-      const seen: Record<string, Record<string, Record<string, unknown>>> = {};
-      vi.spyOn(unanswerable, 'evaluate').mockImplementation(async (expr, vars) => {
-        seen[expr] = vars as never;
-        return { value: true };
+    describe('about links', () => {
+      const seen: Array<[string, Record<string, Record<string, unknown>>]> = [];
+      beforeEach(async () => {
+        seen.length = 0;
+        vi.spyOn(unanswerable, 'evaluate').mockImplementation(async (expr, vars) => {
+          seen.push([expr, vars as never]);
+          return { value: true };
+        });
+        await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
       });
-      await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
-      const type = { name: 'Ward', nonNull: false, isList: false, listElementNonNull: false };
       const link = (name: string, isList: boolean, linkType: string) => ({
-        name, type: { ...type, isList }, directives: [{ kind: 'link' as const, type: linkType, direction: 'OUTBOUND' as const }],
+        name,
+        type: { name: 'Ward', nonNull: false, isList, listElementNonNull: false },
+        directives: [{ kind: 'link' as const, type: linkType, direction: 'OUTBOUND' as const }],
       });
-      const schema: ParsedSchema = {
+      const WITH_LINKS: ParsedSchema = {
         ...NHS_SCHEMA,
         objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient'
           ? { ...o, fields: [...o.fields, link('ward', false, 'AdmittedTo'), link('bed', false, 'OccupiesBed'), link('wards', true, 'AdmittedTo')] }
           : o)),
       };
-      const guard = 'has(patient.ward) && !has(patient.bed)';
-      const list = 'size(patient.wards) < 5';
-      await run(schema, guard);
-      await run(schema, list);
-      expect(seen[guard]!['patient']).toHaveProperty('ward');
-      expect(seen[guard]!['patient']).not.toHaveProperty('bed');
-      expect(seen[list]!['patient']).not.toHaveProperty('wards');
 
-      // What a rule looked at does not end up in the audit record.
-      const audited = JSON.stringify(auditWriter.records);
-      expect(audited).toContain(patient._id);
-      expect(audited).not.toContain('"ward":{');
-    });
-
-    it('does not pass a link off as absent when its object cannot be read', async () => {
-      let seen: Record<string, unknown> = {};
-      vi.spyOn(unanswerable, 'evaluate').mockImplementation(async (_expr, vars) => {
-        seen = vars['patient'] as Record<string, unknown>;
-        return { value: true };
+      it('makes has() false for null, and leaves other reads of it alone', async () => {
+        await run(WITH_LINKS, 'patient.bed == null || (has(patient.bed) && has(patient.ward))');
+        const [expr, vars] = seen[0]!;
+        expect(expr).toBe('patient.bed == null || ((has(patient.bed) && patient.bed != null) && (has(patient.ward) && patient.ward != null))');
+        expect(vars['patient']).toMatchObject({ bed: null, ward: { _id: ward._id } });
       });
-      await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
-      const getObject = storage.getObject.bind(storage);
-      vi.spyOn(storage, 'getObject').mockImplementation(async (ctx, type, id) => (type === 'Ward' ? null : getObject(ctx, type, id)));
-      const type = { name: 'Ward', nonNull: false, isList: false, listElementNonNull: false };
-      await run({
-        ...NHS_SCHEMA,
-        objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient'
-          ? { ...o, fields: [...o.fields, { name: 'ward', type, directives: [{ kind: 'link' as const, type: 'AdmittedTo', direction: 'OUTBOUND' as const }] }] }
-          : o)),
-      }, 'patient.ward == null');
-      expect(seen).toHaveProperty('status');
-      expect(seen).not.toHaveProperty('ward');
+
+      it('refuses a rule that reads a list of links, whichever way it asks', async () => {
+        for (const rule of ['size(patient.wards) < 5', '!has(patient.wards)']) {
+          expect((await run(WITH_LINKS, rule)).result.errors[0]?.message).toContain('cannot be checked');
+        }
+        const constrained = {
+          ...WITH_LINKS,
+          objectTypes: WITH_LINKS.objectTypes.map((o) => (o.name === 'Patient'
+            ? { ...o, directives: [...o.directives, { kind: 'constraint' as const, expr: '!has(this.ward) || size(this.name) > 0' }] } : o)),
+        };
+        expect((await run(constrained)).result.errors[0]?.message).toContain('cannot be checked');
+        expect(seen).toHaveLength(0);
+      });
+
+      it('refuses a rule about a link whose object cannot be read', async () => {
+        const getObject = storage.getObject.bind(storage);
+        vi.spyOn(storage, 'getObject').mockImplementation(async (ctx, type, id) => (type === 'Ward' ? null : getObject(ctx, type, id)));
+        for (const rule of ['patient.ward == null', '!has(patient.ward)']) {
+          expect((await run(WITH_LINKS, rule)).result.errors[0]?.message).toContain('cannot be checked');
+        }
+      });
+
+      it('keeps what a rule looked at out of the audit record', async () => {
+        await run(WITH_LINKS, 'patient.ward != null');
+        const audited = JSON.stringify(auditWriter.records);
+        expect(audited).toContain(patient._id);
+        expect(audited).not.toContain('"ward":{');
+      });
     });
 
     it('refuses the action when it is a constraint', async () => {
