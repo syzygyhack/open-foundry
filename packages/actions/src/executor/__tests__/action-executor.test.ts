@@ -8,6 +8,7 @@
  * transaction rollback on effect failure.
  */
 
+import { inspect } from 'node:util';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
@@ -18,9 +19,10 @@ import type {
   RequestContext,
   AuditRecord,
 } from '@openfoundry/spi';
+import { OpenFoundryError } from '@openfoundry/spi';
 
 import { parseActionManifest } from '../../parser/index.js';
-import { ActionExecutor, readLinkPages } from '../action-executor.js';
+import { ActionExecutor, logger, readLinkPages } from '../action-executor.js';
 import type {
   ActionActor,
   ActionContext,
@@ -1185,6 +1187,112 @@ effects:
   // deleteLink: expect ONE vs ALL
   // -------------------------------------------------------------------------
 
+  describe('a rule that asks about facts it was not given', () => {
+    const unanswerable: CelEvaluator = {
+      evaluate: async (expr, vars) => (expr.includes('has_link')
+        ? { error: `evaluating expression "${expr}": has_link cannot be answered: the links of this object were not supplied` }
+        : createMockCelEvaluator().evaluate(expr, vars)),
+    };
+    const run = async (schema: ParsedSchema, condition?: string) => {
+      const { manifest } = parseActionManifest(`
+action: AdmitPatient
+version: 1
+reversible: false
+effects:
+  - type: updateObject
+    target: "patient"
+${condition ? `    condition: "${condition}"\n` : ''}    set:
+      status: "ACTIVE"
+`);
+      const result = await new ActionExecutor({ storage, security: createAllowAllSecurity(), cel: unanswerable, auditWriter }).execute(
+        manifest!, { patient: patient._id, ward: ward._id, consultant: consultant._id }, ACTOR, ACTION_CTX, schema,
+      );
+      return { result, status: (await storage.getObject(REQ_CTX, 'Patient', patient._id))!.status };
+    };
+
+    it('refuses the action when it is the condition of an effect', async () => {
+      const { result, status } = await run(NHS_SCHEMA, "!has_link(patient, 'AdmittedTo')");
+      expect(result.success).toBe(false);
+      expect(result.errors[0]!.message).toContain('cannot be checked');
+      expect(status).toBe('WAITING');
+    });
+
+    it('refuses the action when it is a constraint', async () => {
+      const schema: ParsedSchema = {
+        ...NHS_SCHEMA,
+        objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient'
+          ? { ...o, directives: [...o.directives, { kind: 'constraint' as const, expr: "has_link(this, 'ApprovedBy')" }] }
+          : o)),
+      };
+      const { result, status } = await run(schema);
+      expect(result.success).toBe(false);
+      expect(result.errors[0]!.message).toContain('cannot be checked');
+      expect(status).toBe('WAITING');
+    });
+  });
+
+  describe('what a failure tells the client', () => {
+    const failWith = async (err: Error) => {
+      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      vi.spyOn(storage, 'beginTransaction').mockImplementation(async () => {
+        const txn = await MemoryStorageProvider.prototype.beginTransaction.call(storage, REQ_CTX);
+        txn.updateObject = async () => { throw err; };
+        return txn;
+      });
+      const result = await executor.execute(
+        manifest!, { patient: patient._id, ward: ward._id, consultant: consultant._id }, ACTOR, ACTION_CTX, NHS_SCHEMA,
+      );
+      expect(result.success).toBe(false);
+      return result.errors[0]!;
+    };
+
+    it('keeps the text of a database or network error out of the reply', async () => {
+      for (const [code, text] of [['42P01', 'relation "public.patient" does not exist'], ['ECONNREFUSED', 'connect ECONNREFUSED 10.0.0.5:5432']]) {
+        expect(await failWith(Object.assign(new Error(text), { code }))).toEqual({
+          code: 'EFFECT_EXECUTION_ERROR', message: 'The action could not be applied',
+        });
+      }
+    });
+
+    it('logs a database error without the values in it', async () => {
+      const logged: string[] = [];
+      const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      const spies = (['error', 'warn'] as const).map((level) => vi.spyOn(logger, level).mockImplementation(((o: { err: unknown }) => {
+        logged.push(inspect(o, { depth: 9, showHidden: true }));
+      }) as never));
+      await failWith(Object.assign(new Error('duplicate key value violates unique constraint "uq_patient"'), {
+        code: '23505', constraint: 'uq_patient', detail: 'Key (nhs_number)=(9555555555) already exists.',
+      }));
+      await failWith(Object.assign(new Error('invalid input syntax for type date: "9555555555"'), { code: '22007' }));
+      [write, ...spies].forEach((spy) => spy.mockRestore());
+      expect(logged).toHaveLength(2);
+      expect(logged[0]).toContain('uq_patient');
+      expect(logged[1]).toContain('22007');
+      expect(logged.join()).not.toContain('9555555555');
+    });
+
+    it('says when a value has the wrong format', async () => {
+      const err = Object.assign(new Error('invalid input syntax for type date: "x"'), { code: '22007' });
+      expect((await failWith(err)).message).toBe('A value has the wrong format or is out of range');
+    });
+
+    it('says when a unique value was taken meanwhile', async () => {
+      const err = Object.assign(new Error('duplicate key value violates unique constraint "uq_patient"'), { code: '23505' });
+      expect((await failWith(err)).message).toBe('A value that must be unique is already in use');
+    });
+
+    it('does not pass on a driver error that has no code', async () => {
+      expect((await failWith(new Error('Connection terminated unexpectedly'))).message).toBe('The action could not be applied');
+    });
+
+    it('passes on what the platform itself says', async () => {
+      const conflict = new OpenFoundryError({ code: 'VERSION_CONFLICT', category: 'conflict', message: 'Changed meanwhile' });
+      expect((await failWith(conflict)).message).toBe('Changed meanwhile');
+      const system = new OpenFoundryError({ code: 'PROVIDER_ERROR', category: 'system', message: 'pool on db-1 exhausted' });
+      expect((await failWith(system)).message).toBe('The action could not be applied');
+    });
+  });
+
   describe('deleteLink filter resolution', () => {
     it('expect: ONE succeeds when exactly one link matches', async () => {
       // Admit patient (creates one AdmittedTo link)
@@ -1626,6 +1734,8 @@ effects:
       expect(result.success).toBe(false);
       expect(result.errors?.[0]?.code).toBe('SIDE_EFFECT_FAILURE');
       expect(result.errors?.[0]?.message).toContain('Compensating transaction');
+      // The reason is logged, not returned: it can name internal hosts.
+      expect(result.errors?.[0]?.message).not.toContain('downstream');
 
       // The committed status change was reverted by the compensating transaction.
       const after = await storage.getObject(REQ_CTX, 'Patient', patient._id);

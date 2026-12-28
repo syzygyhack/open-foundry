@@ -183,7 +183,7 @@ class MemoryTransaction implements Transaction {
     this._provider._guardObject(type);
     this.assertOpen();
     const prev = this._provider._getObjectInternal(this._ctx, type, id);
-    if (!prev) throw new Error(`Object ${type}:${id} not found`);
+    if (!prev) throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} not found` });
     const updated = this._provider._doUpdateObject(this._ctx, type, id, properties, expectedVersion);
     this._journal.push({ op: 'updateObject', key: `${type}:${id}`, prev: clone(prev), value: updated });
     return clone(updated);
@@ -193,7 +193,7 @@ class MemoryTransaction implements Transaction {
     this._provider._guardObject(type);
     this.assertOpen();
     const prev = this._provider._getObjectInternal(this._ctx, type, id);
-    if (!prev) throw new Error(`Object ${type}:${id} not found`);
+    if (!prev) throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} not found` });
     if (mode === 'soft') {
       const updated = this._provider._doSoftDeleteObject(this._ctx, type, id);
       this._journal.push({ op: 'deleteObjectSoft', key: `${type}:${id}`, prev: clone(prev), value: updated });
@@ -221,7 +221,7 @@ class MemoryTransaction implements Transaction {
     this._provider._guardLink(type);
     this.assertOpen();
     const prev = this._provider._getLinkInternal(this._ctx, type, linkId);
-    if (!prev) throw new Error(`Link ${type}:${linkId} not found`);
+    if (!prev) throw new OpenFoundryError({ code: 'LINK_NOT_FOUND', category: 'not_found', message: `Link ${type}:${linkId} not found` });
     const updated = this._provider._doUpdateLink(this._ctx, type, linkId, properties, expectedVersion);
     this._journal.push({ op: 'updateLink', key: `${type}:${linkId}`, prev: clone(prev), value: updated });
     return clone(updated);
@@ -231,7 +231,7 @@ class MemoryTransaction implements Transaction {
     this._provider._guardLink(type);
     this.assertOpen();
     const prev = this._provider._getLinkInternal(this._ctx, type, linkId);
-    if (!prev) throw new Error(`Link ${type}:${linkId} not found`);
+    if (!prev) throw new OpenFoundryError({ code: 'LINK_NOT_FOUND', category: 'not_found', message: `Link ${type}:${linkId} not found` });
     this._provider._doDeleteLink(this._ctx, type, linkId);
     this._journal.push({ op: 'deleteLink', key: `${type}:${linkId}`, prev: clone(prev) });
   }
@@ -382,23 +382,23 @@ export class MemoryStorageProvider implements StorageProvider {
     if (def.cardinality === 'ONE_TO_ONE') {
       const existingFromOutbound = activeLinks.find((l) => l._fromId === fromId);
       if (existingFromOutbound) {
-        throw new Error(`Cardinality violation: ONE_TO_ONE link ${linkType} already exists from ${fromId}`);
+        throw new OpenFoundryError({ code: 'CARDINALITY_VIOLATION', category: 'conflict', message: `Cardinality violation: ONE_TO_ONE link ${linkType} already exists from ${fromId}` });
       }
       const existingToInbound = activeLinks.find((l) => l._toId === toId);
       if (existingToInbound) {
-        throw new Error(`Cardinality violation: ONE_TO_ONE link ${linkType} already exists to ${toId}`);
+        throw new OpenFoundryError({ code: 'CARDINALITY_VIOLATION', category: 'conflict', message: `Cardinality violation: ONE_TO_ONE link ${linkType} already exists to ${toId}` });
       }
     } else if (def.cardinality === 'ONE_TO_MANY') {
       // Each "to" can only have one inbound link of this type
       const existingToInbound = activeLinks.find((l) => l._toId === toId);
       if (existingToInbound) {
-        throw new Error(`Cardinality violation: ONE_TO_MANY link ${linkType} already exists to ${toId}`);
+        throw new OpenFoundryError({ code: 'CARDINALITY_VIOLATION', category: 'conflict', message: `Cardinality violation: ONE_TO_MANY link ${linkType} already exists to ${toId}` });
       }
     } else if (def.cardinality === 'MANY_TO_ONE') {
       // Each "from" can only have one outbound link of this type
       const existingFromOutbound = activeLinks.find((l) => l._fromId === fromId);
       if (existingFromOutbound) {
-        throw new Error(`Cardinality violation: MANY_TO_ONE link ${linkType} already exists from ${fromId}`);
+        throw new OpenFoundryError({ code: 'CARDINALITY_VIOLATION', category: 'conflict', message: `Cardinality violation: MANY_TO_ONE link ${linkType} already exists from ${fromId}` });
       }
     }
     // MANY_TO_MANY: no constraint
@@ -450,10 +450,10 @@ export class MemoryStorageProvider implements StorageProvider {
     const key = `${type}:${id}`;
     const existing = this._objects.get(key);
     if (!existing || existing._tenantId !== ctx.tenantId) {
-      throw new Error(`Object ${type}:${id} not found`);
+      throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} not found` });
     }
     if (existing._deletedAt) {
-      throw new Error(`Object ${type}:${id} is deleted`);
+      throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} is deleted` });
     }
     if (expectedVersion !== undefined && existing._version !== expectedVersion) {
       throw new OpenFoundryError({ code: 'VERSION_CONFLICT', category: 'conflict', message: `Object ${type}:${id} has version ${existing._version}, expected ${expectedVersion}` });
@@ -477,7 +477,7 @@ export class MemoryStorageProvider implements StorageProvider {
     const key = `${type}:${id}`;
     const existing = this._objects.get(key);
     if (!existing || existing._tenantId !== ctx.tenantId) {
-      throw new Error(`Object ${type}:${id} not found`);
+      throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} not found` });
     }
     const updated: OntologyObject = {
       ...existing,
@@ -507,7 +507,7 @@ export class MemoryStorageProvider implements StorageProvider {
     const existing = this._objects.get(key);
     // Tenant isolation: deny access if object belongs to a different tenant
     if (existing && existing._tenantId !== ctx.tenantId) {
-      throw new Error(`Object ${type}:${id} not found`);
+      throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} not found` });
     }
     const links: Array<[string, OntologyLink]> = [];
     for (const [linkKey, link] of this._links) {
@@ -584,10 +584,10 @@ export class MemoryStorageProvider implements StorageProvider {
     for (const [role, endType, endId] of ends) {
       const obj = this._objects.get(`${endType}:${endId}`);
       if (!obj || obj._tenantId !== ctx.tenantId) {
-        throw new Error(`Referential integrity: ${role} object ${endType}:${endId} does not exist`);
+        throw new OpenFoundryError({ code: 'REFERENTIAL_INTEGRITY', category: 'validation', message: `Referential integrity: ${role} object ${endType}:${endId} does not exist` });
       }
       if (obj._deletedAt) {
-        throw new Error(`Referential integrity: ${role} object ${endType}:${endId} is soft-deleted`);
+        throw new OpenFoundryError({ code: 'REFERENTIAL_INTEGRITY', category: 'validation', message: `Referential integrity: ${role} object ${endType}:${endId} is soft-deleted` });
       }
     }
   }
@@ -597,7 +597,7 @@ export class MemoryStorageProvider implements StorageProvider {
     const existing = this._links.get(key);
     // A soft-deleted link is history, not a live record: reject, as Postgres does.
     if (!existing || existing._tenantId !== ctx.tenantId || existing._deletedAt) {
-      throw new Error(`Link ${type}:${linkId} not found`);
+      throw new OpenFoundryError({ code: 'LINK_NOT_FOUND', category: 'not_found', message: `Link ${type}:${linkId} not found` });
     }
     if (expectedVersion !== undefined && existing._version !== expectedVersion) {
       throw new OpenFoundryError({ code: 'VERSION_CONFLICT', category: 'conflict', message: `Link ${type}:${linkId} has version ${existing._version}, expected ${expectedVersion}` });
@@ -630,7 +630,7 @@ export class MemoryStorageProvider implements StorageProvider {
     const key = `${type}:${linkId}`;
     const existing = this._links.get(key);
     if (!existing || existing._tenantId !== ctx.tenantId || existing._deletedAt) {
-      throw new Error(`Link ${type}:${linkId} not found or already deleted`);
+      throw new OpenFoundryError({ code: 'LINK_NOT_FOUND', category: 'not_found', message: `Link ${type}:${linkId} not found or already deleted` });
     }
     const timestamp = now();
     this._links.set(key, {

@@ -257,7 +257,7 @@ export async function updateObject(
         const currentVersion = (check.rows[0] as Record<string, unknown>)['_version'];
         throw new OpenFoundryError({ code: 'VERSION_CONFLICT', category: 'conflict', message: `Object ${type}:${id} version mismatch (expected ${expectedVersion}, current ${currentVersion})` });
       }
-      throw new Error(`Object ${type}:${id} not found or is deleted`);
+      throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} not found or is deleted` });
     }
 
     const row = result.rows[0] as Record<string, unknown>;
@@ -295,7 +295,7 @@ export async function softDeleteObject(
 
     const result = await q.query(sql, [timestamp, ctx.tenantId, id]);
     if (result.rows.length === 0) {
-      throw new Error(`Object ${type}:${id} not found or already deleted`);
+      throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} not found or already deleted` });
     }
 
     // Insert history snapshot for the soft-delete event

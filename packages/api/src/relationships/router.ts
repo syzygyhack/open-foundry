@@ -212,7 +212,8 @@ export async function applyRelationshipChange(
       detail: { result: 'error', denialReason: message, after: { subject, relation: parsed.relation } },
       traceId,
     });
-    return { ok: false, code: 'RELATIONSHIP_WRITE_FAILED', category: 'system', message };
+    // The audit keeps the reason; the caller gets a general one, as for consent.
+    return { ok: false, code: 'RELATIONSHIP_WRITE_FAILED', category: 'system', message: 'Relationship write failed' };
   }
 }
 

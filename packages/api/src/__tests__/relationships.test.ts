@@ -4,6 +4,7 @@ import {
   generateRelationshipRoutes,
   type GrantAllowlist,
 } from '../relationships/router.js';
+import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext, AuthenticatedUserInfo } from '../graphql/types.js';
 import type { RestRoute } from '../rest/types.js';
 
@@ -114,6 +115,30 @@ describe('relationship grant/revoke routes', () => {
   it('looks for soft-deleted objects too, so their access can be revoked', async () => {
     expect((await revokeRoute(routes).handler({ body } as never, ctxFor(['admin']))).status).toBe(200);
     expect(d.query).toHaveBeenCalledWith('Patient', expect.anything(), expect.objectContaining({ includeDeleted: true }), expect.anything());
+  });
+
+  it('keeps the reason of a failed write in the audit record, not in the reply', async () => {
+    d.writeRelationship.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.7:8080'));
+    const res = await grantRoute(routes).handler({ body } as never, ctxFor(['admin']));
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(res.body)).not.toContain('10.0.0.7');
+    expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({ result: 'error', denialReason: expect.stringContaining('10.0.0.7') }),
+    }));
+  });
+
+  it('gives a general message when a GraphQL grant or consent record throws', async () => {
+    d.query.mockRejectedValue(new Error('relation "public.patient" does not exist'));
+    d.auditWrite.mockRejectedValue(new Error('relation "audit.audit_records" does not exist'));
+    const schema = { objectTypes: [{ name: 'Patient', fields: [], directives: [], interfaces: [] }], linkTypes: [], actionTypes: [], enums: [], interfaces: [], scalars: [] };
+    const deps = { ...d.deps, schema, grantAllowlist: ALLOW, consentService: { recordConsent: async () => {} } } as unknown as ApiDependencies;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { Mutation } = generateResolvers(schema as never, deps).resolvers as any;
+    for (const [name, input] of [['grantRelationship', body], ['recordConsent', { subject: 'p-1' }]] as const) {
+      const err = await Mutation[name](null, { input }, ctxFor(['nobody', 'admin'])).then(() => null, (e: Error) => e);
+      expect(err, name).toBeInstanceOf(Error);
+      expect(err!.message, name).toBe('An internal error occurred');
+    }
   });
 
   it('normalises an already-qualified user string', async () => {

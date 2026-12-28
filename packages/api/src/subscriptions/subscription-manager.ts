@@ -10,6 +10,7 @@ import type { PubSub } from 'graphql-subscriptions';
 import type { CloudEvent } from '@openfoundry/spi';
 import type { ObjectEventData, LinkEventData } from '@openfoundry/engine';
 import type { EventBus } from '@openfoundry/engine';
+import { wrapError } from '../graphql/errors.js';
 import type { AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { lowerFirst, toSnakeCase } from '../utils.js';
 import { logger } from '../logger.js';
@@ -408,7 +409,11 @@ function filterAsyncIteratorAsync<T>(
                     getNext();
                   }
                 },
-                (err) => reject(err),
+                // Fail closed, without the cause: it can name internal hosts.
+                (err) => {
+                  logger.error({ err: err instanceof Error ? err.message : String(err) }, 'Subscription event could not be authorized');
+                  reject(wrapError(err));
+                },
               );
             },
             (err) => reject(err),

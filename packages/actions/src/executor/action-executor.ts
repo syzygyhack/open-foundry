@@ -27,6 +27,7 @@ import type {
   DateTime,
   DataPurpose,
 } from '@openfoundry/spi';
+import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
 import { validateLinkProperties, validateObjectProperties } from '@openfoundry/engine';
@@ -49,7 +50,8 @@ import type {
   ActionExecutorConfig,
 } from './types.js';
 
-const logger = createLogger('action-executor');
+/** Exported for tests. */
+export const logger: ReturnType<typeof createLogger> = createLogger('action-executor');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -153,6 +155,43 @@ function stripSystemFields(obj: Record<string, unknown>): Record<string, unknown
   }
   return result;
 }
+
+/**
+ * What a client is told about an error while effects are applied: the text of a
+ * platform error about the request, and nothing else. A database, network or
+ * runtime error can name tables, hosts or code.
+ */
+function clientMessage(err: unknown): string {
+  if (isPlatformError(err)) {
+    if (err.category !== 'system' && err.category !== 'timeout') return err.message;
+    return ACTION_FAILED;
+  }
+  // SQLSTATE: class 22 is a data exception, 23505 a unique violation, which two
+  // actions at once can reach although each checks first.
+  const code = String((err as { code?: unknown } | null)?.code ?? '');
+  if (/^22[0-9A-Z]{3}$/.test(code)) return 'A value has the wrong format or is out of range';
+  if (code === '23505') return 'A value that must be unique is already in use';
+  return ACTION_FAILED;
+}
+const ACTION_FAILED = 'The action could not be applied';
+
+/**
+ * What is logged of an error. PostgreSQL puts submitted values, such as a patient's
+ * number, in `detail`, and for a data exception (class 22) in the message too.
+ */
+function loggable(err: unknown): unknown {
+  if (!(err instanceof Error)) return String(err);
+  const { code, table, column, constraint } = err as { code?: unknown; table?: unknown; column?: unknown; constraint?: unknown };
+  if (/^22[0-9A-Z]{3}$/.test(String(code ?? ''))) return { type: err.name, message: 'data exception', code, table, column };
+  return { type: err.name, message: err.message, stack: err.stack, code, table, column, constraint };
+}
+
+/** An effect that cannot be applied as the manifest describes it. */
+const effectError = (message: string): OpenFoundryError =>
+  new OpenFoundryError({ code: 'EFFECT_EXECUTION_ERROR', category: 'validation', message });
+
+/** Whether a rule failed because it asks about facts it was not given. */
+const isUnanswerable = (error: string | undefined): boolean => error?.includes('cannot be answered:') ?? false;
 
 /** An effect whose values the schema does not allow. */
 class EffectValidationError extends Error {
@@ -336,12 +375,9 @@ export class ActionExecutor {
           path: f.field ? `${err.target}.${f.field}` : err.target,
         })));
       }
-      return failResult(actionId, [
-        {
-          code: 'EFFECT_EXECUTION_ERROR',
-          message: err instanceof Error ? err.message : String(err),
-        },
-      ]);
+      const message = clientMessage(err);
+      logger[message === ACTION_FAILED ? 'error' : 'warn']({ err: loggable(err), actionId, action: manifest.action }, 'Applying the effects failed; rolled back');
+      return failResult(actionId, [{ code: 'EFFECT_EXECUTION_ERROR', message }]);
     }
 
     // ------------------------------------------------------------------
@@ -364,6 +400,7 @@ export class ActionExecutor {
 
         if (!seResult.success) {
           const policy = manifest.rollback?.onSideEffectFailure ?? 'LOG_AND_CONTINUE';
+          logger.error({ err: seResult.error, actionId, sideEffect: se.name }, 'Side effect failed');
           if (policy === 'ROLLBACK_ALL') {
             // CQ-24: Attempt compensating transaction to undo committed effects.
             // Reverses both object and link effects using beforeStates snapshots.
@@ -413,16 +450,16 @@ export class ActionExecutor {
                 }
                 await compensatingTxn.commit();
               } catch (innerErr) {
-                logger.error({ err: innerErr, actionId }, 'Compensating transaction rollback failed');
+                logger.error({ err: loggable(innerErr), actionId }, 'Compensating transaction rollback failed');
                 await compensatingTxn.rollback();
               }
             } catch (outerErr) {
-              logger.error({ err: outerErr, actionId }, 'Failed to begin compensating transaction');
+              logger.error({ err: loggable(outerErr), actionId }, 'Failed to begin compensating transaction');
             }
             return failResult(actionId, [
               {
                 code: 'SIDE_EFFECT_FAILURE',
-                message: `Side-effect "${se.name}" failed: ${seResult.error ?? 'unknown error'}. Compensating transaction attempted.`,
+                message: `Side-effect "${se.name}" failed. Compensating transaction attempted.`,
               },
             ]);
           }
@@ -500,7 +537,7 @@ export class ActionExecutor {
         }
       }
     } catch (postCommitErr) {
-      logger.error({ err: postCommitErr, actionId }, 'Post-commit audit/event publishing failed');
+      logger.error({ err: loggable(postCommitErr), actionId }, 'Post-commit audit/event publishing failed');
       // Do not return failure — the transaction already committed successfully.
     }
 
@@ -743,12 +780,11 @@ export class ActionExecutor {
   ): Promise<void> {
     if (!this.config.consentManager) return;
     if (effect.condition) {
-      const cond = await this.config.cel.evaluate(effect.condition, context);
-      if (cond.value !== true) return;
+      if (!(await this.conditionHolds(effect.condition, context))) return;
     }
     const subjectId = String(this.resolveExpression(effect.subject, context) ?? '');
     if (!subjectId) {
-      throw new Error(`recordConsent: subject "${effect.subject}" did not resolve to an id`);
+      throw effectError(`recordConsent: subject "${effect.subject}" did not resolve to an id`);
     }
     const purpose = (effect.purpose ?? 'DIRECT_CARE') as DataPurpose;
     const decision = (effect.decision ?? 'GRANT') === 'DENY' ? 'DENY' : 'GRANT';
@@ -774,14 +810,13 @@ export class ActionExecutor {
   ): Promise<void> {
     // Evaluate condition if present
     if (effect.condition) {
-      const condResult = await this.config.cel.evaluate(effect.condition, context);
-      if (condResult.value !== true) return;
+      if (!(await this.conditionHolds(effect.condition, context))) return;
     }
 
     // Resolve target to an object (supports dotted paths like "patient.currentBed")
     const target = await this.resolveTarget(effect.target, context, schema, txn);
     if (!target) {
-      throw new Error(`Target "${effect.target}" not found in context`);
+      throw effectError(`Target "${effect.target}" not found in context`);
     }
 
     // Resolve property values from CEL context
@@ -828,14 +863,13 @@ export class ActionExecutor {
   ): Promise<void> {
     // Evaluate condition if present
     if (effect.condition) {
-      const condResult = await this.config.cel.evaluate(effect.condition, context);
-      if (condResult.value !== true) return;
+      if (!(await this.conditionHolds(effect.condition, context))) return;
     }
 
     const fromObj = await this.resolveTarget(effect.from, context, schema, txn);
     const toObj = await this.resolveTarget(effect.to, context, schema, txn);
-    if (!fromObj) throw new Error(`createLink "from" param "${effect.from}" not found in context`);
-    if (!toObj) throw new Error(`createLink "to" param "${effect.to}" not found in context`);
+    if (!fromObj) throw effectError(`createLink "from" param "${effect.from}" not found in context`);
+    if (!toObj) throw effectError(`createLink "to" param "${effect.to}" not found in context`);
 
     // Resolve link properties
     const properties: Record<string, unknown> = {};
@@ -879,7 +913,7 @@ export class ActionExecutor {
 
     if (expect === 'ONE') {
       if (matchingLinks.length !== 1) {
-        throw new Error(
+        throw effectError(
           `deleteLink ${effect.linkType}: expected exactly ONE matching link, found ${matchingLinks.length}`,
         );
       }
@@ -959,6 +993,12 @@ export class ActionExecutor {
       if (pending.field !== undefined && (value === undefined || value === null)) continue;
       const result = await this.config.cel.evaluate(pending.expr, { value, this: properties });
       if (result.value === true) continue;
+      if (isUnanswerable(result.error)) {
+        errors.push({
+          step: 'constraint', field: pending.field, message: `Constraint on '${target}' cannot be checked: ${pending.expr}`,
+        });
+        continue;
+      }
       if (result.error !== undefined || result.value !== false) {
         logger.warn(
           { target, field: pending.field, expr: pending.expr, err: result.error },
@@ -1126,7 +1166,7 @@ export class ActionExecutor {
         },
       });
     } catch (err) {
-      logger.warn({ err, actionId }, 'Failed to write denial audit record');
+      logger.warn({ err: loggable(err), actionId }, 'Failed to write denial audit record');
     }
   }
 
@@ -1157,8 +1197,15 @@ export class ActionExecutor {
         await writer.deleteRelationship(user, mapping.relation, resource);
       }
     } catch (err) {
-      logger.warn({ err, linkType, relation: mapping.relation }, 'Failed to sync ReBAC tuple for link');
+      logger.warn({ err: loggable(err), linkType, relation: mapping.relation }, 'Failed to sync ReBAC tuple for link');
     }
+  }
+
+  /** Whether an effect's condition holds. One that cannot be answered fails the action. */
+  private async conditionHolds(condition: string, context: Record<string, unknown>): Promise<boolean> {
+    const result = await this.config.cel.evaluate(condition, context);
+    if (isUnanswerable(result.error)) throw effectError(`Condition cannot be checked: ${condition}`);
+    return result.value === true;
   }
 
   private resolveExpression(expr: string, context: Record<string, unknown>): unknown {

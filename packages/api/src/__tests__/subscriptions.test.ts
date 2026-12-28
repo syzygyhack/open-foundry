@@ -540,6 +540,20 @@ describe('ID-filtered subscriptions', () => {
     expect(payload['patientChanged']!.object.id).toBe('p-1');
   });
 
+  it('ends without the cause when an event cannot be authorized', async () => {
+    const pubsub = new PubSub();
+    const failing = createMockContext(createMockDeps(parsed));
+    (failing.deps.authorizationService.check as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.7:8080'));
+    const next = createIdFilteredSubscription(pubsub, 'patientChanged').subscribe(null, { id: 'p-1' }, failing).next();
+    const message = next.then(() => 'delivered', (err: Error) => err.message);
+    await pubsub.publish('patientChanged', {
+      patientChanged: {
+        changeType: 'UPDATED', object: { id: 'p-1', _type: 'Patient' }, previousValues: null, causedBy: null, timestamp: '2025-01-15T10:30:00Z',
+      } satisfies ChangeEvent,
+    });
+    expect(await message).toBe('An internal error occurred');
+  });
+
   it('filters out events when authorizationService denies access', async () => {
     const pubsub = new PubSub();
     const sub = createIdFilteredSubscription(pubsub, 'patientChanged');

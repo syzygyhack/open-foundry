@@ -1303,7 +1303,7 @@ function generateRelationshipResolvers(resolvers: ResolverMap, deps: ApiDependen
       args.input,
       { id: user.id, roles: user.roles, tenantId: requestContext.tenantId },
       requestContext.traceId,
-    );
+    ).catch((err: unknown) => { throw wrapError(err, requestContext.traceId); });
     if (!result.ok) {
       throw createOpenFoundryError({
         code: result.code ?? 'RELATIONSHIP_ERROR',
@@ -1335,7 +1335,7 @@ function generateConsentResolvers(resolvers: ResolverMap, deps: ApiDependencies)
     const result = await applyConsentRecord(
       deps, args.input,
       { id: user.id, roles: user.roles }, requestContext.tenantId, requestContext.traceId,
-    );
+    ).catch((err: unknown) => { throw wrapError(err, requestContext.traceId); });
     if (!result.ok) {
       throw createOpenFoundryError({
         code: result.code ?? 'CONSENT_ERROR',

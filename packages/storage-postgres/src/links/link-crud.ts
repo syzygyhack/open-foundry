@@ -138,7 +138,7 @@ async function enforceCardinality(
       [tenantId, fromType, fromId],
     );
     if (parseInt(String((fromCount.rows[0] as Record<string, unknown>)['cnt']), 10) > 0) {
-      throw new Error(`Cardinality violation: ONE_TO_ONE link ${linkType} already exists from ${fromType}:${fromId}`);
+      throw new OpenFoundryError({ code: 'CARDINALITY_VIOLATION', category: 'conflict', message: `Cardinality violation: ONE_TO_ONE link ${linkType} already exists from ${fromType}:${fromId}` });
     }
 
     // Check: no active link to this target of this type
@@ -147,7 +147,7 @@ async function enforceCardinality(
       [tenantId, toType, toId],
     );
     if (parseInt(String((toCount.rows[0] as Record<string, unknown>)['cnt']), 10) > 0) {
-      throw new Error(`Cardinality violation: ONE_TO_ONE link ${linkType} already exists to ${toType}:${toId}`);
+      throw new OpenFoundryError({ code: 'CARDINALITY_VIOLATION', category: 'conflict', message: `Cardinality violation: ONE_TO_ONE link ${linkType} already exists to ${toType}:${toId}` });
     }
   } else if (cardinality === 'ONE_TO_MANY') {
     // Check: no active link to this target of this type (each target has at most one inbound)
@@ -156,7 +156,7 @@ async function enforceCardinality(
       [tenantId, toType, toId],
     );
     if (parseInt(String((toCount.rows[0] as Record<string, unknown>)['cnt']), 10) > 0) {
-      throw new Error(`Cardinality violation: ONE_TO_MANY link ${linkType} already exists to ${toType}:${toId}`);
+      throw new OpenFoundryError({ code: 'CARDINALITY_VIOLATION', category: 'conflict', message: `Cardinality violation: ONE_TO_MANY link ${linkType} already exists to ${toType}:${toId}` });
     }
   } else if (cardinality === 'MANY_TO_ONE') {
     // Check: no active link from this source of this type (each source has at most one outbound)
@@ -165,7 +165,7 @@ async function enforceCardinality(
       [tenantId, fromType, fromId],
     );
     if (parseInt(String((fromCount.rows[0] as Record<string, unknown>)['cnt']), 10) > 0) {
-      throw new Error(`Cardinality violation: MANY_TO_ONE link ${linkType} already exists from ${fromType}:${fromId}`);
+      throw new OpenFoundryError({ code: 'CARDINALITY_VIOLATION', category: 'conflict', message: `Cardinality violation: MANY_TO_ONE link ${linkType} already exists from ${fromType}:${fromId}` });
     }
   }
   // MANY_TO_MANY: no cardinality check needed
@@ -200,10 +200,10 @@ async function enforceReferentialIntegrity(
     [tenantId, fromId],
   );
   if (fromResult.rows.length === 0) {
-    throw new Error(`Referential integrity: source object ${fromType}:${fromId} does not exist`);
+    throw new OpenFoundryError({ code: 'REFERENTIAL_INTEGRITY', category: 'validation', message: `Referential integrity: source object ${fromType}:${fromId} does not exist` });
   }
   if ((fromResult.rows[0] as Record<string, unknown>)['_deleted_at'] != null) {
-    throw new Error(`Referential integrity: source object ${fromType}:${fromId} is soft-deleted`);
+    throw new OpenFoundryError({ code: 'REFERENTIAL_INTEGRITY', category: 'validation', message: `Referential integrity: source object ${fromType}:${fromId} is soft-deleted` });
   }
 
   const toResult = await q.query(
@@ -211,10 +211,10 @@ async function enforceReferentialIntegrity(
     [tenantId, toId],
   );
   if (toResult.rows.length === 0) {
-    throw new Error(`Referential integrity: target object ${toType}:${toId} does not exist`);
+    throw new OpenFoundryError({ code: 'REFERENTIAL_INTEGRITY', category: 'validation', message: `Referential integrity: target object ${toType}:${toId} does not exist` });
   }
   if ((toResult.rows[0] as Record<string, unknown>)['_deleted_at'] != null) {
-    throw new Error(`Referential integrity: target object ${toType}:${toId} is soft-deleted`);
+    throw new OpenFoundryError({ code: 'REFERENTIAL_INTEGRITY', category: 'validation', message: `Referential integrity: target object ${toType}:${toId} is soft-deleted` });
   }
 }
 
@@ -397,7 +397,7 @@ export async function updateLink(
       const currentVersion = (check.rows[0] as Record<string, unknown>)['_version'];
       throw new OpenFoundryError({ code: 'VERSION_CONFLICT', category: 'conflict', message: `Link ${type}:${linkId} version mismatch (expected ${expectedVersion}, current ${currentVersion})` });
     }
-    throw new Error(`Link ${type}:${linkId} not found or is deleted`);
+    throw new OpenFoundryError({ code: 'LINK_NOT_FOUND', category: 'not_found', message: `Link ${type}:${linkId} not found or is deleted` });
   }
 
   return rowToLink(result.rows[0] as Record<string, unknown>);
@@ -422,7 +422,7 @@ export async function deleteLink(
 
   const result = await q.query(sql, [timestamp, ctx.tenantId, linkId]);
   if (result.rows.length === 0) {
-    throw new Error(`Link ${type}:${linkId} not found or already deleted`);
+    throw new OpenFoundryError({ code: 'LINK_NOT_FOUND', category: 'not_found', message: `Link ${type}:${linkId} not found or already deleted` });
   }
 
   // Remove AGE edge (sanitize all interpolated values)
