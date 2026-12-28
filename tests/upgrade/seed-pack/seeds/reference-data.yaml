@@ -1,0 +1,20 @@
+# Objects that no action can create. All of it is invented.
+objects:
+  - { type: Ward, ref: a, fields: { name: "Ward A", specialty: "General", capacity: 20 } }
+  - { type: Ward, ref: b, fields: { name: "Ward B", specialty: "Cardiology", capacity: 10 } }
+  - { type: Bed, ref: a1, fields: { number: "A1", type: "STANDARD", status: "AVAILABLE" } }
+  - { type: Bed, ref: a2, fields: { number: "A2", type: "STANDARD", status: "AVAILABLE" } }
+  - { type: Bed, ref: b1, fields: { number: "B1", type: "STANDARD", status: "AVAILABLE" } }
+  - { type: Consultant, ref: c, fields: { name: "Dr Example", gmcNumber: "GMC1", specialty: "General" } }
+  - { type: Staff, fields: { staffId: "S1", name: "Nurse Example", role: "NURSE" } }
+  - { type: Customer, fields: { externalId: "CUST1", name: "Example Ltd", type: "ORGANIZATION", riskLevel: "HIGH", kycStatus: "VERIFIED", country: "GB", taxId: "TAX1" } }
+  - { type: Account, fields: { accountNumber: "ACC1", type: "CHECKING", status: "ACTIVE", currency: "GBP", customer: "CUST1", openDate: "2020-07-01" } }
+  - { type: Transaction, fields: { referenceId: "TX1", type: "WIRE", status: "CLEARED", amount: 1234.56, currency: "GBP", sourceAccount: "ACC1", transactionDate: "2026-01-01T09:30:00Z" } }
+  - { type: Supplier, fields: { name: "Supplier One", code: "SUP1", tier: "APPROVED", country: "GB" } }
+  - { type: Product, fields: { sku: "SKU1", name: "Part One", category: "parts", unitOfMeasure: "each", reorderPoint: 1, reorderQuantity: 5 } }
+  - { type: Facility, ref: f1, fields: { name: "Factory", code: "F1", type: "FACTORY", status: "OPERATIONAL", country: "GB", capacity: 5 } }
+  - { type: Facility, ref: f2, fields: { name: "Warehouse", code: "F2", type: "WAREHOUSE", status: "OPERATIONAL", country: "GB", capacity: 50 } }
+links:
+  - { type: BedInWard, from: a1, to: a }
+  - { type: BedInWard, from: a2, to: a }
+  - { type: BedInWard, from: b1, to: b }

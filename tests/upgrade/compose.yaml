@@ -1,0 +1,72 @@
+# A production-mode gateway with real OpenFGA and rule evaluation, on its own ports
+# and volumes. The images are chosen by the scripts beside it. A static file
+# server stands in for the identity provider: the scripts sign the tokens.
+name: of-upgrade
+services:
+  postgresql:
+    image: apache/age:release_PG17_1.6.0
+    ports: ["127.0.0.1:5482:5432"]
+    environment:
+      POSTGRES_DB: openfoundry
+      # The role shares its name with the AGE graph, as in the default stack, so
+      # tables made without a schema name land in the graph's schema.
+      POSTGRES_USER: openfoundry
+      POSTGRES_PASSWORD: upgrade-test
+    healthcheck:
+      # Over TCP: while the database is first set up it listens on a socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U openfoundry"]
+      interval: 1s
+      retries: 60
+
+  openfga-migrate:
+    image: openfga/openfga:v1.8.2
+    command: migrate
+    environment: &openfga
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: "postgres://openfoundry:upgrade-test@postgresql:5432/openfoundry?sslmode=disable"
+    depends_on:
+      postgresql: { condition: service_healthy }
+
+  openfga:
+    image: openfga/openfga:v1.8.2
+    command: run
+    ports: ["127.0.0.1:8482:8080"]
+    environment: *openfga
+    depends_on:
+      openfga-migrate: { condition: service_completed_successfully }
+
+  issuer:
+    image: ${GATEWAY_IMAGE:?}
+    entrypoint: ["node", "-e", "require('http').createServer((q,r)=>{r.setHeader('content-type','application/json');r.end(process.env.JWKS)}).listen(8080)"]
+    environment:
+      JWKS: ${JWKS:?}
+
+  cel-evaluator:
+    image: ${CEL_IMAGE:?}
+    environment:
+      CEL_PORT: "50051"
+
+  api-gateway:
+    image: ${GATEWAY_IMAGE:?}
+    ports: ["127.0.0.1:4482:4000"]
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      POSTGRES_URL: "postgresql://openfoundry:upgrade-test@postgresql:5432/openfoundry"
+      OPENFGA_URL: "http://openfga:8080"
+      OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
+      CEL_EVALUATOR_URL: "cel-evaluator:50051"
+      OIDC_ISSUER: "http://issuer.test"
+      OIDC_CLIENT_ID: openfoundry
+      OIDC_JWKS_URI: "http://issuer:8080/"
+      FHIR_BASE_URL: "http://localhost:4482/fhir"
+      # The policy of the NHS reference stack.
+      CONSENT_DIRECT_CARE_EXEMPTION: "true"
+      SEED_TENANT: ${SEED_TENANT:-}
+      DOMAIN_PACKS_EXTRA_DIRS: ${SEED_PACK:-}
+    volumes:
+      - ./seed-pack:/seed-pack:ro
+    depends_on:
+      openfga: { condition: service_started }
+      cel-evaluator: { condition: service_started }
+      issuer: { condition: service_started }

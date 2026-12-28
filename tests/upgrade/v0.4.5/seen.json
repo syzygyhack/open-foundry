@@ -1,0 +1,1619 @@
+{
+ "adminA": {
+  "wards": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol9_2": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "patients": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq6r_k": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "accounts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "transactions": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "alerts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "cases": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "products": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ },
+ "clinicianA": {
+  "wards": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjol2_1",
+     "name": "Ward A",
+     "specialty": "General",
+     "capacity": 20,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 200,
+     "data": {
+      "id": "pg_my7gjol2_1",
+      "name": "Ward A",
+      "specialty": "General",
+      "capacity": 20,
+      "_redactedFields": null,
+      "_consentRestricted": false
+     },
+     "links": [
+      "lk_my7gjq07_1",
+      "lk_my7gjq7n_b"
+     ]
+    },
+    "pg_my7gjol9_2": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 2,
+   "items": [
+    {
+     "id": "pg_my7gjolc_3",
+     "number": "A1",
+     "type": "STANDARD",
+     "status": "OCCUPIED",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    },
+    {
+     "id": "pg_my7gjolg_4",
+     "number": "A2",
+     "type": "STANDARD",
+     "status": "CLEANING",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "patients": {
+   "status": 200,
+   "total": 3,
+   "items": [
+    {
+     "id": "pg_my7gjpxm_f",
+     "nhsNumber": "9000000010",
+     "name": "Stays Admitted",
+     "family": null,
+     "given": null,
+     "dateOfBirth": "1950-07-01T00:00:00.000Z",
+     "status": "ACTIVE",
+     "triageCategory": "P2_URGENT",
+     "presentingComplaint": null,
+     "currentWard": null,
+     "currentBed": null,
+     "admissions": null,
+     "consultant": null,
+     "_redactedFields": [
+      "presentingComplaint",
+      "currentWard",
+      "currentBed",
+      "admissions",
+      "consultant"
+     ],
+     "_consentRestricted": false
+    },
+    {
+     "id": "pg_my7gjq4m_i",
+     "nhsNumber": "9000000012",
+     "name": "Goes Home",
+     "family": null,
+     "given": null,
+     "dateOfBirth": "1952-07-01T00:00:00.000Z",
+     "status": "DISCHARGED",
+     "triageCategory": null,
+     "presentingComplaint": null,
+     "currentWard": null,
+     "currentBed": null,
+     "admissions": null,
+     "consultant": null,
+     "_redactedFields": [
+      "presentingComplaint",
+      "currentWard",
+      "currentBed",
+      "admissions",
+      "consultant"
+     ],
+     "_consentRestricted": false
+    },
+    {
+     "id": "pg_my7gjq6r_k",
+     "nhsNumber": "9000000013",
+     "name": "Refuses After Admission",
+     "family": null,
+     "given": null,
+     "dateOfBirth": "1953-07-01T00:00:00.000Z",
+     "status": "ACTIVE",
+     "triageCategory": null,
+     "presentingComplaint": null,
+     "currentWard": null,
+     "currentBed": null,
+     "admissions": null,
+     "consultant": null,
+     "_redactedFields": [
+      "presentingComplaint",
+      "currentWard",
+      "currentBed",
+      "admissions",
+      "consultant"
+     ],
+     "_consentRestricted": false
+    }
+   ],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 200,
+     "data": {
+      "id": "pg_my7gjpxm_f",
+      "nhsNumber": "9000000010",
+      "name": "Stays Admitted",
+      "family": null,
+      "given": null,
+      "dateOfBirth": "1950-07-01T00:00:00.000Z",
+      "status": "ACTIVE",
+      "triageCategory": "P2_URGENT",
+      "presentingComplaint": null,
+      "currentWard": null,
+      "currentBed": null,
+      "admissions": null,
+      "consultant": null,
+      "_redactedFields": [
+       "presentingComplaint",
+       "currentWard",
+       "currentBed",
+       "admissions",
+       "consultant"
+      ],
+      "_consentRestricted": false
+     },
+     "links": [
+      "lk_my7gjq07_1"
+     ]
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 200,
+     "data": {
+      "id": "pg_my7gjq4m_i",
+      "nhsNumber": "9000000012",
+      "name": "Goes Home",
+      "family": null,
+      "given": null,
+      "dateOfBirth": "1952-07-01T00:00:00.000Z",
+      "status": "DISCHARGED",
+      "triageCategory": null,
+      "presentingComplaint": null,
+      "currentWard": null,
+      "currentBed": null,
+      "admissions": null,
+      "consultant": null,
+      "_redactedFields": [
+       "presentingComplaint",
+       "currentWard",
+       "currentBed",
+       "admissions",
+       "consultant"
+      ],
+      "_consentRestricted": false
+     },
+     "links": []
+    },
+    "pg_my7gjq6r_k": {
+     "status": 200,
+     "data": {
+      "id": "pg_my7gjq6r_k",
+      "nhsNumber": "9000000013",
+      "name": "Refuses After Admission",
+      "family": null,
+      "given": null,
+      "dateOfBirth": "1953-07-01T00:00:00.000Z",
+      "status": "ACTIVE",
+      "triageCategory": null,
+      "presentingComplaint": null,
+      "currentWard": null,
+      "currentBed": null,
+      "admissions": null,
+      "consultant": null,
+      "_redactedFields": [
+       "presentingComplaint",
+       "currentWard",
+       "currentBed",
+       "admissions",
+       "consultant"
+      ],
+      "_consentRestricted": false
+     },
+     "links": [
+      "lk_my7gjq7n_b"
+     ]
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjoln_6",
+     "gmcNumber": "GMC1",
+     "name": "Dr Example",
+     "specialty": "General",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "accounts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "transactions": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "alerts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "cases": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "products": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ },
+ "nurseB": {
+  "wards": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjol9_2",
+     "name": "Ward B",
+     "specialty": "Cardiology",
+     "capacity": 10,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol9_2": {
+     "status": 200,
+     "data": {
+      "id": "pg_my7gjol9_2",
+      "name": "Ward B",
+      "specialty": "Cardiology",
+      "capacity": 10,
+      "_redactedFields": null,
+      "_consentRestricted": false
+     },
+     "links": [
+      "lk_my7gjq3x_7"
+     ]
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjolj_5",
+     "number": "B1",
+     "type": "STANDARD",
+     "status": "OCCUPIED",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "patients": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq6r_k": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "accounts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "transactions": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "alerts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "cases": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "products": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ },
+ "strangerA": {
+  "wards": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol9_2": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "patients": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq6r_k": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "accounts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "transactions": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "alerts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "cases": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "products": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ },
+ "officerA": {
+  "wards": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol9_2": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "patients": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq6r_k": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjolv_8",
+     "externalId": "CUST1",
+     "name": "Example Ltd",
+     "type": "ORGANIZATION",
+     "riskLevel": "HIGH",
+     "kycStatus": "VERIFIED",
+     "kycExpiryDate": null,
+     "country": "GB",
+     "dateOfBirth": null,
+     "taxId": "TAX1",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "accounts": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjom0_9",
+     "accountNumber": "ACC1",
+     "type": "CHECKING",
+     "status": "ACTIVE",
+     "currency": "GBP",
+     "customer": "CUST1",
+     "openDate": "2020-07-01T00:00:00.000Z",
+     "lastActivityDate": null,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "transactions": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjom4_a",
+     "referenceId": "TX1",
+     "type": "WIRE",
+     "status": "FLAGGED",
+     "amount": 1234.56,
+     "currency": "GBP",
+     "sourceAccount": "ACC1",
+     "destinationAccount": null,
+     "transactionDate": "2026-01-01T09:30:00.000Z",
+     "description": null,
+     "country": null,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "alerts": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjqnq_p",
+     "alertNumber": "AL1",
+     "severity": "HIGH",
+     "status": "INVESTIGATING",
+     "ruleName": "R1",
+     "score": 0.75,
+     "narrative": null,
+     "transaction": "pg_my7gjom4_a",
+     "customer": "pg_my7gjolv_8",
+     "assignedTo": null,
+     "createdDate": "2026-12-28T15:54:27.634Z",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "cases": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjqmt_o",
+     "caseNumber": "CASE1",
+     "status": "UNDER_REVIEW",
+     "priority": "HIGH",
+     "assignedAnalyst": "officer-a",
+     "summary": null,
+     "openDate": "2026-12-28T15:54:27.602Z",
+     "closeDate": null,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjqp0_q",
+     "sarNumber": "SAR1",
+     "status": "DRAFT",
+     "filingDate": "2026-12-28T15:54:27.681Z",
+     "narrative": "n",
+     "amount": 1234.56,
+     "reportingEntity": "Bank",
+     "caseRef": "pg_my7gjqmt_o",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "products": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ },
+ "buyerA": {
+  "wards": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol9_2": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "patients": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq6r_k": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "accounts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "transactions": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "alerts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "cases": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjoma_b",
+     "name": "Supplier One",
+     "code": "SUP1",
+     "tier": "APPROVED",
+     "contactName": null,
+     "contactEmail": null,
+     "country": "GB",
+     "leadTimeDays": null,
+     "onTimeDeliveryRate": null,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "products": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjome_c",
+     "sku": "SKU1",
+     "name": "Part One",
+     "category": "parts",
+     "unitOfMeasure": "each",
+     "reorderPoint": 1,
+     "reorderQuantity": 5,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 2,
+   "items": [
+    {
+     "id": "pg_my7gjomj_d",
+     "name": "Factory",
+     "code": "F1",
+     "type": "FACTORY",
+     "status": "OPERATIONAL",
+     "address": null,
+     "country": "GB",
+     "capacity": 5,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    },
+    {
+     "id": "pg_my7gjomn_e",
+     "name": "Warehouse",
+     "code": "F2",
+     "type": "WAREHOUSE",
+     "status": "OPERATIONAL",
+     "address": null,
+     "country": "GB",
+     "capacity": 50,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjr60_r",
+     "orderNumber": "PO1",
+     "status": "DRAFT",
+     "supplier": "pg_my7gjoma_b",
+     "product": "pg_my7gjome_c",
+     "quantity": 3,
+     "unitCost": 9.99,
+     "currency": "GBP",
+     "requestedDeliveryDate": "2026-02-01T00:00:00.000Z",
+     "notes": null,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ },
+ "sharedA": {
+  "wards": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjol9_2",
+     "name": "Ward B",
+     "specialty": "Cardiology",
+     "capacity": 10,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 404,
+     "links": []
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol9_2": {
+     "status": 200,
+     "data": {
+      "id": "pg_my7gjol9_2",
+      "name": "Ward B",
+      "specialty": "Cardiology",
+      "capacity": 10,
+      "_redactedFields": null,
+      "_consentRestricted": false
+     },
+     "links": [
+      "lk_my7gjq3x_7"
+     ]
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 1,
+   "items": [
+    {
+     "id": "pg_my7gjolj_5",
+     "number": "B1",
+     "type": "STANDARD",
+     "status": "OCCUPIED",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "patients": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq6r_k": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "accounts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "transactions": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "alerts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "cases": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "products": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ },
+ "sharedB": {
+  "wards": {
+   "status": 200,
+   "total": 2,
+   "items": [
+    {
+     "id": "pg_my7gjmvy_1",
+     "name": "Ward A",
+     "specialty": "General",
+     "capacity": 20,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    },
+    {
+     "id": "pg_my7gjol9_2",
+     "name": "Same ID, Other Trust",
+     "specialty": "Cardiology",
+     "capacity": 10,
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 200,
+     "data": {
+      "id": "pg_my7gjmvy_1",
+      "name": "Ward A",
+      "specialty": "General",
+      "capacity": 20,
+      "_redactedFields": null,
+      "_consentRestricted": false
+     },
+     "links": []
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol9_2": {
+     "status": 200,
+     "data": {
+      "id": "pg_my7gjol9_2",
+      "name": "Same ID, Other Trust",
+      "specialty": "Cardiology",
+      "capacity": 10,
+      "_redactedFields": null,
+      "_consentRestricted": false
+     },
+     "links": []
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 2,
+   "items": [
+    {
+     "id": "pg_my7gjmw7_3",
+     "number": "A1",
+     "type": "STANDARD",
+     "status": "AVAILABLE",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    },
+    {
+     "id": "pg_my7gjmwb_4",
+     "number": "A2",
+     "type": "STANDARD",
+     "status": "AVAILABLE",
+     "_redactedFields": null,
+     "_consentRestricted": false
+    }
+   ]
+  },
+  "patients": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq6r_k": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "accounts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "transactions": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "alerts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "cases": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "products": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ },
+ "adminB": {
+  "wards": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjmvy_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjmw4_2": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol2_1": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjol9_2": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "beds": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "patients": {
+   "status": 200,
+   "total": 0,
+   "items": [],
+   "reads": {
+    "pg_my7gjpxm_f": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq15_g": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq4m_i": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq6r_k": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq8g_l": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjq9f_m": {
+     "status": 403,
+     "links": 403
+    },
+    "pg_my7gjqa2_n": {
+     "status": 403,
+     "links": 403
+    }
+   }
+  },
+  "consultants": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "dischargeRecords": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "customers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "accounts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "transactions": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "alerts": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "cases": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suspiciousActivityReports": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "suppliers": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "products": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "facilitys": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "purchaseOrders": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  },
+  "shipments": {
+   "status": 200,
+   "total": 0,
+   "items": []
+  }
+ }
+}

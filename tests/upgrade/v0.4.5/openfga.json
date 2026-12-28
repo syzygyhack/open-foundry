@@ -1,0 +1,1796 @@
+{
+ "model": {
+  "id": "01MAYNRH5QY2VK1C87QF6TFBYY",
+  "schema_version": "1.1",
+  "type_definitions": [
+   {
+    "type": "user",
+    "relations": {},
+    "metadata": null
+   },
+   {
+    "type": "customer",
+    "relations": {
+     "bsa_officer": {
+      "this": {}
+     },
+     "can_edit_risk": {
+      "computedUserset": {
+       "object": "",
+       "relation": "compliance_officer"
+      }
+     },
+     "compliance_analyst": {
+      "this": {}
+     },
+     "compliance_officer": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "bsa_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_analyst": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "account",
+    "relations": {
+     "bsa_officer": {
+      "this": {}
+     },
+     "can_freeze": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     },
+     "compliance_analyst": {
+      "this": {}
+     },
+     "compliance_officer": {
+      "this": {}
+     },
+     "owner": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "bsa_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_analyst": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "owner": {
+       "directly_related_user_types": [
+        {
+         "type": "customer",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "transaction",
+    "relations": {
+     "bsa_officer": {
+      "this": {}
+     },
+     "can_flag": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        }
+       ]
+      }
+     },
+     "compliance_analyst": {
+      "this": {}
+     },
+     "compliance_officer": {
+      "this": {}
+     },
+     "source_account": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "bsa_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_analyst": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "source_account": {
+       "directly_related_user_types": [
+        {
+         "type": "account",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "alert",
+    "relations": {
+     "assigned_to": {
+      "this": {}
+     },
+     "bsa_officer": {
+      "this": {}
+     },
+     "can_assign": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        }
+       ]
+      }
+     },
+     "can_escalate": {
+      "computedUserset": {
+       "object": "",
+       "relation": "compliance_officer"
+      }
+     },
+     "can_investigate": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        }
+       ]
+      }
+     },
+     "compliance_analyst": {
+      "this": {}
+     },
+     "compliance_officer": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "assigned_to"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "assigned_to": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "bsa_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_analyst": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "case",
+    "relations": {
+     "assigned_analyst": {
+      "this": {}
+     },
+     "bsa_officer": {
+      "this": {}
+     },
+     "can_close": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     },
+     "can_file_report": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     },
+     "can_open": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        }
+       ]
+      }
+     },
+     "can_review": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "assigned_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        }
+       ]
+      }
+     },
+     "compliance_analyst": {
+      "this": {}
+     },
+     "compliance_officer": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "assigned_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_analyst"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "assigned_analyst": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "bsa_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_analyst": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "suspicious_activity_report",
+    "relations": {
+     "bsa_officer": {
+      "this": {}
+     },
+     "can_submit": {
+      "computedUserset": {
+       "object": "",
+       "relation": "bsa_officer"
+      }
+     },
+     "compliance_officer": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "compliance_officer"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "bsa_officer"
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "bsa_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "compliance_officer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "patient",
+    "relations": {
+     "admin": {
+      "this": {}
+     },
+     "admitted_to": {
+      "this": {}
+     },
+     "can_admit": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "clinician"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "nurse_in_charge"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "admin"
+         }
+        }
+       ]
+      }
+     },
+     "can_discharge": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "clinician"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "nurse_in_charge"
+         }
+        }
+       ]
+      }
+     },
+     "can_transfer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "clinician"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "nurse_in_charge"
+         }
+        }
+       ]
+      }
+     },
+     "clinician": {
+      "this": {}
+     },
+     "editor": {
+      "tupleToUserset": {
+       "tupleset": {
+        "object": "",
+        "relation": "admitted_to"
+       },
+       "computedUserset": {
+        "object": "",
+        "relation": "editor"
+       }
+      }
+     },
+     "nurse_in_charge": {
+      "this": {}
+     },
+     "viewer": {
+      "tupleToUserset": {
+       "tupleset": {
+        "object": "",
+        "relation": "admitted_to"
+       },
+       "computedUserset": {
+        "object": "",
+        "relation": "viewer"
+       }
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "admin": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "admitted_to": {
+       "directly_related_user_types": [
+        {
+         "type": "ward",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "clinician": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "nurse_in_charge": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "ward",
+    "relations": {
+     "assigned": {
+      "this": {}
+     },
+     "editor": {
+      "computedUserset": {
+       "object": "",
+       "relation": "assigned"
+      }
+     },
+     "porter": {
+      "this": {}
+     },
+     "viewer": {
+      "computedUserset": {
+       "object": "",
+       "relation": "assigned"
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "assigned": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "porter": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "bed",
+    "relations": {
+     "bed_in_ward": {
+      "this": {}
+     },
+     "can_clean": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "editor"
+         }
+        },
+        {
+         "tupleToUserset": {
+          "tupleset": {
+           "object": "",
+           "relation": "bed_in_ward"
+          },
+          "computedUserset": {
+           "object": "",
+           "relation": "porter"
+          }
+         }
+        }
+       ]
+      }
+     },
+     "editor": {
+      "tupleToUserset": {
+       "tupleset": {
+        "object": "",
+        "relation": "bed_in_ward"
+       },
+       "computedUserset": {
+        "object": "",
+        "relation": "editor"
+       }
+      }
+     },
+     "viewer": {
+      "tupleToUserset": {
+       "tupleset": {
+        "object": "",
+        "relation": "bed_in_ward"
+       },
+       "computedUserset": {
+        "object": "",
+        "relation": "viewer"
+       }
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "bed_in_ward": {
+       "directly_related_user_types": [
+        {
+         "type": "ward",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "consultant",
+    "relations": {
+     "viewer": {
+      "this": {}
+     }
+    },
+    "metadata": {
+     "relations": {
+      "viewer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "staff",
+    "relations": {
+     "viewer": {
+      "this": {}
+     }
+    },
+    "metadata": {
+     "relations": {
+      "viewer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "discharge_record",
+    "relations": {
+     "clinician": {
+      "this": {}
+     },
+     "nurse_in_charge": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "clinician"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "nurse_in_charge"
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "clinician": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "nurse_in_charge": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "transfer",
+    "relations": {
+     "clinician": {
+      "this": {}
+     },
+     "nurse_in_charge": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "clinician"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "nurse_in_charge"
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "clinician": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "nurse_in_charge": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "supplier",
+    "relations": {
+     "can_create": {
+      "computedUserset": {
+       "object": "",
+       "relation": "editor"
+      }
+     },
+     "editor": {
+      "this": {}
+     },
+     "viewer": {
+      "this": {}
+     }
+    },
+    "metadata": {
+     "relations": {
+      "editor": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "viewer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "facility",
+    "relations": {
+     "assigned": {
+      "this": {}
+     },
+     "editor": {
+      "computedUserset": {
+       "object": "",
+       "relation": "assigned"
+      }
+     },
+     "viewer": {
+      "computedUserset": {
+       "object": "",
+       "relation": "assigned"
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "assigned": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "product",
+    "relations": {
+     "editor": {
+      "this": {}
+     },
+     "viewer": {
+      "this": {}
+     }
+    },
+    "metadata": {
+     "relations": {
+      "editor": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "viewer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "purchase_order",
+    "relations": {
+     "can_cancel": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "procurement_manager"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "supply_chain_admin"
+         }
+        }
+       ]
+      }
+     },
+     "can_create": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "procurement_manager"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "supply_chain_admin"
+         }
+        }
+       ]
+      }
+     },
+     "can_ship": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "logistics_manager"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "supply_chain_admin"
+         }
+        }
+       ]
+      }
+     },
+     "editor": {
+      "this": {}
+     },
+     "logistics_manager": {
+      "this": {}
+     },
+     "ordered_from": {
+      "this": {}
+     },
+     "procurement_manager": {
+      "this": {}
+     },
+     "supply_chain_admin": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "this": {}
+        },
+        {
+         "tupleToUserset": {
+          "tupleset": {
+           "object": "",
+           "relation": "ordered_from"
+          },
+          "computedUserset": {
+           "object": "",
+           "relation": "viewer"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    "metadata": {
+     "relations": {
+      "editor": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "logistics_manager": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "ordered_from": {
+       "directly_related_user_types": [
+        {
+         "type": "supplier",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "procurement_manager": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "supply_chain_admin": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "viewer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "shipment",
+    "relations": {
+     "can_receive": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "warehouse_manager"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "logistics_manager"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "supply_chain_admin"
+         }
+        }
+       ]
+      }
+     },
+     "editor": {
+      "this": {}
+     },
+     "logistics_manager": {
+      "this": {}
+     },
+     "ships_to": {
+      "this": {}
+     },
+     "supply_chain_admin": {
+      "this": {}
+     },
+     "viewer": {
+      "union": {
+       "child": [
+        {
+         "this": {}
+        },
+        {
+         "tupleToUserset": {
+          "tupleset": {
+           "object": "",
+           "relation": "ships_to"
+          },
+          "computedUserset": {
+           "object": "",
+           "relation": "viewer"
+          }
+         }
+        }
+       ]
+      }
+     },
+     "warehouse_manager": {
+      "this": {}
+     }
+    },
+    "metadata": {
+     "relations": {
+      "editor": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "logistics_manager": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "ships_to": {
+       "directly_related_user_types": [
+        {
+         "type": "facility",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "supply_chain_admin": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "viewer": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "warehouse_manager": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   },
+   {
+    "type": "inventory_record",
+    "relations": {
+     "at_facility": {
+      "this": {}
+     },
+     "can_adjust": {
+      "union": {
+       "child": [
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "warehouse_manager"
+         }
+        },
+        {
+         "computedUserset": {
+          "object": "",
+          "relation": "editor"
+         }
+        }
+       ]
+      }
+     },
+     "editor": {
+      "tupleToUserset": {
+       "tupleset": {
+        "object": "",
+        "relation": "at_facility"
+       },
+       "computedUserset": {
+        "object": "",
+        "relation": "editor"
+       }
+      }
+     },
+     "viewer": {
+      "tupleToUserset": {
+       "tupleset": {
+        "object": "",
+        "relation": "at_facility"
+       },
+       "computedUserset": {
+        "object": "",
+        "relation": "viewer"
+       }
+      }
+     },
+     "warehouse_manager": {
+      "this": {}
+     }
+    },
+    "metadata": {
+     "relations": {
+      "at_facility": {
+       "directly_related_user_types": [
+        {
+         "type": "facility",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      },
+      "warehouse_manager": {
+       "directly_related_user_types": [
+        {
+         "type": "user",
+         "condition": ""
+        }
+       ],
+       "module": "",
+       "source_info": null
+      }
+     },
+     "module": "",
+     "source_info": null
+    }
+   }
+  ],
+  "conditions": {}
+ },
+ "tuples": [
+  {
+   "user": "ward:pg_my7gjmvy_1",
+   "relation": "bed_in_ward",
+   "object": "bed:pg_my7gjmw7_3",
+   "timestamp": "2026-12-28T15:54:22.922411Z"
+  },
+  {
+   "user": "ward:pg_my7gjmvy_1",
+   "relation": "bed_in_ward",
+   "object": "bed:pg_my7gjmwb_4",
+   "timestamp": "2026-12-28T15:54:22.932578Z"
+  },
+  {
+   "user": "ward:pg_my7gjmw4_2",
+   "relation": "bed_in_ward",
+   "object": "bed:pg_my7gjmwe_5",
+   "timestamp": "2026-12-28T15:54:22.939047Z"
+  },
+  {
+   "user": "ward:pg_my7gjol2_1",
+   "relation": "bed_in_ward",
+   "object": "bed:pg_my7gjolc_3",
+   "timestamp": "2026-12-28T15:54:25.120841Z"
+  },
+  {
+   "user": "ward:pg_my7gjol2_1",
+   "relation": "bed_in_ward",
+   "object": "bed:pg_my7gjolg_4",
+   "timestamp": "2026-12-28T15:54:25.131906Z"
+  },
+  {
+   "user": "ward:pg_my7gjol9_2",
+   "relation": "bed_in_ward",
+   "object": "bed:pg_my7gjolj_5",
+   "timestamp": "2026-12-28T15:54:25.138167Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "assigned",
+   "object": "ward:pg_my7gjol2_1",
+   "timestamp": "2026-12-28T15:54:26.577405Z"
+  },
+  {
+   "user": "user:nurse-b",
+   "relation": "assigned",
+   "object": "ward:pg_my7gjol9_2",
+   "timestamp": "2026-12-28T15:54:26.600885Z"
+  },
+  {
+   "user": "user:shared",
+   "relation": "assigned",
+   "object": "ward:pg_my7gjol9_2",
+   "timestamp": "2026-12-28T15:54:26.612794Z"
+  },
+  {
+   "user": "user:shared",
+   "relation": "assigned",
+   "object": "ward:pg_my7gjmvy_1",
+   "timestamp": "2026-12-28T15:54:26.625305Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "viewer",
+   "object": "consultant:pg_my7gjoln_6",
+   "timestamp": "2026-12-28T15:54:26.636260Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "clinician",
+   "object": "patient:pg_my7gjpxm_f",
+   "timestamp": "2026-12-28T15:54:26.723137Z"
+  },
+  {
+   "user": "ward:pg_my7gjol2_1",
+   "relation": "admitted_to",
+   "object": "patient:pg_my7gjpxm_f",
+   "timestamp": "2026-12-28T15:54:26.813997Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "clinician",
+   "object": "patient:pg_my7gjq15_g",
+   "timestamp": "2026-12-28T15:54:26.846451Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "clinician",
+   "object": "patient:pg_my7gjq4m_i",
+   "timestamp": "2026-12-28T15:54:26.961142Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "clinician",
+   "object": "patient:pg_my7gjq6r_k",
+   "timestamp": "2026-12-28T15:54:27.040312Z"
+  },
+  {
+   "user": "ward:pg_my7gjol2_1",
+   "relation": "admitted_to",
+   "object": "patient:pg_my7gjq6r_k",
+   "timestamp": "2026-12-28T15:54:27.071372Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "clinician",
+   "object": "patient:pg_my7gjq8g_l",
+   "timestamp": "2026-12-28T15:54:27.102213Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "clinician",
+   "object": "patient:pg_my7gjq9f_m",
+   "timestamp": "2026-12-28T15:54:27.136503Z"
+  },
+  {
+   "user": "user:shared",
+   "relation": "clinician",
+   "object": "patient:pg_my7gjqa2_n",
+   "timestamp": "2026-12-28T15:54:27.158820Z"
+  },
+  {
+   "user": "user:officer-a",
+   "relation": "compliance_officer",
+   "object": "customer:pg_my7gjolv_8",
+   "timestamp": "2026-12-28T15:54:27.565305Z"
+  },
+  {
+   "user": "user:officer-a",
+   "relation": "compliance_officer",
+   "object": "account:pg_my7gjom0_9",
+   "timestamp": "2026-12-28T15:54:27.584815Z"
+  },
+  {
+   "user": "user:officer-a",
+   "relation": "compliance_officer",
+   "object": "transaction:pg_my7gjom4_a",
+   "timestamp": "2026-12-28T15:54:27.595058Z"
+  },
+  {
+   "user": "user:officer-a",
+   "relation": "compliance_officer",
+   "object": "case:pg_my7gjqmt_o",
+   "timestamp": "2026-12-28T15:54:27.616758Z"
+  },
+  {
+   "user": "user:officer-a",
+   "relation": "compliance_officer",
+   "object": "alert:pg_my7gjqnq_p",
+   "timestamp": "2026-12-28T15:54:27.649564Z"
+  },
+  {
+   "user": "user:officer-a",
+   "relation": "compliance_officer",
+   "object": "suspicious_activity_report:pg_my7gjqp0_q",
+   "timestamp": "2026-12-28T15:54:27.695732Z"
+  },
+  {
+   "user": "user:buyer-a",
+   "relation": "editor",
+   "object": "supplier:pg_my7gjoma_b",
+   "timestamp": "2026-12-28T15:54:28.226825Z"
+  },
+  {
+   "user": "user:buyer-a",
+   "relation": "viewer",
+   "object": "supplier:pg_my7gjoma_b",
+   "timestamp": "2026-12-28T15:54:28.245918Z"
+  },
+  {
+   "user": "user:buyer-a",
+   "relation": "viewer",
+   "object": "product:pg_my7gjome_c",
+   "timestamp": "2026-12-28T15:54:28.258117Z"
+  },
+  {
+   "user": "user:buyer-a",
+   "relation": "assigned",
+   "object": "facility:pg_my7gjomj_d",
+   "timestamp": "2026-12-28T15:54:28.269662Z"
+  },
+  {
+   "user": "user:buyer-a",
+   "relation": "assigned",
+   "object": "facility:pg_my7gjomn_e",
+   "timestamp": "2026-12-28T15:54:28.280634Z"
+  },
+  {
+   "user": "user:buyer-a",
+   "relation": "viewer",
+   "object": "purchase_order:pg_my7gjr60_r",
+   "timestamp": "2026-12-28T15:54:28.308532Z"
+  },
+  {
+   "user": "ward:pg_my7gjol2_1",
+   "relation": "admitted_to",
+   "object": "patient:pg_my7gjq4m_i",
+   "timestamp": "2026-12-28T15:54:28.329459Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "clinician",
+   "object": "patient:does-not-exist",
+   "timestamp": "2026-12-28T15:54:28.339467Z"
+  },
+  {
+   "user": "user:clin-a",
+   "relation": "owner",
+   "object": "consultant:pg_my7gjoln_6",
+   "timestamp": "2026-12-28T15:54:28.344890Z"
+  }
+ ]
+}

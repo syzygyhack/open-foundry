@@ -269,6 +269,9 @@ jobs:
         run: CAPABILITY_E2E=1 pnpm --filter @openfoundry/integration-tests exec vitest run capability-gating
       - name: Open-consent-vocabulary E2E
         run: CONSENT_VOCAB_E2E=1 pnpm --filter @openfoundry/integration-tests exec vitest run open-consent-vocab
+      # Its own stack, ports and volumes.
+      - name: Restore and run a saved v0.4.5 deployment
+        run: node tests/upgrade/check.mjs
       - name: Tear down stack
         if: always()
         run: docker compose -f deploy/docker-compose.yaml down -v --remove-orphans

@@ -1,0 +1,18 @@
+{
+ "version": "0.4.5",
+ "openfgaStore": "01MAYNR7VR44XJ50A4Z35TS3H6",
+ "objects": {
+  "wardA": "pg_my7gjol2_1",
+  "wardB": "pg_my7gjol9_2",
+  "wardOther": "pg_my7gjmvy_1",
+  "patients": {
+   "stays": "pg_my7gjpxm_f",
+   "moves": "pg_my7gjq15_g",
+   "leaves": "pg_my7gjq4m_i",
+   "refuses": "pg_my7gjq6r_k",
+   "optsOutAtDesk": "pg_my7gjq8g_l",
+   "waits": "pg_my7gjq9f_m",
+   "other": "pg_my7gjqa2_n"
+  }
+ }
+}

@@ -1,0 +1,7 @@
+name: upgrade-fixture
+version: 0.0.1
+namespace: test.upgrade
+description: "Reference data for the upgrade fixture (test only)"
+
+seed:
+  - seeds/reference-data.yaml
