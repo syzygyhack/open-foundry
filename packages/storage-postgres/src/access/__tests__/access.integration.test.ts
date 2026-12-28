@@ -1,0 +1,314 @@
+/**
+ * What OpenFGA knows nothing of: tenants, deleted objects and consent. Each case
+ * starts from facts that give access and changes one thing. The three ways to ask
+ * (check, list, condition) must all give the written answer.
+ *
+ * Set PG_TEST_URL.
+ */
+import pg from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AccessSql } from '../index.js';
+import { Facts } from './fixture.js';
+import { CARE, accessSql, consent, schema } from './hospital.js';
+
+const PG_TEST_URL = process.env['PG_TEST_URL'];
+
+type Setup = (facts: Facts) => Promise<unknown>;
+interface Question { type: string; table: string; id: string; tenant?: string; user?: string; permission?: string; purpose?: string | null }
+
+describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
+  let db: pg.Client;
+  let facts: Facts;
+  beforeAll(async () => {
+    db = new pg.Client(PG_TEST_URL);
+    await db.connect();
+    facts = await Facts.create(db, schema);
+  });
+  afterAll(async () => {
+    await facts?.close();
+    await db?.end();
+  });
+  beforeEach(() => facts.clear());
+
+  async function ask(setup: Setup, question: Question, withConsent: boolean, sqlFor: (facts: Facts) => AccessSql = accessSql): Promise<boolean> {
+    const { type, table, id, tenant = 't1', user = 'ann', permission = 'viewer', purpose = CARE } = question;
+    await facts.clear();
+    await setup(facts);
+    const sql = withConsent ? sqlFor(facts).withConsent : sqlFor(facts);
+    const values = withConsent ? [tenant, user, purpose] : [tenant, user];
+    const check = (await db.query<{ allowed: boolean }>(sql.check(type, permission), [...values, id])).rows[0]!.allowed;
+    const list = (await db.query<{ _id: string }>(sql.list(type, permission), values)).rows.map((row) => row._id);
+    const rows = (await db.query<{ _id: string; answer: boolean | null }>(
+      `SELECT "x"."_id", ${sql.condition(type, permission, 'x')} AS answer FROM ${facts.table(table)} "x"`, values,
+    )).rows;
+    // WHERE would take a NULL for a no, and NOT would then not turn it into a yes.
+    expect(rows.filter((row) => row.answer === null), 'always yes or no').toEqual([]);
+    const condition = rows.filter((row) => row.answer).map((row) => row._id);
+    expect(list, 'the list, each once').toEqual([...new Set(list)]);
+    expect([...condition].sort(), 'the condition and the list').toEqual([...list].sort());
+    expect(list.includes(id), 'the list and the check').toBe(check);
+    return check;
+  }
+
+  // ── Tenants, types and deletions ──
+
+  type Change = Record<string, unknown> | null;
+  /** Ann is on ward w; the patient is on it; the pump is at a bed of it. `null` leaves a thing out. */
+  const ward = (changes: { ward?: Change; patient?: Change; link?: Change; bed?: Change; pump?: Change; pumpLink?: Change; grant?: { type?: string; id?: string; relation?: string; user?: string; tenant?: string } | null } = {}): Setup =>
+    async (f) => {
+      if (changes.ward !== null) await f.object('Ward', 'w', changes.ward);
+      if (changes.patient !== null) await f.object('Patient', 'p', changes.patient);
+      if (changes.link !== null) await f.link('AdmittedTo', 'p', 'w', changes.link);
+      if (changes.bed !== null) await f.object('Bed', 'b', { ward: 'w', ...changes.bed });
+      if (changes.pump !== null) await f.object('Pump', 'm', changes.pump);
+      if (changes.pumpLink !== null) await f.link('PumpAtBed', 'm', 'b', changes.pumpLink);
+      if (changes.grant !== null) {
+        const { type = 'Ward', id = 'w', relation = 'assigned', user = 'ann', tenant = 't1' } = changes.grant ?? {};
+        await f.grant(type, id, relation, user, tenant);
+      }
+    };
+  const t2 = { tenant: 't2' };
+  const deleted = { deleted: true };
+  const PATIENT = { type: 'patient', table: 'Patient', id: 'p' };
+  const BED = { type: 'bed', table: 'Bed', id: 'b' };
+  const PUMP = { type: 'pump', table: 'Pump', id: 'm' };
+  const WARD = { type: 'ward', table: 'Ward', id: 'w' };
+
+  it.each<[string, boolean, Question, Setup]>([
+    ['through the ward', true, PATIENT, ward()],
+    ['through a reference', true, BED, ward()],
+    ['through a bed, to a ward', true, PUMP, ward()],
+    ['on the ward itself', true, WARD, ward()],
+    ['in another tenant where everything is the same', true, { ...PATIENT, tenant: 't2' }, ward({ ward: t2, patient: t2, link: t2, bed: null, pump: null, pumpLink: null, grant: t2 })],
+
+    ['everything is in another tenant', false, PATIENT, ward({ ward: t2, patient: t2, link: t2, bed: t2, pump: t2, pumpLink: t2, grant: t2 })],
+    ['the patient is in another tenant', false, PATIENT, ward({ patient: t2 })],
+    ['the link is in another tenant', false, PATIENT, ward({ link: t2 })],
+    ['the ward is in another tenant', false, PATIENT, ward({ ward: t2 })],
+    ['the grant is in another tenant', false, PATIENT, ward({ grant: t2 })],
+    ['the bed in the middle is in another tenant', false, PUMP, ward({ bed: t2 })],
+    ['the ward of a reference is in another tenant', false, BED, ward({ ward: t2 })],
+
+    ['the patient is deleted', false, PATIENT, ward({ patient: deleted })],
+    ['the link has ended', false, PATIENT, ward({ link: deleted })],
+    ['the ward is deleted', false, PATIENT, ward({ ward: deleted })],
+    ['the bed in the middle is deleted', false, PUMP, ward({ bed: deleted })],
+    ['the ward at the end is deleted', false, PUMP, ward({ ward: deleted })],
+    ['the patient does not exist', false, PATIENT, ward({ patient: null })],
+    ['the ward does not exist', false, PATIENT, ward({ ward: null })],
+    ['the bed in the middle does not exist', false, PUMP, ward({ bed: null })],
+    ['a deleted patient has a direct grant', false, PATIENT, ward({ patient: deleted, link: null, grant: { type: 'Patient', id: 'p', relation: 'clinician' } })],
+    ['a patient who does not exist has a direct grant', false, PATIENT, ward({ patient: null, link: null, grant: { type: 'Patient', id: 'p', relation: 'clinician' } })],
+
+    ['the patient is stored as another type', false, PATIENT, ward({ patient: { storedAs: 'Pump' } })],
+    ['the ward is stored as another type', false, PATIENT, ward({ ward: { storedAs: 'Bed' } })],
+    ['the link is stored as another type', false, PATIENT, ward({ link: { storedAs: 'PumpAtBed' } })],
+    ['the link comes from another type', false, PATIENT, ward({ link: { fromType: 'Pump' } })],
+    ['the link leads to another type', false, PATIENT, ward({ link: { toType: 'Bed' } })],
+    ['the grant is on another type with the same ID', false, PATIENT, ward({ grant: { type: 'Bed' } })],
+    ['the grant is on another ward', false, PATIENT, ward({ grant: { id: 'w2' } })],
+    ['the grant is another relation', false, PATIENT, ward({ grant: { relation: 'viewer' } })],
+    ['the grant is for someone else', false, PATIENT, ward({ grant: { user: 'bob' } })],
+    ['there is no grant', false, WARD, ward({ grant: null })],
+    ['the patient is on no ward', false, PATIENT, ward({ link: null })],
+    // With another patient or ward beside the one in question.
+    ['only another patient is on the ward', false, PATIENT, async (f) => {
+      await ward({ link: null })(f);
+      await f.object('Patient', 'q');
+      await f.link('AdmittedTo', 'q', 'w');
+    }],
+    ['the patient is on another ward', false, PATIENT, async (f) => {
+      await ward({ link: null })(f);
+      await f.object('Ward', 'w2');
+      await f.link('AdmittedTo', 'p', 'w2');
+    }],
+    ['the bed is on another ward', false, BED, async (f) => {
+      await ward({ bed: { ward: 'w2' } })(f);
+      await f.object('Ward', 'w2');
+    }],
+  ])('%s: %s', async (_what, expected, question, setup) => {
+    expect(await ask(setup, question, false)).toBe(expected);
+  });
+
+  it('keeps tenants with the same IDs apart', async () => {
+    const both = (here: boolean, there: boolean): Setup => async (f) => {
+      const absent = { user: 'bob' };
+      await ward({ grant: here ? {} : absent })(f);
+      await ward({ ward: t2, patient: t2, link: t2, bed: t2, pump: t2, pumpLink: t2, grant: { ...t2, ...(there ? {} : absent) } })(f);
+    };
+    for (const question of [WARD, PATIENT, BED, PUMP]) {
+      expect(await ask(both(true, false), question, false), question.type).toBe(true);
+      expect(await ask(both(false, true), question, false), question.type).toBe(false);
+      expect(await ask(both(true, true), question, false), question.type).toBe(true);
+    }
+  });
+
+  it('gives an object once when several ways lead to it, and as long as one is left', async () => {
+    const ways = (first: Change, second: Change, direct: boolean): Setup => async (f) => {
+      await f.object('Patient', 'p');
+      for (const [id, link] of [['w', first], ['w2', second]] as const) {
+        await f.object('Ward', id);
+        await f.grant('Ward', id, 'assigned', 'ann');
+        await f.link('AdmittedTo', 'p', id, link ?? {});
+      }
+      if (direct) await f.grant('Patient', 'p', 'clinician', 'ann');
+    };
+    expect(await ask(ways({}, {}, true), PATIENT, false)).toBe(true);
+    expect(await ask(ways(deleted, {}, false), PATIENT, false)).toBe(true);
+    expect(await ask(ways(deleted, deleted, true), PATIENT, false)).toBe(true);
+    expect(await ask(ways(deleted, deleted, false), PATIENT, false)).toBe(false);
+  });
+
+  // ── Consent ──
+
+  /** Ann may see patient p and every record; p has not decided. */
+  const person = (...more: Setup[]): Setup => async (f) => {
+    await f.object('Patient', 'p');
+    await f.grant('Patient', 'p', 'clinician', 'ann');
+    for (const step of more) await step(f);
+  };
+  const decide = (decision: string, { type = 'Patient', id = 'p', purpose = CARE, tenant = 't1' } = {}): Setup => (f) => f.decide(type, id, purpose, decision, tenant);
+  const carer = ({ id = 'p', user = 'ann', tenant = 't1', type = 'Patient' } = {}): Setup => (f) => f.grant(type, id, 'carer', user, tenant);
+  const optOut = ({ type = 'Patient', id = 'p', tenant = 't1' } = {}): Setup => (f) => f.optOut(type, id, tenant);
+  const RESEARCH = { ...PATIENT, purpose: 'RESEARCH' };
+
+  it.each<[string, boolean, Question, Setup]>([
+    ['the person granted it', true, PATIENT, person(decide('granted'))],
+    ['the person refused', false, PATIENT, person(decide('refused'))],
+    ['an older record could not be placed', false, PATIENT, person(decide('unplaced'))],
+    ['nothing is recorded', false, PATIENT, person()],
+    ['nothing is recorded, for a carer', true, PATIENT, person(carer())],
+    ['the person refused, for a carer', false, PATIENT, person(carer(), decide('refused'))],
+    ['an older record could not be placed, for a carer', false, PATIENT, person(carer(), decide('unplaced'))],
+    ['the person opted out, for a carer', false, PATIENT, person(carer(), optOut())],
+    ['the person opted out but granted this purpose', true, PATIENT, person(optOut(), decide('granted'))],
+    ['the person refused after granting', false, PATIENT, person(decide('granted'), decide('refused'))],
+    ['the person granted after refusing', true, PATIENT, person(decide('refused'), decide('granted'))],
+
+    ['granted for another purpose', false, PATIENT, person(decide('granted', { purpose: 'RESEARCH' }))],
+    ['refused for another purpose, for a carer', true, PATIENT, person(carer(), decide('refused', { purpose: 'RESEARCH' }))],
+    ['a carer, for a purpose without exemption', false, RESEARCH, person(carer())],
+    ['granted for that purpose', true, RESEARCH, person(decide('granted', { purpose: 'RESEARCH' }))],
+    ['granted in another tenant', false, PATIENT, person(decide('granted', { tenant: 't2' }))],
+    ['refused in another tenant, for a carer', true, PATIENT, person(carer(), decide('refused', { tenant: 't2' }))],
+    ['granted by someone of another type with the same ID', false, PATIENT, person(decide('granted', { type: 'Staff' }))],
+    ['refused by someone of another type with the same ID, for a carer', true, PATIENT, person(carer(), decide('refused', { type: 'Staff' }))],
+    ['granted by someone else', false, PATIENT, person(decide('granted', { id: 'q' }))],
+    ['refused by someone else, for a carer', true, PATIENT, person(carer(), decide('refused', { id: 'q' }))],
+    ['an opt-out in another tenant, for a carer', true, PATIENT, person(carer(), optOut({ tenant: 't2' }))],
+    ['an opt-out of another type, for a carer', true, PATIENT, person(carer(), optOut({ type: 'Staff' }))],
+    ['an opt-out of someone else, for a carer', true, PATIENT, person(carer(), optOut({ id: 'q' }))],
+    ['someone else is the carer', false, PATIENT, person(carer({ user: 'bob' }))],
+    ['a carer of someone else', false, PATIENT, person(carer({ id: 'q' }))],
+    ['a carer of someone else who exists', false, PATIENT, person((f) => f.object('Patient', 'q'), carer({ id: 'q' }))],
+    ['a carer in another tenant', false, PATIENT, person(carer({ tenant: 't2' }))],
+    ['granted, but no permission', false, { ...PATIENT, user: 'bob' }, person(decide('granted'))],
+    ['a carer without the permission', false, { ...PATIENT, user: 'bob' }, person(carer({ user: 'bob' }))],
+    ['a record about nobody', true, WARD, ward()],
+    ['a record about nobody, without permission', false, WARD, ward({ grant: null })],
+  ])('%s: %s', async (_what, expected, question, setup) => {
+    expect(await ask(setup, question, true)).toBe(expected);
+  });
+
+  /** A record that ann may see, and the people it is about. */
+  const about = (type: string, people: ReadonlyArray<string | null>, options: Record<string, unknown> = {}): Setup => async (f) => {
+    const reference = type === 'Transfer' || type === 'Referral';
+    await f.object(type, 'r', reference ? { patient: people[0] ?? null } : {});
+    await f.grant(type, 'r', 'viewer', 'ann');
+    if (type === 'Report') for (const id of people) await f.link('ReportAbout', 'r', id!, options);
+    if (type === 'Notice') for (const id of people) await f.link('NamedIn', id!, 'r', options);
+  };
+  const people = (states: Record<string, string>, options: Record<string, unknown> = {}): Setup => async (f) => {
+    for (const [id, state] of Object.entries(states)) {
+      await f.object('Patient', id, options);
+      if (state === 'carer') await f.grant('Patient', id, 'carer', 'ann');
+      else if (state !== 'none') await f.decide('Patient', id, CARE, state);
+    }
+  };
+  const all = (...steps: Setup[]): Setup => async (f) => { for (const step of steps) await step(f); };
+  const record = (type: string): Question => ({ type: type.toLowerCase(), table: type, id: 'r' });
+
+  it.each<[string, boolean, Question, Setup]>([
+    ...['Transfer', 'Referral', 'Report', 'Notice'].flatMap((type): Array<[string, boolean, Question, Setup]> => [
+      [`a ${type} about someone who granted it`, true, record(type), all(people({ p: 'granted' }), about(type, ['p']))],
+      [`a ${type} about someone who refused`, false, record(type), all(people({ p: 'refused' }), about(type, ['p']))],
+      [`a ${type} about someone who has not decided`, false, record(type), all(people({ p: 'none' }), about(type, ['p']))],
+      [`a ${type} about someone the user cares for`, true, record(type), all(people({ p: 'carer' }), about(type, ['p']))],
+      [`a ${type} about someone deleted who refused`, false, record(type), all(people({ p: 'refused' }, deleted), about(type, ['p']))],
+      [`a ${type} about someone deleted who granted it`, true, record(type), all(people({ p: 'granted' }, deleted), about(type, ['p']))],
+      [`a ${type} about someone deleted, for their carer`, false, record(type), all(people({ p: 'carer' }, deleted), about(type, ['p']))],
+      [`a ${type} about someone who does not exist`, false, record(type), about(type, ['p'])],
+      [`a ${type} about someone who does not exist, with an old decision`, false, record(type), all(decide('granted'), about(type, ['p']))],
+      [`a ${type} about someone who does not exist, with an old decision, beside someone who does`, false, record(type), all(people({ q: 'granted' }), decide('granted'), about(type, ['p']))],
+      [`a ${type} about someone in another tenant, with a decision in this one`, false, record(type), all(people({ p: 'none' }, t2), decide('granted'), about(type, ['p']))],
+      [`a ${type} about someone stored as another type`, false, record(type), all(people({ p: 'granted' }, { storedAs: 'Pump' }), about(type, ['p']))],
+    ]),
+    ...['Report', 'Notice'].flatMap((type): Array<[string, boolean, Question, Setup]> => [
+      [`a ${type} about two people who granted it`, true, record(type), all(people({ p: 'granted', q: 'granted' }), about(type, ['p', 'q']))],
+      [`a ${type} about two people, the second refused`, false, record(type), all(people({ p: 'granted', q: 'refused' }), about(type, ['p', 'q']))],
+      [`a ${type} about two people, the first refused`, false, record(type), all(people({ p: 'refused', q: 'granted' }), about(type, ['p', 'q']))],
+      [`a ${type} whose link is stored as another type`, false, record(type), all(people({ p: 'granted' }), about(type, ['p'], { storedAs: 'AdmittedTo' }))],
+      [`a ${type} whose link comes from another type`, false, record(type), all(people({ p: 'granted' }), about(type, ['p'], { fromType: 'Pump' }))],
+      [`a ${type} whose link leads to another type`, false, record(type), all(people({ p: 'granted' }), about(type, ['p'], { toType: 'Pump' }))],
+      [`a ${type} that was about someone who refused, which has ended`, type === 'Notice', record(type), all(people({ p: 'refused' }), about(type, ['p'], deleted))],
+      [`a ${type} linked in another tenant only`, type === 'Notice', record(type), all(people({ p: 'refused' }), about(type, ['p'], t2))],
+    ]),
+    // Beside another record.
+    ['a Notice about nobody, beside one about someone who refused', true, record('Notice'), all(people({ p: 'refused' }), about('Notice', []), async (f) => {
+      await f.object('Notice', 'r2');
+      await f.link('NamedIn', 'p', 'r2');
+    })],
+    ['a Report about nobody, beside one about someone who granted it', false, record('Report'), all(people({ p: 'granted' }), about('Report', []), async (f) => {
+      await f.object('Report', 'r2');
+      await f.link('ReportAbout', 'r2', 'p');
+    })],
+    ['a Transfer about nobody, which needs someone', false, record('Transfer'), about('Transfer', [null])],
+    ['a Referral about nobody, which may be', true, record('Referral'), about('Referral', [null])],
+    ['a Report about nobody, which needs someone', false, record('Report'), about('Report', [])],
+    ['a Notice about nobody, which may be', true, record('Notice'), about('Notice', [])],
+  ])('%s: %s', async (_what, expected, question, setup) => {
+    expect(await ask(setup, question, true)).toBe(expected);
+  });
+
+  /** The same IDs in both tenants. `ask` also checks that the list has each once. */
+  const inTenant2 = (decision: string): Setup => async (f) => {
+    await f.object('Patient', 'p', t2);
+    await f.decide('Patient', 'p', CARE, decision, 't2');
+    for (const type of ['Transfer', 'Notice']) {
+      await f.object(type, 'r', type === 'Transfer' ? { ...t2, patient: 'p' } : t2);
+      await f.grant(type, 'r', 'viewer', 'ann', 't2');
+    }
+    await f.link('NamedIn', 'p', 'r', t2);
+  };
+  it.each(['Transfer', 'Notice'])('keeps tenants with the same IDs apart: %s', async (type) => {
+    const here = (decision: string): Setup => all(people({ p: decision }), about(type, ['p']));
+    expect(await ask(all(here('granted'), inTenant2('refused')), record(type), true)).toBe(true);
+    expect(await ask(all(here('granted'), inTenant2('refused')), { ...record(type), tenant: 't2' }, true)).toBe(false);
+    expect(await ask(all(here('refused'), inTenant2('granted')), record(type), true)).toBe(false);
+    expect(await ask(all(here('refused'), inTenant2('granted')), { ...record(type), tenant: 't2' }, true)).toBe(true);
+  });
+
+  it('has no exemption when it is switched off', async () => {
+    const off = (facts: Facts): AccessSql => accessSql(facts, { consent: { subjects: consent.subjects } });
+    expect(await ask(person(carer()), PATIENT, true, off)).toBe(false);
+    expect(await ask(person(carer(), decide('granted')), PATIENT, true, off)).toBe(true);
+  });
+
+  it.each<[string, Question, Setup]>([
+    ['a record about nobody', WARD, ward()],
+    ['someone who granted it', PATIENT, person(decide('granted'))],
+    ['a carer', PATIENT, person(carer())],
+    ['a record that may be about nobody', record('Referral'), about('Referral', [null])],
+    ['no links', record('Notice'), about('Notice', [])],
+    ['a link to someone the user cares for', record('Report'), all(people({ p: 'carer' }), about('Report', ['p']))],
+  ])('gives nothing without a purpose: %s', async (_what, question, setup) => {
+    expect(await ask(setup, { ...question, purpose: null }, true)).toBe(false);
+  });
+
+  it('takes any text as the purpose of the exemption', async () => {
+    const purpose = "carer's \\ direct-care";
+    const other = (f: Facts): AccessSql => accessSql(f, { consent: { ...consent, exemption: { ...consent.exemption!, purpose } } });
+    expect(await ask(person(carer()), { ...PATIENT, purpose }, true, other)).toBe(true);
+    expect(await ask(person(carer()), PATIENT, true, other)).toBe(false);
+  });
+});

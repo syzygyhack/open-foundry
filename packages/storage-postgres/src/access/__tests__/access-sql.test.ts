@@ -1,7 +1,8 @@
 import { AccessRuleError, parseAccessRules, parseOdl } from '@openfoundry/odl';
 import { describe, expect, it } from 'vitest';
 import { createAccessSql } from '../index.js';
-import type { ObjectRelationSource } from '../index.js';
+import type { AccessSql, ConsentRules, ObjectRelationSource, SubjectSource } from '../index.js';
+import { consent, rules, schema, sources } from './hospital.js';
 
 const LONG = 'x'.repeat(63);
 const ODL = `
@@ -82,5 +83,59 @@ describe('SQL for permissions', () => {
     expect(() => sql.check('bed', 'nothing')).toThrow(/no permission/);
     expect(() => sql.list('bed', 'in_ward')).toThrow(/no permission/);
     for (const alias of ['X', '_x', 'a b', 'a"', 'a'.repeat(64)]) expect(() => sql.condition('bed', 'viewer', alias), alias).toThrow(/Not an alias/);
+  });
+});
+
+describe('consent settings', () => {
+  const make = (changes: Partial<ConsentRules>, only?: ConsentRules): AccessSql => createAccessSql({ rules, schema, sources, consent: only ?? { ...consent, ...changes } });
+  const withSubject = (type: string, ...subjects: SubjectSource[]) => () => make({ subjects: { ...consent.subjects, [type]: subjects } });
+
+  it('accepts those of the hospital', () => {
+    expect(() => make({})).not.toThrow();
+  });
+
+  it('refuses to answer for a type when it is not said whom it is about', () => {
+    const sql = make({}, { subjects: { patient: [{ kind: 'self' }] } }).withConsent;
+    for (const ask of [sql.check, sql.list]) expect(() => ask('transfer', 'viewer')).toThrow(/not said whom "transfer" is about/);
+    expect(() => sql.condition('transfer', 'viewer', 'x')).toThrow(/not said whom/);
+    expect(() => createAccessSql({ rules, schema, sources }).withConsent.check('patient', 'viewer')).toThrow(/not said whom/);
+  });
+
+  it('does not take an enum for the type of a person', () => {
+    const other = parseOdl('enum PATIENT { YES } type Patient @objectType { id: ID! @primary name: String } type Note @objectType { id: ID! @primary answer: PATIENT }');
+    const own = parseAccessRules('type user\ntype patient\n  relations\n    define viewer: [user]\ntype note\n  relations\n    define viewer: [user]');
+    expect(() => createAccessSql({
+      rules: own, schema: other, sources: {}, consent: { subjects: { patient: [{ kind: 'self' }], note: [{ kind: 'reference', field: 'answer', required: true }] } },
+    })).toThrow(/does not lead from "note" to a person/);
+  });
+
+  it('refuses settings that the lock would not see', () => {
+    const inherited = Object.create(sources) as typeof sources;
+    expect(() => createAccessSql({ rules, schema, sources: inherited })).toThrow(/nothing is named for "patient.admitted_to"/);
+  });
+
+  it('does not find an exemption that nobody wrote', () => {
+    const other = parseOdl('type Constructor @objectType { id: ID! @primary name: String }');
+    const own = parseAccessRules('type user\ntype constructor\n  relations\n    define viewer: [user]');
+    const settings = { subjects: { constructor: [{ kind: 'self' as const }] }, exemption: { purpose: 'CARE', relations: {} } };
+    expect(createAccessSql({ rules: own, schema: other, sources: {}, consent: settings }).withConsent.check('constructor', 'viewer')).not.toContain('opt_outs');
+  });
+
+  it.each<[string, () => unknown]>([
+    ['a field that does not exist', withSubject('transfer', { kind: 'reference', field: 'nobody', required: true })],
+    ['a field that holds no object', withSubject('patient', { kind: 'self' }, { kind: 'reference', field: 'name', required: false })],
+    ['a field that leads to no person', withSubject('bed', { kind: 'reference', field: 'ward', required: false })],
+    ['a link that does not exist', withSubject('report', { kind: 'link', link: 'Nowhere', objectIs: 'from', required: true })],
+    ['a link from the wrong end', withSubject('report', { kind: 'link', link: 'ReportAbout', objectIs: 'to', required: true })],
+    ['a link of another type', withSubject('notice', { kind: 'link', link: 'ReportAbout', objectIs: 'from', required: true })],
+    ['a link that leads to no person', withSubject('pump', { kind: 'link', link: 'PumpAtBed', objectIs: 'from', required: false })],
+    ['a type that does not exist', withSubject('ghost', { kind: 'self' })],
+    ['an exemption with an unknown relation', () => make({ exemption: { purpose: 'CARE', relations: { patient: 'friend' } } })],
+    ['an exemption for something that is no person', () => make({ exemption: { purpose: 'CARE', relations: { ward: 'viewer' } } })],
+    ['an exemption without a purpose', () => make({ exemption: { purpose: '', relations: { patient: 'carer' } } })],
+    ['a type that does not exist, about nobody', withSubject('ghost')],
+    ['a field that does not exist, of a type that does not exist', withSubject('ghost', { kind: 'reference', field: 'patient', required: true })],
+  ])('refuses %s', (_what, build) => {
+    expect(build).toThrow();
   });
 });

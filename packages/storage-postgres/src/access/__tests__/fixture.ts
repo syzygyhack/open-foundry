@@ -31,7 +31,8 @@ export class Facts {
       const properties = type.fields
         .filter((f) => !f.directives.some((d) => ['primary', 'computed', 'link'].includes(d.kind)))
         .map((f) => ({ name: f.name, type: f.type.name }));
-      statements.push(...generateObjectTableDDL({ name: type.name, properties }, facts.name));
+      // Without the history tables, which nothing here reads.
+      statements.push(...generateObjectTableDDL({ name: type.name, properties }, facts.name).filter((sql) => !sql.includes('_history')));
     }
     for (const { name, from, to, cardinality } of schema.linkTypes) {
       statements.push(...generateLinkTableDDL({ name, fromType: from, toType: to, cardinality }, facts.name));
@@ -45,26 +46,49 @@ export class Facts {
     return this.db.query(`DROP SCHEMA "${this.name}", "${this.accessName}" CASCADE`);
   }
 
+  /**
+   * Empty every table. A schema for each test left PostgreSQL thousands of files to
+   * write out, for which the next test that dropped a database had to wait.
+   */
+  async clear(): Promise<void> {
+    const { rows } = await (this.db as pg.Pool).query<{ name: string }>(
+      `SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables WHERE schemaname IN ($1, $2)`, [this.name, this.accessName],
+    );
+    await this.db.query(rows.map(({ name }) => `DELETE FROM ${name}`).join('; '));
+  }
+
   table(type: string): string {
     return `"${this.name}".${pgIdent(snakeCase(type))}`;
   }
 
-  async object(type: string, id: string, { tenant = 't1', deleted = false, ...fields }: Record<string, unknown> = {}): Promise<void> {
+  async object(type: string, id: string, { tenant = 't1', deleted = false, storedAs = type, ...fields }: Record<string, unknown> = {}): Promise<void> {
     const names = Object.keys(fields);
     await this.db.query(
       `INSERT INTO ${this.table(type)} ("_tenant_id", "_id", "_type", "_deleted_at"${names.map((n) => `, ${pgIdent(snakeCase(n))}`).join('')})
        VALUES ($1, $2, $3, $4${names.map((_, i) => `, $${i + 5}`).join('')})`,
-      [tenant, id, type, deleted ? new Date() : null, ...Object.values(fields)],
+      [tenant, id, storedAs, deleted ? new Date() : null, ...Object.values(fields)],
     );
   }
 
-  async link(name: string, from: string, to: string, options: { tenant?: string; deleted?: boolean; fromType?: string; toType?: string } = {}): Promise<void> {
+  async link(name: string, from: string, to: string, options: { tenant?: string; deleted?: boolean; fromType?: string; toType?: string; storedAs?: string } = {}): Promise<void> {
     const type = this.schema.linkTypes.find((l) => l.name === name)!;
     await this.db.query(
       `INSERT INTO ${this.table(name)} ("_tenant_id", "_id", "_type", "_from_type", "_from_id", "_to_type", "_to_id", "_deleted_at")
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [options.tenant ?? 't1', `l${++this.links}`, name, options.fromType ?? type.from, from, options.toType ?? type.to, to, options.deleted ? new Date() : null],
+      [options.tenant ?? 't1', `l${++this.links}`, options.storedAs ?? name, options.fromType ?? type.from, from, options.toType ?? type.to, to, options.deleted ? new Date() : null],
     );
+  }
+
+  async decide(type: string, id: string, purpose: string, decision: string, tenant = 't1'): Promise<void> {
+    await this.db.query(
+      `INSERT INTO "${this.accessName}"."consent" ("tenant_id", "subject_type", "subject_id", "purpose", "decision") VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT ("tenant_id", "subject_type", "subject_id", "purpose") DO UPDATE SET "decision" = excluded."decision"`,
+      [tenant, type, id, purpose, decision],
+    );
+  }
+
+  async optOut(type: string, id: string, tenant = 't1'): Promise<void> {
+    await this.db.query(`INSERT INTO "${this.accessName}"."opt_outs" ("tenant_id", "subject_type", "subject_id") VALUES ($1, $2, $3)`, [tenant, type, id]);
   }
 
   async grant(type: string, id: string, relation: string, user: string, tenant = 't1'): Promise<void> {
