@@ -678,17 +678,23 @@ func TestMissingFactsAreErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating evaluator: %v", err)
 	}
-	vars := map[string]*structpb.Value{
+	missing := map[string]*structpb.Value{
 		"ward":  mustStructVal(t, map[string]any{"id": "ward-001"}),
 		"actor": mustStructVal(t, map[string]any{"id": "u", "roles": []any{"clinician"}}),
 	}
-	for _, expr := range []string{
-		`!has_link(ward, "AdmittedTo")`,
-		`count_links(ward, "AdmittedTo") < 20`,
-		`!actor.hasPermission("viewer", "ward:ward-001")`,
-	} {
-		if result, err := eval.Evaluate(expr, vars, nil); err == nil {
-			t.Errorf("%s: expected an error, got %v", expr, result)
+	null := map[string]*structpb.Value{
+		"ward":  mustStructVal(t, map[string]any{"id": "ward-001", "_links": nil}),
+		"actor": mustStructVal(t, map[string]any{"id": "u", "permissions": nil}),
+	}
+	for _, vars := range []map[string]*structpb.Value{missing, null} {
+		for _, expr := range []string{
+			`!has_link(ward, "AdmittedTo")`,
+			`count_links(ward, "AdmittedTo") < 20`,
+			`!actor.hasPermission("viewer", "ward:ward-001")`,
+		} {
+			if result, err := eval.Evaluate(expr, vars, nil); err == nil {
+				t.Errorf("%s: expected an error, got %v", expr, result)
+			}
 		}
 	}
 }

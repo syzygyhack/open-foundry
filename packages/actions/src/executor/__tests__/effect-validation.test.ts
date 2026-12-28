@@ -144,10 +144,11 @@ describe('action effects are validated against the schema', () => {
     expect(await cases()).toHaveLength(0);
   });
 
-  it('does not block a write on a constraint CEL cannot evaluate', async () => {
+  it('refuses a write when a constraint cannot be evaluated', async () => {
     evaluate.mockResolvedValue({ error: 'unknown function' });
     const r = await run(OPEN, { caseNumber: 'C1', priority: 'LOW', code: 'ab' });
-    expect(r.success).toBe(true);
+    expect(r.errors[0]).toMatchObject({ code: 'VALIDATION_ERROR', path: 'Case.code' });
+    expect(await cases()).toHaveLength(0);
   });
 
   it('refuses an update to an invalid value or of an @immutable field', async () => {

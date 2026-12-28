@@ -28,7 +28,7 @@ import type {
   DataPurpose,
 } from '@openfoundry/spi';
 import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
-import type { ParsedSchema, ActionType } from '@openfoundry/odl';
+import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
 import { validateLinkProperties, validateObjectProperties } from '@openfoundry/engine';
 import type { ValidationFailure } from '@openfoundry/engine';
@@ -176,22 +176,28 @@ function clientMessage(err: unknown): string {
 const ACTION_FAILED = 'The action could not be applied';
 
 /**
- * What is logged of an error. PostgreSQL puts submitted values, such as a patient's
- * number, in `detail`, and for a data exception (class 22) in the message too.
+ * What is logged of an error. PostgreSQL and its triggers can put submitted values,
+ * such as a patient's number, in the message and detail. The text is kept only for
+ * the classes about the system itself: connections (08), roles (28), SQL (42),
+ * resources (53, 57, 58).
  */
 function loggable(err: unknown): unknown {
   if (!(err instanceof Error)) return String(err);
   const { code, table, column, constraint } = err as { code?: unknown; table?: unknown; column?: unknown; constraint?: unknown };
-  if (/^22[0-9A-Z]{3}$/.test(String(code ?? ''))) return { type: err.name, message: 'data exception', code, table, column };
-  return { type: err.name, message: err.message, stack: err.stack, code, table, column, constraint };
+  const isDatabase = typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) && /\d/.test(code);
+  if (isDatabase && !/^(08|28|42|53|57|58)/.test(code)) return { type: err.name, message: 'database error', code, table, column, constraint };
+  return { type: err.name, message: err.message, stack: err.stack, code, table };
 }
 
 /** An effect that cannot be applied as the manifest describes it. */
 const effectError = (message: string): OpenFoundryError =>
   new OpenFoundryError({ code: 'EFFECT_EXECUTION_ERROR', category: 'validation', message });
 
-/** Whether a rule failed because it asks about facts it was not given. */
-const isUnanswerable = (error: string | undefined): boolean => error?.includes('cannot be answered:') ?? false;
+const fieldsOf = (schema: ParsedSchema, type: string): readonly FieldDefinition[] =>
+  [...schema.objectTypes, ...schema.linkTypes].find((t) => t.name === type)?.fields ?? [];
+/** Whether a field has a stored value of its own, so that leaving it out means null. */
+const isStored = (field: FieldDefinition): boolean =>
+  !field.directives.some((d) => d.kind === 'link' || d.kind === 'computed' || d.kind === 'primary');
 
 /** An effect whose values the schema does not allow. */
 class EffectValidationError extends Error {
@@ -676,6 +682,9 @@ export class ActionExecutor {
     }
 
     for (const effect of manifest.effects) {
+      if ('condition' in effect) {
+        for (const match of effect.condition?.matchAll(/([a-zA-Z_]\w*(?:\.\w+)+)/g) ?? []) paths.add(match[1]!);
+      }
       if (effect.type === 'updateObject' && effect.target.includes('.')) {
         paths.add(effect.target);
       }
@@ -840,7 +849,7 @@ export class ActionExecutor {
         schema, target._type, merged, reqCtx, uniquenessSource(txn),
         target._id, new Set(Object.keys(properties)),
       );
-      await this.assertValid(effect.target, failures, merged);
+      await this.assertValid(effect.target, failures, merged, fieldsOf(schema, target._type));
     }
 
     const updated = await txn.updateObject(target._type, target._id, properties);
@@ -880,7 +889,7 @@ export class ActionExecutor {
     }
 
     const { failures } = validateLinkProperties(schema, effect.linkType, properties);
-    await this.assertValid(effect.linkType, failures, properties);
+    await this.assertValid(effect.linkType, failures, properties, fieldsOf(schema, effect.linkType));
 
     const link = await txn.createLink(effect.linkType, fromObj._id, toObj._id, properties);
 
@@ -952,7 +961,7 @@ export class ActionExecutor {
     const { failures } = await validateObjectProperties(
       schema, effect.objectType, properties, reqCtx, uniquenessSource(txn),
     );
-    await this.assertValid(effect.objectType, failures, properties);
+    await this.assertValid(effect.objectType, failures, properties, fieldsOf(schema, effect.objectType));
 
     const created = await txn.createObject(effect.objectType, properties);
 
@@ -977,33 +986,28 @@ export class ActionExecutor {
    * Throw if validation found an error. Constraints the engine cannot evaluate
    * inline come back as warnings; they are evaluated here with CEL (`value` is
    * the field, `this` the whole object). A field that is not set has nothing to
-   * constrain. A constraint that is false fails the action; one that cannot be
-   * evaluated is logged, since nothing enforced it before and its expression,
-   * not this write, is at fault.
+   * constrain. One that is false, or cannot be evaluated, fails the action.
    */
   private async assertValid(
     target: string,
     failures: ValidationFailure[],
     properties: Record<string, unknown>,
+    fields: readonly FieldDefinition[] = [],
   ): Promise<void> {
     const errors = failures.filter((f) => f.severity !== 'warning');
+    // A field left out is null to a constraint, as it will be once stored.
+    const whole = { ...Object.fromEntries(fields.filter(isStored).map((f) => [f.name, null])), ...properties };
     for (const pending of failures) {
       if (pending.severity !== 'warning' || pending.expr === undefined) continue;
       const value = pending.field === undefined ? undefined : properties[pending.field];
       if (pending.field !== undefined && (value === undefined || value === null)) continue;
-      const result = await this.config.cel.evaluate(pending.expr, { value, this: properties });
+      const result = await this.config.cel.evaluate(pending.expr, { value, this: whole });
       if (result.value === true) continue;
-      if (isUnanswerable(result.error)) {
+      if (typeof result.value !== 'boolean') {
+        logger.warn({ target, field: pending.field, expr: pending.expr, err: result.error }, 'Constraint could not be evaluated');
         errors.push({
           step: 'constraint', field: pending.field, message: `Constraint on '${target}' cannot be checked: ${pending.expr}`,
         });
-        continue;
-      }
-      if (result.error !== undefined || result.value !== false) {
-        logger.warn(
-          { target, field: pending.field, expr: pending.expr, err: result.error },
-          'Constraint could not be evaluated and is not enforced',
-        );
         continue;
       }
       errors.push({
@@ -1201,11 +1205,14 @@ export class ActionExecutor {
     }
   }
 
-  /** Whether an effect's condition holds. One that cannot be answered fails the action. */
+  /** Whether an effect's condition holds. One that cannot be evaluated fails the action. */
   private async conditionHolds(condition: string, context: Record<string, unknown>): Promise<boolean> {
     const result = await this.config.cel.evaluate(condition, context);
-    if (isUnanswerable(result.error)) throw effectError(`Condition cannot be checked: ${condition}`);
-    return result.value === true;
+    if (typeof result.value !== 'boolean') {
+      logger.warn({ condition, err: result.error }, 'Condition could not be evaluated');
+      throw effectError(`Condition cannot be checked: ${condition}`);
+    }
+    return result.value;
   }
 
   private resolveExpression(expr: string, context: Record<string, unknown>): unknown {
@@ -1279,8 +1286,9 @@ export class ActionExecutor {
       if (current === null || current === undefined) return null;
       if (typeof current !== 'object') return null;
 
+      // A link that was absent is looked up again: an earlier effect may have made it.
       const next = (current as Record<string, unknown>)[part];
-      if (next !== undefined) {
+      if (next !== undefined && next !== null) {
         current = next;
         continue;
       }
@@ -1316,7 +1324,8 @@ export class ActionExecutor {
                 continue;
               }
             }
-            // Link doesn't exist (e.g. patient has no current bed)
+            // Link doesn't exist (e.g. patient has no current bed): null to rules.
+            (current as Record<string, unknown>)[part] = null;
             return null;
           }
         }

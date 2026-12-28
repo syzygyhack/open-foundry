@@ -295,7 +295,7 @@ func hasLinkImpl(lhs, rhs ref.Val) ref.Val {
 
 	// Look up _links map on the object
 	linksVal := extractField(obj, "_links")
-	if linksVal == nil {
+	if _, ok := linksVal.(traits.Mapper); !ok {
 		// "No link" would be a guess, and would let a guard pass.
 		return types.NewErr("has_link cannot be answered: the links of this object were not supplied")
 	}
@@ -318,7 +318,7 @@ func countLinksImpl(lhs, rhs ref.Val) ref.Val {
 	}
 
 	linksVal := extractField(obj, "_links")
-	if linksVal == nil {
+	if _, ok := linksVal.(traits.Mapper); !ok {
 		return types.NewErr("count_links cannot be answered: the links of this object were not supplied")
 	}
 
@@ -381,22 +381,19 @@ func hasPermissionImpl(args ...ref.Val) ref.Val {
 	}
 
 	permsVal := extractField(actor, "permissions")
-	if permsVal == nil {
+	lister, ok := permsVal.(traits.Lister)
+	if !ok {
 		return types.NewErr("hasPermission cannot be answered: the permissions of this actor were not supplied")
 	}
 
 	// permissions is expected to be a list of maps with "permission" and "resource" keys
-	if lister, ok := permsVal.(traits.Lister); ok {
-		it := lister.Iterator()
-		for it.HasNext() == types.True {
-			entry := it.Next()
-			pVal := extractField(entry, "permission")
-			rVal := extractField(entry, "resource")
-			if pVal != nil && rVal != nil {
-				if pVal.Equal(permission) == types.True && rVal.Equal(resource) == types.True {
-					return types.Bool(true)
-				}
-			}
+	it := lister.Iterator()
+	for it.HasNext() == types.True {
+		entry := it.Next()
+		pVal := extractField(entry, "permission")
+		rVal := extractField(entry, "resource")
+		if pVal != nil && rVal != nil && pVal.Equal(permission) == types.True && rVal.Equal(resource) == types.True {
+			return types.Bool(true)
 		}
 	}
 
@@ -480,7 +477,7 @@ func validateJsonSchemaImpl(data, schemaUri ref.Val) ref.Val {
 	}
 
 	// There is no registry to look a schema up in, and "valid" would be a guess.
-	return types.NewErr("validateJsonSchema cannot be answered: only inline schemas are supported, got %q", schema)
+	return types.NewErr("validateJsonSchema cannot be answered: only inline schemas are supported")
 }
 
 // parseISO8601Duration parses a subset of ISO 8601 durations used in the

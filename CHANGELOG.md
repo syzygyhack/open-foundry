@@ -10,6 +10,16 @@ are called out under **Breaking changes**.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **An action is refused if a rule in it cannot be evaluated.** An effect whose
+  `condition` failed to evaluate was skipped while the rest was applied, and a
+  `@constraint` that failed was only logged. Both now fail the action, as a
+  precondition always did, and so does an answer other than true or false. The
+  shipped packs need no change. In your own packs, look for conditions that read
+  an optional parameter as `params.x`: write `x != null` or `has(params.x)`. A
+  link the object does not have, and a field left out, are now `null` to rules.
+
 ### Added
 
 - **Backup and restore for the Compose stack**: `deploy/backup.sh`,
@@ -32,9 +42,9 @@ are called out under **Breaking changes**.
   actions, relationship changes, GraphQL consent records and subscriptions could
   return it, naming tables or internal hosts. The client now gets a general
   message, or for an action a hint that a value has the wrong format or is
-  already in use. The reason is logged or audited; for actions, without the
-  submitted values that PostgreSQL adds. The platform's own messages are
-  unchanged.
+  already in use. The reason is logged or audited. For a failed action, errors
+  about data are logged by code, table and constraint only, as PostgreSQL can
+  put submitted values in the text. The platform's own messages are unchanged.
 - **Field restrictions on admissions apply to Encounters.** A pack that restricts
   fields of `AdmittedTo` hid them in REST and GraphQL, but the CDM Encounter
   view still returned them. The shipped packs have no such restriction.

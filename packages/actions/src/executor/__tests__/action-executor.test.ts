@@ -1217,6 +1217,37 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
       expect(status).toBe('WAITING');
     });
 
+    it('refuses the action on any other evaluation error, or an answer that is not yes or no', async () => {
+      for (const answer of [{ error: 'no such key: colour' }, { value: 'yes' }, {}] as CelEvalResult[]) {
+        vi.spyOn(unanswerable, 'evaluate').mockResolvedValueOnce(answer);
+        const { result, status } = await run(NHS_SCHEMA, "patient.colour == 'red'");
+        expect(result.errors[0]?.message).toContain('cannot be checked');
+        expect(status).toBe('WAITING');
+      }
+    });
+
+    it('gives rules null for a link the object does not have, and for a field left out', async () => {
+      const evaluate = vi.spyOn(unanswerable, 'evaluate').mockResolvedValue({ value: true });
+      const text = { name: 'String', nonNull: false, isList: false, listElementNonNull: false };
+      const schema: ParsedSchema = {
+        ...NHS_SCHEMA,
+        objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient' ? {
+          ...o,
+          fields: [
+            ...o.fields,
+            { name: 'ward', type: { ...text, name: 'Ward' }, directives: [{ kind: 'link' as const, type: 'AdmittedTo', direction: 'OUTBOUND' as const }] },
+            { name: 'number', type: text, directives: [] },
+          ],
+          directives: [...o.directives, { kind: 'constraint' as const, expr: 'this.number == null || size(this.number) == 10' }],
+        } : o)),
+      };
+      expect((await run(schema, 'patient.ward == null')).result.success).toBe(true);
+      const seen = (part: string) => evaluate.mock.calls.find(([expr]) => expr.includes(part))![1] as Record<string, Record<string, unknown>>;
+      expect(seen('patient.ward')['patient']).toHaveProperty('ward', null);
+      expect(seen('this.number')['this']).toHaveProperty('number', null);
+      evaluate.mockRestore();
+    });
+
     it('refuses the action when it is a constraint', async () => {
       const schema: ParsedSchema = {
         ...NHS_SCHEMA,
@@ -1264,8 +1295,10 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
         code: '23505', constraint: 'uq_patient', detail: 'Key (nhs_number)=(9555555555) already exists.',
       }));
       await failWith(Object.assign(new Error('invalid input syntax for type date: "9555555555"'), { code: '22007' }));
+      // Raised by a trigger of the deployment.
+      await failWith(Object.assign(new Error('number 9555555555 refused'), { code: 'P0001' }));
       [write, ...spies].forEach((spy) => spy.mockRestore());
-      expect(logged).toHaveLength(2);
+      expect(logged).toHaveLength(3);
       expect(logged[0]).toContain('uq_patient');
       expect(logged[1]).toContain('22007');
       expect(logged.join()).not.toContain('9555555555');
