@@ -1,7 +1,8 @@
 /**
  * Fails on a breaking change since the last release that is not listed in
  * accepted.txt. Compares the GraphQL schema, OpenAPI and AsyncAPI specs, the
- * settings of the gateway and the Helm chart, and loads the last release's packs.
+ * settings of each service and of the Helm chart, and the capabilities and events
+ * of the shipped packs, and loads the last release's packs.
  *
  *   node tests/contract/check.mjs     after `pnpm run build`; needs the release tags
  *
@@ -27,6 +28,11 @@ if (!release) throw new Error('No release tag found: git fetch --tags');
 const then = (path) => git('show', `${release}:${path}`);
 
 const isObject = (value) => typeof value === 'object' && value !== null;
+/** Limits, and whether a new value is stricter than the old one. */
+const LIMITS = {
+  maximum: (a, b) => b < a, maxLength: (a, b) => b < a, maxItems: (a, b) => b < a,
+  minimum: (a, b) => b > a, minLength: (a, b) => b > a, minItems: (a, b) => b > a,
+};
 const TEXT = new Set(['description', 'summary', 'example', 'examples', 'info', 'title']);
 
 /** What a spec no longer has, or has changed. New entries are fine unless they are required. */
@@ -44,21 +50,46 @@ function narrowed(before, after, path, found = []) {
     for (const [key, value] of Object.entries(before)) {
       if (TEXT.has(key) && !isObject(value)) continue;
       if (key === 'info') continue;
-      if (!(key in after)) found.push(`${path}.${key} removed`);
+      if (key in LIMITS) {
+        if (key in after && LIMITS[key](value, after[key])) found.push(`${path}.${key}: ${value} is now ${after[key]}`);
+      } else if (!(key in after)) found.push(`${path}.${key} removed`);
       else narrowed(value, after[key], `${path}.${key}`, found);
     }
-    for (const key of ['required', 'enum', 'pattern', 'maxLength', 'maximum', 'maxItems']) {
+    for (const key of ['required', 'enum', 'pattern', ...Object.keys(LIMITS)]) {
       if (key in after && !(key in before) && after[key] !== false) found.push(`${path}: ${key} added: ${JSON.stringify(after[key])}`);
     }
   } else if (before !== after) found.push(`${path}: ${JSON.stringify(before)} is now ${JSON.stringify(after)}`);
   return found;
 }
 
-/** Settings read by the services: the names in the code. */
-const settings = (source) => new Set([...source.matchAll(/process\.env(?:\['([A-Z][A-Z0-9_]*)'\]|\.([A-Z][A-Z0-9_]*))/g)].map((m) => m[1] ?? m[2]));
-const SOURCES = ['packages/*/src/*.ts', ':!*.test.ts', ':!*/__tests__/*'];
-const read = (text) => text.split('\n').filter((line) => line.includes('process.env')).join('\n');
-const grep = (...at) => { try { return read(git('grep', '-hE', 'process\\.env', ...at, '--', ...SOURCES)); } catch { return ''; } };
+/** Settings that each service reads, as `package: NAME`. */
+function settings(...at) {
+  const lines = git('grep', '-E', 'process\\.env', ...at, '--', 'packages/*/src/*.ts', ':!*.test.ts', ':!*/__tests__/*').split('\n');
+  const names = new Set();
+  for (const line of lines) {
+    const service = /packages\/([^/]+)\//.exec(line)?.[1];
+    for (const m of line.matchAll(/process\.env(?:\[['"]([A-Z][A-Z0-9_]*)['"]\]|\.([A-Z][A-Z0-9_]*))/g)) names.add(`${service}: ${m[1] ?? m[2]}`);
+  }
+  if (!names.has('api: POSTGRES_URL')) throw new Error('The settings of the gateway were not found');
+  return names;
+}
+
+/** What the shipped packs switch on, and the events that their actions send. */
+function packSurface(read, list) {
+  const surface = {};
+  for (const path of list) {
+    const [, pack, file] = /^domain-packs\/([^/]+)\/(pack\.yaml|actions\/.+\.ya?ml)$/.exec(path) ?? [];
+    if (!pack) continue;
+    const content = YAML.parse(read(path));
+    const entry = (surface[pack] ??= { capabilities: [], events: {} });
+    if (file === 'pack.yaml') entry.capabilities = content.capabilities ?? [];
+    for (const effect of content.sideEffects ?? []) {
+      if (effect.type === 'event') entry.events[effect.config?.type] = Object.fromEntries(Object.keys(effect.config?.data ?? {}).map((key) => [key, true]));
+    }
+  }
+  if (Object.keys(surface).length < 2) throw new Error('The shipped packs were not found');
+  return surface;
+}
 
 const breaks = [];
 const SPECS = 'packages/api/spec';
@@ -68,12 +99,16 @@ for (const change of findBreakingChanges(buildSchema(then(`${SPECS}/schema.graph
 for (const name of ['openapi', 'asyncapi']) {
   breaks.push(...narrowed(YAML.parse(then(`${SPECS}/${name}.yaml`)), YAML.parse(now(`${SPECS}/${name}.yaml`)), name));
 }
-const [current, previous] = [settings(grep()), settings(grep(release))];
-if (!previous.has('POSTGRES_URL')) throw new Error('The settings of the last release were not found');
-for (const name of previous) if (!current.has(name)) breaks.push(`setting: ${name} removed`);
+const current = settings();
+for (const name of settings(release)) if (!current.has(name)) breaks.push(`setting of ${name} removed`);
 const VALUES = 'deploy/helm/openfoundry/values.yaml';
-const withoutTag = (text) => { const values = YAML.parse(text); delete values.image?.tag; return values; };
+const withoutTag = (text) => { const values = YAML.parse(text); if (values.image?.tag) values.image.tag = 'any'; return values; };
 breaks.push(...narrowed(withoutTag(then(VALUES)), withoutTag(now(VALUES)), 'chart'));
+
+const files = (...args) => git(...args).split('\n');
+breaks.push(...narrowed(
+  packSurface(then, files('ls-tree', '-r', '--name-only', release, 'domain-packs')), packSurface(now, files('ls-files', 'domain-packs')), 'pack',
+));
 
 // The last release's packs must still load, and mean the same.
 const scratch = mkdtempSync(join(tmpdir(), 'of-contract-'));
