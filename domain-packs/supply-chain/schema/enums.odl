@@ -1,7 +1,5 @@
 # Supply Chain Domain Pack — Enumerations
 
-extend schema @namespace(name: "supply.chain", version: "0.1.0")
-
 enum FacilityType {
   FACTORY
   WAREHOUSE

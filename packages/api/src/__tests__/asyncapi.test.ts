@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadDomainPacks } from '../schema-loader.js';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 import { generateAsyncApiSpec } from '../spec/asyncapi-generator.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -9,7 +9,7 @@ const DOMAIN_PACKS_DIR = resolve(__dirname, '..', '..', '..', '..', 'domain-pack
 
 describe('generateAsyncApiSpec', () => {
   it('generates a valid AsyncAPI 2.6.0 document', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateAsyncApiSpec(parsed);
 
     expect(spec['asyncapi']).toBe('2.6.0');
@@ -17,7 +17,7 @@ describe('generateAsyncApiSpec', () => {
   });
 
   it('generates two channels per object type', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateAsyncApiSpec(parsed);
 
     const channels = spec['channels'] as Record<string, unknown>;
@@ -36,7 +36,7 @@ describe('generateAsyncApiSpec', () => {
   });
 
   it('includes change event payload with required fields', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateAsyncApiSpec(parsed);
 
     const channels = spec['channels'] as Record<string, unknown>;
@@ -54,7 +54,7 @@ describe('generateAsyncApiSpec', () => {
   });
 
   it('includes WebSocket server with security scheme', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateAsyncApiSpec(parsed);
 
     const servers = spec['servers'] as Record<string, unknown>;
@@ -68,7 +68,7 @@ describe('generateAsyncApiSpec', () => {
   });
 
   it('generates id parameter for single-object channel', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateAsyncApiSpec(parsed);
 
     const channels = spec['channels'] as Record<string, unknown>;

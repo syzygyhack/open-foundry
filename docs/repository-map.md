@@ -13,7 +13,8 @@ The monorepo is organised across four workspace roots:
 | Package | Purpose |
 |---------|---------|
 | `@openfoundry/spi` | Storage Provider Interface -- core type definitions |
-| `@openfoundry/odl` | ODL parser, validator, code generator, CLI |
+| `@openfoundry/odl` | ODL parser, validator, code generator |
+| `@openfoundry/packs` | Finds, checks and compiles domain packs; JSON Schemas of their files; the `odl` command |
 | `@openfoundry/engine` | Object lifecycle, links, computed fields, events, lineage |
 | `@openfoundry/actions` | Action execution pipeline, side-effects, tool registry |
 | `@openfoundry/api` | GraphQL (Apollo), REST, FHIR R4, WebSocket subscriptions, governance |

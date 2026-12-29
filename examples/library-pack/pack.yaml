@@ -5,10 +5,11 @@
 # this pack exercises every moving part (object types, a link type, actions with
 # preconditions and effects, a permission model, and boot seed data) without
 # touching FHIR, CDM or any clinical concept.
+format: 1
 name: library
 version: 0.1.0
 namespace: example.library
-description: "A small library lending domain — the tutorial's worked example"
+description: "A small library lending domain"
 
 dependencies:
   openfoundry.core: ">=1.0.0"
@@ -29,5 +30,8 @@ actions:
 permissions:
   - permissions/library-roles.fga
 
-seed:
+fieldPermissions:
+  - permissions/field-permissions.yaml
+
+seeds:
   - seeds/catalogue.yaml

@@ -1,7 +1,5 @@
 # AML Domain Pack — Enumerations
 
-extend schema @namespace(name: "aml", version: "0.1.0")
-
 enum CustomerType {
   INDIVIDUAL
   ORGANIZATION

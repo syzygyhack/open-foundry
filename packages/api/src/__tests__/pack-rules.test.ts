@@ -6,11 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { packRules } from '@openfoundry/actions';
 import { compileRules, RuleEvaluator } from '@openfoundry/cel-evaluator';
 import type { Rule } from '@openfoundry/engine';
-import { loadDomainPacks } from '../schema-loader.js';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 
 const root = resolve(import.meta.dirname, '../../../..');
 const rulesOf = async (dir: string, packs: string[]): Promise<Rule[]> => {
-  const { parsed, manifestRegistry } = await loadDomainPacks(resolve(root, dir), packs);
+  const { schema: parsed, manifests: manifestRegistry } = compilePacks(findPacks({ dirs: [resolve(root, dir)], names: packs }));
   return packRules(parsed, parsed.actionTypes.map((a) => manifestRegistry.get(a.name)!));
 };
 
@@ -28,7 +28,7 @@ describe('the rules of the shipped packs', () => {
     afterAll(() => rules.close());
 
     it.each([[{}, true], [{ consent: true }, true], [{ consent: false }, false]])('with %j, records consent: %s', async (params, records) => {
-      const { manifestRegistry } = await loadDomainPacks(resolve(root, 'domain-packs'), ['core', 'nhs-acute']);
+      const { manifests: manifestRegistry } = compilePacks(findPacks({ dirs: [resolve(root, 'domain-packs')], names: ['core', 'nhs-acute'] }));
       const effect = manifestRegistry.get('RegisterPatient')!.effects.findIndex((e) => e.type === 'recordConsent') + 1;
       const id = `RegisterPatient, condition of effect ${effect}`;
       const rule = (await rulesOf('domain-packs', ['core', 'nhs-acute'])).find((r) => r.id === id)!;

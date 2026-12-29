@@ -12,7 +12,7 @@ import { ObjectManager, LinkManager, EngineEventEmitter } from '@openfoundry/eng
 import type { OntologyObject } from '@openfoundry/spi';
 import { generateRestRoutes } from '../rest/route-generator.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
-import { toOntologySchema } from '../schema-loader.js';
+import { toOntologySchema } from '../storage-schema.js';
 import type { RestRequest, RestRoute } from '../rest/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 

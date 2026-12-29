@@ -30,17 +30,19 @@ my-pack/
     actions.odl
   actions/
     do-something.yaml      # Action manifests (CEL preconditions + effects)
-  seed/
+  seeds/
     bootstrap.yaml         # Bootstrap seed data (optional)
   connectors/
     source-jdbc.yaml       # Connector configs (optional)
   permissions/
     roles.fga              # OpenFGA DSL overrides (optional)
+    field-permissions.yaml # Who sees which fields (optional)
 ```
 
 ### pack.yaml
 
 ```yaml
+format: 1
 name: my-pack
 version: 0.1.0
 namespace: com.example
@@ -65,37 +67,54 @@ schema:
 actions:
   - actions/do-something.yaml
 
-seed:
-  - seed/bootstrap.yaml
+seeds:
+  - seeds/bootstrap.yaml
 
 connectors:
   - connectors/source-jdbc.yaml
 
 permissions:
   - permissions/roles.fga
+
+fieldPermissions:
+  - permissions/field-permissions.yaml
 ```
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `name` | Yes | Unique pack identifier (used in `DOMAIN_PACKS` filter) |
-| `version` | Recommended | Semver version string (used in dependency checks and metrics) |
-| `namespace` | Recommended | ODL namespace, dot-separated (used for dependency resolution) |
+| `format` | Yes | The version of the pack language: `1` |
+| `name` | Yes | Unique pack identifier, lower-case words joined by hyphens (used in the `DOMAIN_PACKS` filter) |
+| `version` | Yes | Three numbers, such as `1.2.3` (used in dependency checks and metrics) |
+| `namespace` | Yes | Unique, lower-case words joined by dots. Other packs name it to depend on this one |
 | `description` | No | Human-readable summary |
 | `dependencies` | No | Map of `namespace: ">=X.Y.Z"` constraints |
 | `capabilities` | No | Capability-gated facades this pack opts into (`cdm`, `fhir`). Omit unless the pack provides NHS/CDM-shaped data. |
-| `schema` | Recommended | ODL files to compile (relative paths); omit for metadata-only packs |
+| `schema` | No | ODL files to compile |
 | `actions` | No | Action manifest YAML files |
 | `connectors` | No | Connector configuration YAML files |
 | `permissions` | No | OpenFGA DSL files merged into the authorization model |
-| `seed` | No | Seed data YAML files applied at boot (idempotent bootstrap) |
+| `fieldPermissions` | No | YAML files that say who sees which fields |
+| `seeds` | No | Seed data YAML files applied at boot (idempotent bootstrap) |
+
+Paths start at the folder of the pack. **Nothing is ignored:** a key that is not in
+this table stops the pack from loading, and so does a pack file in `schema`,
+`actions`, `permissions`, `seeds` or `connectors` that `pack.yaml` does not list.
+The formats of all YAML files are published as JSON Schemas in
+[`packages/packs/schemas/`](../packages/packs/schemas/), which editors can use.
+
+### Checking a pack
+
+```bash
+pnpm --filter @openfoundry/packs... build
+node packages/packs/dist/cli.js validate path/to/my-pack domain-packs/core
+```
+
+This runs every check that the gateway runs when it starts, and prints everything
+that is wrong with its file and line. Name the packs that yours depends on as well.
 
 ### ODL Schema Files
 
-ODL files must declare their namespace:
-
 ```graphql
-extend schema @namespace(name: "com.example", version: "0.1.0")
-
 type Widget @objectType {
   id: ID! @primary
   serialNumber: String @unique @indexed
@@ -120,6 +139,15 @@ type ActivateWidget @actionType {
 ```
 
 Link types use `type ... @linkType(...)` syntax with a body containing at least `id: ID! @primary`.
+
+**Names.** Types, actions and enums start with a capital letter, fields and
+parameters with a small one, and both have only letters and digits. Names of the
+platform, such as `User`, and names that end like a generated type (`Connection`,
+`Edge`, `Filter`, `OrderBy`, `ChangeEvent`, `Input`) are refused, and so are two names
+that would become one in the API or the database, such as `Bed` and `Beds`.
+
+A type belongs to the pack that defines it: only that pack gives it permissions, and
+other packs that use it must list its namespace under `dependencies`.
 
 ### Action Manifests
 
@@ -177,7 +205,7 @@ bootstrap problem — packs that require initial data (e.g., a root Instance, de
 Approach objects) before any action can run.
 
 ```yaml
-# seed/bootstrap.yaml
+# seeds/bootstrap.yaml
 objects:
   - type: Instance
     ref: default-instance     # Local label for link references
@@ -234,8 +262,8 @@ event emission, and audit trail apply. The boot context uses `actorId: 'boot'` a
 Add seeds to `pack.yaml`:
 
 ```yaml
-seed:
-  - seed/bootstrap.yaml
+seeds:
+  - seeds/bootstrap.yaml
 ```
 
 ### Permission Overrides (OpenFGA DSL)
@@ -309,7 +337,7 @@ type TransferWard @actionType(permission: "can_transfer") {
 | `DOMAIN_PACKS` | Comma-separated pack names to activate. Omit to load all discovered packs. `core` is always included. | `core,nhs-acute,my-pack` |
 | `DOMAIN_PACKS_EXTRA_DIRS` | Path-separated directories to scan for external packs. Colon-separated on Linux, semicolon on Windows. Each entry is either a parent directory (subdirectories scanned) or a direct pack directory (containing `pack.yaml`). | `/external-packs:/opt/packs` |
 | `DOMAIN_PACKS_HOST_DIR` | Docker Compose only — host path mounted at `/external-packs` in the container. | `../../my-pack` |
-| `SEED_TENANT` | Tenant that `seed:` bootstrap data is written under. Default `system`, which is isolated from request tenants — seeds are stored but **not** readable by API queries in another tenant. Set to your request tenant to make seeded reference data visible. | `default` |
+| `SEED_TENANT` | Tenant that `seeds:` bootstrap data is written under. Default `system`, which is isolated from request tenants — seeds are stored but **not** readable by API queries in another tenant. Set to your request tenant to make seeded reference data visible. | `default` |
 
 **Governance is deployment policy, not NHS-fixed.** A non-NHS deployment sets its
 own consent vocabulary and grant roles rather than inheriting the NHS defaults:
@@ -405,29 +433,21 @@ apiGateway:
 
 When the api-gateway starts:
 
-1. **Discovery** — Scans primary `domain-packs/` and all `DOMAIN_PACKS_EXTRA_DIRS` paths for `pack.yaml` files. Duplicate pack names are skipped with a warning (first-discovered wins).
+1. **Discovery** — Scans primary `domain-packs/` and all `DOMAIN_PACKS_EXTRA_DIRS` paths for `pack.yaml` files. A folder that is not there, or has no packs, stops the start.
 
-2. **Filtering** — If `DOMAIN_PACKS` is set, only listed packs are loaded (`core` is always included).
+2. **Filtering** — If `DOMAIN_PACKS` is set, only listed packs are loaded (`core` is always included). A name that is not found, or found twice, stops the start.
 
-3. **ODL Compilation** — All schema files from all packs are compiled into a unified `ParsedSchema`.
+3. **Compilation** — Every file of the packs is read and checked: their structure, their references to each other, and every rule. If anything is wrong, the gateway lists all of it and exits before it has written anything.
 
-4. **SPI Conversion** — Parsed types are converted to `OntologySchema` for the storage layer.
+4. **Storage** — The schema is converted to an `OntologySchema` and applied. Seeds are then created idempotently.
 
-5. **Action Manifests** — YAML manifests are loaded and cross-referenced against ODL action types.
+5. **Connectors** — Connector files are checked against the registered plugins.
 
-6. **Permissions** — `.fga` files are collected as override strings for OpenFGA model merging.
+6. **OpenFGA Sync** — The base authorization model (generated from ODL) is merged with permission overrides and POSTed to the OpenFGA store.
 
-7. **Connectors** — Connector YAML files are parsed and validated against registered plugins.
+7. **Registration** — Each loaded pack is recorded in the `_domain_packs` Postgres table and exposed via Prometheus gauge `openfoundry_pack_loaded{name,version,origin}`.
 
-8. **Seeds** — Seed YAML files are loaded from each pack's `seed:` entries. Objects and links are created idempotently after schema application.
-
-9. **Dependency Validation** — `dependencies` in each `pack.yaml` are checked against loaded pack versions. Missing or unsatisfied constraints log warnings.
-
-10. **OpenFGA Sync** — The base authorization model (generated from ODL) is merged with permission overrides and POSTed to the OpenFGA store.
-
-11. **Registration** — Each loaded pack is recorded in the `_domain_packs` Postgres table and exposed via Prometheus gauge `openfoundry_pack_loaded{name,version,origin}`.
-
-12. **OpenAPI** — An OpenAPI 3.0.3 spec is generated from the merged schema and served at `/api/v1/openapi.json`.
+8. **OpenAPI** — An OpenAPI 3.0.3 spec is generated from the merged schema and served at `/api/v1/openapi.json`.
 
 ## Introspection
 
@@ -515,21 +535,19 @@ dependencies:
   nhs.acute: ">=0.2.0"
 ```
 
-The constraint format is `>=X.Y.Z` (minimum version). At boot, the loader checks that
-all declared dependencies are satisfied by loaded packs. Unsatisfied constraints produce
-warnings but do not prevent startup (to support gradual rollout).
+The constraint format is `>=X.Y.Z` (minimum version), and no other. The gateway does not
+start if a dependency is not loaded or too old.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| Pack not discovered | `DOMAIN_PACKS_EXTRA_DIRS` not set or path doesn't exist | Check env var and mount paths |
+| Pack not discovered | `DOMAIN_PACKS_EXTRA_DIRS` is not set | Set it to the folder of the pack, or of several packs |
+| "This folder of packs is not there" | A path in `DOMAIN_PACKS_EXTRA_DIRS` does not exist in the container | Check the mount |
 | Pack discovered but not loaded | `DOMAIN_PACKS` filter doesn't include the pack name | Add pack name to `DOMAIN_PACKS` or remove the filter |
-| "already discovered" warning | Two packs with the same `name` field | Rename one of them in `pack.yaml` |
-| ODL parse error | Invalid ODL syntax in schema files | Check error log; common issues: `link` keyword (use `type ... @linkType(...)` instead) |
+| The gateway exits with "The packs cannot be loaded" | Something in a pack is wrong or unknown | The message lists every problem with file and line; `odl validate` gives the same list |
+| "this is a pack for v0.4" | `pack.yaml` has no `format: 1` | Move the pack over; see *Breaking changes* in the changelog |
 | Connector type warning | `connector` field doesn't match a registered plugin | Use `jdbc` or `rest`; custom plugins require code changes |
-| Dependency warning | Required pack not loaded or version too low | Load the dependency pack and check its version |
-| "pack.yaml: missing required 'name' field" | Malformed manifest | Ensure `name`, `version`, and `namespace` are present |
 | Boot log says `Seed: created N object(s)` but API queries return `totalCount: 0` | Seeds were written under the default `system` tenant, which is isolated from request tenants | Set `SEED_TENANT` to the tenant your API requests use (e.g. `default`) and re-seed |
 | Seeded objects look empty in the database | Inspecting the Apache AGE label table, whose vertices are id-only by design | Read the relational table `public.<snake_case_type>` — one column per property |
 | Reads fail while writes succeed (`CHECK_FAILED` / `relation ... not found`) | The pack's `.fga` override replaced the generated type block without re-declaring `viewer` | Declare `viewer` on the type; production boot now refuses to start and names it |
@@ -561,13 +579,6 @@ type named, a missing `can_<verb>` warns at boot, and an undefined relation is t
 as a deny at runtime rather than erroring. Relation-level merging was considered and
 rejected — inheriting generated relations into a hand-written authorization model would
 silently grant access paths the pack author never wrote.
-
-### Semver constraints
-
-Only `>=X.Y.Z` and exact-match constraints are supported in `pack.yaml` dependencies.
-Range syntax (`^`, `~`, `<`, `<=`, `>`), pre-release tags, and build metadata are not
-handled. Using unsupported syntax will produce incorrect constraint checks without a
-warning.
 
 ## Testing
 

@@ -2,8 +2,6 @@
 #
 # Per MVP Section 4.1.
 
-extend schema @namespace(name: "nhs.acute", version: "0.2.0")
-
 type Patient @objectType {
   id: ID! @primary
   nhsNumber: String @unique @indexed

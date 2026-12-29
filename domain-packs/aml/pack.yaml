@@ -1,4 +1,5 @@
 # pack.yaml
+format: 1
 name: aml
 version: 0.1.0
 description: "Anti-money laundering and financial compliance domain pack — transaction monitoring, alert triage, and SAR filing"
@@ -6,15 +7,6 @@ namespace: aml
 
 dependencies:
   openfoundry.core: ">=1.0.0"
-
-provides:
-  objectTypes: 6
-  linkTypes: 7
-  actionTypes: 6
-  functions: 0
-  connectors: 1
-  widgets: 0
-  qualityRules: 0
 
 schema:
   - schema/enums.odl

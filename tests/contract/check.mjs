@@ -118,16 +118,26 @@ try {
     mkdirSync(dirname(join(scratch, path)), { recursive: true });
     writeFileSync(join(scratch, path), then(path));
   }
-  const { loadDomainPacks } = await import(`${ROOT}/packages/api/dist/schema-loader.js`);
+  const { compilePacks, findPacks, PackError } = await import(`${ROOT}/packages/packs/dist/index.js`);
   const { generateGraphQLSchema } = await import(`${ROOT}/packages/odl/dist/index.js`);
-  const packs = readdirSync(join(scratch, 'domain-packs'));
-  if (packs.length < 2) throw new Error('packs not found');
-  for (const pack of packs) {
-    await loadDomainPacks(join(scratch, 'domain-packs'), [pack], []).catch((err) => breaks.push(`pack ${pack} of the last release no longer loads: ${err.message}`));
-  }
-  const { parsed } = await loadDomainPacks(join(scratch, 'domain-packs'), undefined, []);
-  for (const change of findBreakingChanges(buildSchema(then(`${SPECS}/schema.graphql`)), buildSchema(generateGraphQLSchema(parsed)))) {
-    breaks.push(`packs of the last release: ${change.description}`);
+  const dirs = [join(scratch, 'domain-packs')];
+  const names = readdirSync(dirs[0]);
+  if (names.length < 2) throw new Error('packs not found');
+  const refused = names.filter((name) => {
+    try {
+      compilePacks(findPacks({ dirs, names: [name] }));
+      return false;
+    } catch (err) {
+      if (!(err instanceof PackError)) throw err;
+      breaks.push(`pack ${name} of the last release no longer loads: ${err.problems[0].message}`);
+      return true;
+    }
+  });
+  if (refused.length === 0) {
+    const { schema } = compilePacks(findPacks({ dirs }));
+    for (const change of findBreakingChanges(buildSchema(then(`${SPECS}/schema.graphql`)), buildSchema(generateGraphQLSchema(schema)))) {
+      breaks.push(`packs of the last release: ${change.description}`);
+    }
   }
 } catch (err) {
   breaks.push(`packs of the last release no longer load together: ${err.message}`);

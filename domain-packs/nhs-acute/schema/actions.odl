@@ -3,8 +3,6 @@
 # Defines the GraphQL/REST input schema for domain actions.
 # Operational behavior (preconditions, effects, side effects) is in actions/*.yaml.
 
-extend schema @namespace(name: "nhs.acute", version: "0.2.0")
-
 type AdmitPatient @actionType {
   patient: Patient! @param
   ward: Ward! @param

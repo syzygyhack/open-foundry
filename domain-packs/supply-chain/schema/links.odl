@@ -7,8 +7,6 @@
 # directly on the child objects, and these link type declarations enable
 # graph-based traversal when populated by the link-sync pipeline.
 
-extend schema @namespace(name: "supply.chain", version: "0.1.0")
-
 # ─── Active link (managed by actions) ───
 
 # Which products a supplier provides — with commercial terms

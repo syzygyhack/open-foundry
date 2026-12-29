@@ -4,8 +4,6 @@
 # cases and may file SARs if suspicious activity is confirmed.
 # alertCount is computed from the AlertCase link.
 
-extend schema @namespace(name: "aml", version: "0.1.0")
-
 type Case @objectType {
   id: ID! @primary
   caseNumber: String! @unique @indexed @immutable

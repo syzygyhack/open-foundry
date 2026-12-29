@@ -1,0 +1,364 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "action.schema.json",
+  "title": "Action manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "version"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "integer"
+    },
+    "reversible": {
+      "type": "boolean"
+    },
+    "preconditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expr",
+          "error"
+        ],
+        "properties": {
+          "expr": {
+            "type": "string",
+            "minLength": 1
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "effects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "discriminator": {
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/updateObject"
+          },
+          {
+            "$ref": "#/$defs/createLink"
+          },
+          {
+            "$ref": "#/$defs/deleteLink"
+          },
+          {
+            "$ref": "#/$defs/createObject"
+          },
+          {
+            "$ref": "#/$defs/recordConsent"
+          }
+        ]
+      }
+    },
+    "sideEffects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "discriminator": {
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/event"
+          },
+          {
+            "$ref": "#/$defs/webhook"
+          }
+        ]
+      }
+    },
+    "rollback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "onSideEffectFailure"
+      ],
+      "properties": {
+        "onSideEffectFailure": {
+          "enum": [
+            "LOG_AND_CONTINUE",
+            "RETRY_INDEFINITELY",
+            "ROLLBACK_ALL"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "type": [
+        "string",
+        "number",
+        "boolean",
+        "null"
+      ]
+    },
+    "updateObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "target",
+        "set"
+      ],
+      "properties": {
+        "type": {
+          "const": "updateObject"
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1
+        },
+        "set": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "createLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "linkType",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "type": {
+          "const": "createLink"
+        },
+        "linkType": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "deleteLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "linkType"
+      ],
+      "properties": {
+        "type": {
+          "const": "deleteLink"
+        },
+        "linkType": {
+          "type": "string",
+          "minLength": 1
+        },
+        "filter": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string",
+              "minLength": 1
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1
+            },
+            "active": {
+              "type": "boolean"
+            }
+          }
+        },
+        "expect": {
+          "enum": [
+            "ONE",
+            "ALL"
+          ]
+        }
+      }
+    },
+    "createObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "objectType",
+        "properties"
+      ],
+      "properties": {
+        "type": {
+          "const": "createObject"
+        },
+        "objectType": {
+          "type": "string",
+          "minLength": 1
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        }
+      }
+    },
+    "recordConsent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "subject"
+      ],
+      "properties": {
+        "type": {
+          "const": "recordConsent"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision": {
+          "enum": [
+            "GRANT",
+            "DENY"
+          ]
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name",
+        "config"
+      ],
+      "properties": {
+        "type": {
+          "const": "event"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "minLength": 1
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        }
+      }
+    },
+    "webhook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name",
+        "config"
+      ],
+      "properties": {
+        "type": {
+          "const": "webhook"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "type": "string",
+              "minLength": 1
+            },
+            "method": {
+              "const": "POST"
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "body": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/value"
+              }
+            }
+          }
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

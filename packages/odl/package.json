@@ -17,15 +17,11 @@
     "test": "vitest run",
     "clean": "rm -rf dist coverage"
   },
-  "bin": {
-    "odl": "./dist/cli/index.js"
-  },
   "files": [
     "dist"
   ],
   "license": "Apache-2.0",
   "dependencies": {
-    "commander": "^15.1.0",
     "graphql": "^17.1.0"
   },
   "devDependencies": {

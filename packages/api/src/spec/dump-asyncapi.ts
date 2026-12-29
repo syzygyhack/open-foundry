@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stringify as yamlStringify } from 'yaml';
-import { loadDomainPacks } from '../schema-loader.js';
+import { loadPacks } from '../packs.js';
 import { generateAsyncApiSpec } from './asyncapi-generator.js';
 
 function readPlatformVersion(): string {
@@ -28,7 +28,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const { parsed } = await loadDomainPacks();
+  const { schema: parsed } = loadPacks();
   const spec = generateAsyncApiSpec(parsed, readPlatformVersion());
 
   const content = output.endsWith('.yaml') || output.endsWith('.yml')

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "field-permissions.schema.json",
+  "title": "Field permissions",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "objectType"
+    ],
+    "properties": {
+      "objectType": {
+        "type": "string",
+        "minLength": 1
+      },
+      "alwaysVisible": {
+        "$ref": "#/$defs/fields"
+      },
+      "fieldsByRelation": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/$defs/fields"
+        },
+        "propertyNames": {
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "$defs": {
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    }
+  }
+}

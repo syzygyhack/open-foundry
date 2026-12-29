@@ -22,7 +22,8 @@ import { ConsentService, AuditWriter } from '@openfoundry/security';
 import type { AuthorizationService } from '@openfoundry/security';
 import { PostgresAuditStore, PostgresConsentStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
 import { parsePostgresUrl } from '../config.js';
-import { loadDomainPacks } from '../schema-loader.js';
+import { compilePacks, findPacks } from '@openfoundry/packs';
+import { toOntologySchema } from '../storage-schema.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
 const PACKS = resolve(import.meta.dirname, '../../../../domain-packs');
@@ -30,14 +31,14 @@ const EXAMPLES = resolve(import.meta.dirname, '../../../../examples');
 const ctx = { tenantId: 'actions-pg', actorId: 'tester' };
 const actor = { id: 'tester', type: 'user' as const, roles: ['admin'] };
 
-type Packs = Awaited<ReturnType<typeof loadDomainPacks>>;
+type Packs = ReturnType<typeof compilePacks>;
 
-async function environment(packNames: string[], maxPoolSize: number, root = PACKS) {
-  const packs: Packs = await loadDomainPacks(root, packNames);
+async function environment(packNames: string[], maxPoolSize: number) {
+  const packs: Packs = compilePacks(findPacks({ dirs: [PACKS, EXAMPLES], names: packNames }));
   const dataSchema = `actions_pg_${process.pid}_${packNames.at(-1)!.replace(/\W/g, '_')}_${maxPoolSize}`;
   const storage = new PostgresStorageProvider({ ...parsePostgresUrl(PG_TEST_URL!), maxPoolSize, dataSchema });
   await storage.pool.query(`CREATE SCHEMA "${dataSchema}"`);
-  await storage.applySchema(ctx, packs.spiSchema);
+  await storage.applySchema(ctx, toOntologySchema(packs.schema));
   const consent = new ConsentService(new PostgresConsentStore(storage.pool), {} as AuthorizationService, {
     directCareExemptionEnabled: false,
   });
@@ -45,7 +46,7 @@ async function environment(packNames: string[], maxPoolSize: number, root = PACK
   const ran = new Set<string>();
   let failConsentAfterWrite = false;
   // The links that rules name are read; every rule holds.
-  const paths = compileRules(packRules(packs.parsed, packs.parsed.actionTypes.map((a) => packs.manifestRegistry.get(a.name)!)));
+  const paths = compileRules(packRules(packs.schema, packs.schema.actionTypes.map((a) => packs.manifests.get(a.name)!)));
   const executor = new ActionExecutor({
     storage,
     security: { checkPermission: async () => ({ allowed: true }) },
@@ -66,11 +67,11 @@ async function environment(packNames: string[], maxPoolSize: number, root = PACK
     consent,
     failConsentAfterWrite(on: boolean) { failConsentAfterWrite = on; },
     /** Actions of the pack that no test has run successfully yet. */
-    notRun: () => packs.parsed.actionTypes.map((a) => a.name).filter((name) => !ran.has(name)),
+    notRun: () => packs.schema.actionTypes.map((a) => a.name).filter((name) => !ran.has(name)),
     create: async (type: string, properties: Record<string, unknown>) =>
       (await storage.createObject(ctx, type, properties))._id,
     async run(name: string, params: Record<string, unknown>) {
-      const result = await executor.execute(packs.manifestRegistry.get(name)!, params, actor, { requestContext: ctx }, packs.parsed);
+      const result = await executor.execute(packs.manifests.get(name)!, params, actor, { requestContext: ctx }, packs.schema);
       if (result.success) ran.add(name);
       return result;
     },
@@ -98,7 +99,7 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       nhs = await environment(['core', 'nhs-acute'], 1);
       aml = await environment(['aml'], 1);
       supply = await environment(['supply-chain'], 1);
-      library = await environment(['library-pack'], 1, EXAMPLES);
+      library = await environment(['library'], 1);
     }, 60_000);
     afterAll(async () => { for (const env of [nhs, aml, supply, library]) await env?.close(); });
 

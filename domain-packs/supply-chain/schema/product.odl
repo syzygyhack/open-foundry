@@ -1,7 +1,5 @@
 # Supply Chain Domain Pack — Product ObjectType
 
-extend schema @namespace(name: "supply.chain", version: "0.1.0")
-
 type Product @objectType {
   id: ID! @primary
   sku: String! @unique @indexed

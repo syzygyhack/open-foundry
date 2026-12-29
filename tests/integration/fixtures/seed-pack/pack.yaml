@@ -12,10 +12,14 @@
 # from a boot seed. Patients could be created via the RegisterPatient action,
 # but are seeded here too so the legacy SeededData contract is satisfied by a
 # single mechanism.
+format: 1
 name: integration-fixtures
 version: 0.0.1
 namespace: test.fixtures
 description: "Reference data for Open Foundry integration tests (test-only)"
 
-seed:
+dependencies:
+  nhs.acute: ">=0.2.0"
+
+seeds:
   - seeds/reference-data.yaml

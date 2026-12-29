@@ -5,8 +5,6 @@
 # previously had no ODL type, so CDM Practitioner coverage was consultant-only.
 # Staff is operational reference data (seed-provisioned, like Consultant) and
 # projects to the CDM Practitioner resource alongside Consultant.
-extend schema @namespace(name: "nhs.acute", version: "0.2.0")
-
 type Staff @objectType {
   id: ID! @primary
   staffId: String @unique @indexed

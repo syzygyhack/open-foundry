@@ -35,6 +35,7 @@
     "@openfoundry/engine": "workspace:*",
     "@openfoundry/observability": "workspace:*",
     "@openfoundry/odl": "workspace:*",
+    "@openfoundry/packs": "workspace:*",
     "@openfoundry/security": "workspace:*",
     "@openfoundry/spi": "workspace:*",
     "@openfoundry/storage-memory": "workspace:*",

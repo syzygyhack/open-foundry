@@ -1,5 +1,3 @@
-extend schema @namespace(name: "test.external", version: "0.1.0")
-
 type Widget @objectType {
   id: ID! @primary
   serialNumber: String @unique @indexed

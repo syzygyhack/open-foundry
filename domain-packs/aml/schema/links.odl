@@ -11,8 +11,6 @@
 #   AlertForCustomer  — Alert.customer stores Customer ID
 #   CaseReport        — SuspiciousActivityReport.caseRef stores Case ID
 
-extend schema @namespace(name: "aml", version: "0.1.0")
-
 # ── Active link ──
 
 type AlertCase @linkType(from: "Alert", to: "Case", cardinality: MANY_TO_ONE) {

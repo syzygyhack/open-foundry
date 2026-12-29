@@ -26,6 +26,7 @@ A pack is a directory with a `pack.yaml` that lists its parts. Create
 `library-pack/pack.yaml`:
 
 ```yaml
+format: 1
 name: library
 version: 0.1.0
 namespace: example.library
@@ -48,21 +49,24 @@ actions:
 permissions:
   - permissions/library-roles.fga
 
-seed:
+fieldPermissions:
+  - permissions/field-permissions.yaml
+
+seeds:
   - seeds/catalogue.yaml
 ```
 
-Only `name`, `version` and `namespace` are required; every other section is
-optional. Files are loaded in the order listed, so define enums before the types
-that use them.
+`format`, `name`, `version` and `namespace` are required; every other section is
+optional. `format` is the version of the pack language. The order of schema and
+action files does not matter; seeds are applied in the order given. Every file must
+be listed: one that is not listed stops the pack
+from loading, and so does a key that the platform does not know.
 
 ## 2. Model the domain
 
 ODL is GraphQL SDL plus semantic directives. `schema/enums.odl`:
 
 ```graphql
-extend schema @namespace(name: "example.library", version: "0.1.0")
-
 enum BookStatus {
   AVAILABLE
   ON_LOAN
@@ -73,8 +77,6 @@ enum BookStatus {
 `schema/book.odl`:
 
 ```graphql
-extend schema @namespace(name: "example.library", version: "0.1.0")
-
 type Book @objectType {
   id: ID! @primary
   isbn: String @unique @indexed
@@ -196,9 +198,14 @@ failing one aborts the action with your error message and nothing is written.
 All effects run in a single transaction. Side effects fire *after* commit, and
 `ROLLBACK_ALL` runs a compensating transaction if one fails.
 
-`ReturnBook` is the mirror image — set the status back and delete the link:
+`ReturnBook` is the mirror image — set the status back and delete the link. In
+`actions/return-book.yaml`, with its preconditions and side effects left out here:
 
 ```yaml
+action: ReturnBook
+version: 1
+reversible: false
+
 effects:
   - type: updateObject
     target: "book"
@@ -266,9 +273,8 @@ on first read.
 ### Field-level redaction
 
 The `.fga` model decides who may read an *object*. Which *fields* they get back
-is a separate file, `permissions/field-permissions.yaml`, discovered by
-convention — it is not listed under `permissions:` in `pack.yaml`, which only
-takes `.fga` files.
+is a separate file, `permissions/field-permissions.yaml`, listed under
+`fieldPermissions:` in `pack.yaml`.
 
 ```yaml
 - objectType: Member
@@ -330,6 +336,14 @@ links reference objects created in the same seed.
 > your requests use.
 
 ## 6. Load the pack
+
+Check it first. This runs every check that the gateway runs when it starts, and
+prints what is wrong with its file and line:
+
+```bash
+pnpm --filter @openfoundry/packs... build
+node packages/packs/dist/cli.js validate examples/library-pack domain-packs/core
+```
 
 Point the gateway at your pack directory and name it in `DOMAIN_PACKS`:
 

@@ -4,8 +4,6 @@
 # generate alerts for compliance review.
 # sourceAccount and destinationAccount are FK references to Account.
 
-extend schema @namespace(name: "aml", version: "0.1.0")
-
 type Transaction @objectType {
   id: ID! @primary
   referenceId: String! @unique @indexed @immutable

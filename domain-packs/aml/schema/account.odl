@@ -4,8 +4,6 @@
 # Uses FK reference to Customer (not @link) since the relationship
 # is set at account creation and not actively managed by actions.
 
-extend schema @namespace(name: "aml", version: "0.1.0")
-
 type Account @objectType {
   id: ID! @primary
   accountNumber: String! @unique @indexed @immutable @sensitive

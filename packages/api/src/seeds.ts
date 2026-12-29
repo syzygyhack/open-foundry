@@ -6,7 +6,7 @@
 import type { LinkManager, ObjectManager } from '@openfoundry/engine';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type { RequestContext, StorageProvider } from '@openfoundry/spi';
-import type { SeedManifest } from './schema-loader.js';
+import type { SeedManifest } from '@openfoundry/packs';
 
 export interface SeededLink {
   type: string;

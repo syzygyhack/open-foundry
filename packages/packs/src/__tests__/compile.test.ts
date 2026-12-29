@@ -1,0 +1,250 @@
+import { describe, it, expect } from 'vitest';
+import { join } from 'node:path';
+import { compilePacks, findPacks } from '../index.js';
+import { PackError } from '../problems.js';
+import type { Problem } from '../problems.js';
+import { BRANCHES, LIBRARY, onDisk } from './packs-on-disk.js';
+import type { Files } from './packs-on-disk.js';
+
+const load = (packs: Record<string, Files>, names?: string[]) => compilePacks(findPacks({ dirs: [onDisk(packs)], names }));
+
+function problemsOf(run: () => unknown): readonly Problem[] {
+  try {
+    run();
+  } catch (err) {
+    if (err instanceof PackError) return err.problems;
+    throw err;
+  }
+  return [];
+}
+
+function without(files: Files, file: string): Files {
+  const { [file]: _gone, ...others } = files;
+  return others;
+}
+
+/** The library with one text replaced in one file. */
+function changed(files: Files, file: string, from: string, to: string): Files {
+  const parts = files[file]!.split(from);
+  if (parts.length < 2) throw new Error(`"${from}" is not in ${file}`);
+  return { ...files, [file]: `${parts[0]}${to}${parts.slice(1).join(from)}` };
+}
+
+describe('compiling packs', () => {
+  it('gives everything that the packs say, as one', () => {
+    const { packs, schema, manifests, permissionRules, fieldPermissions, seeds, rules } = load({ library: LIBRARY, branches: BRANCHES });
+    expect(packs.map((p) => [p.name, p.version, p.namespace, p.types.objectTypes])).toEqual([
+      ['branches', '0.1.0', 'example.branches', 1], ['library', '1.2.0', 'example.library', 2],
+    ]);
+    expect(schema.objectTypes.map((t) => t.name)).toEqual(['Branch', 'Book', 'Member']);
+    expect(manifests.get('Lend')?.effects).toHaveLength(2);
+    expect(permissionRules).toEqual([BRANCHES['permissions/branches.fga'], LIBRARY['permissions/library.fga']]);
+    expect(fieldPermissions).toEqual([{ objectType: 'Member', alwaysVisible: ['id', 'name'], fieldsByRelation: { librarian: ['email'] } }]);
+    expect(seeds).toEqual([{ packName: 'library', objects: expect.any(Array), links: [{ type: 'BorrowedBy', from: 'dune', to: 'ada' }] }]);
+    expect(rules.map((r) => r.expression)).toEqual(['size(this.title) > 0', "book.status == 'IN'"]);
+  });
+
+  it('puts the core pack first, and the others in order', () => {
+    const core = { 'pack.yaml': 'format: 1\nname: core\nversion: 1.0.0\nnamespace: openfoundry.core\n' };
+    const names = (list?: string[]) => load({ core, branches: BRANCHES, library: LIBRARY }, list).packs.map((p) => p.name);
+    expect(names()).toEqual(['core', 'branches', 'library']);
+    expect(names(['library', 'branches'])).toEqual(['core', 'library', 'branches']);
+    expect(names(['library'])).toEqual(['core', 'library']);
+  });
+
+  const inLibrary = (file: string, from: string, to: string) => ({ library: changed(LIBRARY, file, from, to) });
+  const odl = 'schema/library.odl';
+  it.each<[string, Record<string, Files>, string, number | undefined, RegExp]>([
+    ['a file that is not there', { library: without(LIBRARY, 'actions/lend.yaml') }, 'library/pack.yaml', 8, /"actions\/lend\.yaml" is not there/],
+    ['a file that pack.yaml does not list', { library: { ...LIBRARY, 'actions/more/return.yaml': 'x' } }, 'library/actions/more/return.yaml', undefined, /not listed in pack\.yaml/],
+    ['a file listed as the wrong thing', inLibrary('pack.yaml', 'permissions/library.fga', 'permissions/fields.yaml'), 'library/pack.yaml', 10, /\.fga/],
+    ['a type defined twice in one pack', inLibrary(odl, 'type Member @objectType {', 'type Book @objectType {\n  id: ID! @primary\n}\ntype Member @objectType {'), `library/${odl}`, 11, /"Book" is defined twice.*library\.odl:5/],
+    ['a type defined in two packs', { library: LIBRARY, branches: changed(BRANCHES, 'schema/branches.odl', 'type Branch @', 'enum BookStatus { A }\ntype Branch @') }, `library/${odl}`, 1, /"BookStatus" is defined twice.*branches\.odl:1/],
+    ['a name that no pack may use', inLibrary(odl, 'enum BookStatus {', 'enum User { A }\nenum BookStatus {'), `library/${odl}`, 1, /"User" is a name of the platform/],
+    ['a type that does not exist', inLibrary(odl, 'status: BookStatus!', 'status: BookState!'), `library/${odl}`, 8, /There is no type "BookState"/],
+    ['a link type that does not exist', inLibrary(odl, '(type: "BorrowedBy"', '(type: "BorowedBy"'), `library/${odl}`, 9, /There is no type "BorowedBy"/],
+    ['an end of a link that does not exist', inLibrary(odl, 'to: "Member"', 'to: "Membre"'), `library/${odl}`, 16, /There is no type "Membre"/],
+    ['the type of a pack that it does not depend on', { library: LIBRARY, branches: changed(BRANCHES, 'pack.yaml', 'dependencies:\n  example.library: ">=1.2.0"\n', '') }, 'branches/schema/branches.odl', 4, /"Book" belongs to the pack "library".*example\.library/],
+    ['what the validator refuses', inLibrary(odl, 'note: String', 'note: ID! @primary'), `library/${odl}`, 16, /primary/i],
+    ['a dependency that is not loaded', { branches: BRANCHES }, 'branches/pack.yaml', 6, /needs "example\.library"/],
+    ['a dependency that is too old', { library: changed(LIBRARY, 'pack.yaml', '1.2.0', '1.1.9'), branches: BRANCHES }, 'branches/pack.yaml', 6, /1\.1\.9/],
+    ['an action without a manifest', { library: without(changed(LIBRARY, 'pack.yaml', 'actions:\n  - actions/lend.yaml\n', ''), 'actions/lend.yaml') }, `library/${odl}`, 20, /"Lend" has no manifest/],
+    ['a manifest for no action', inLibrary('actions/lend.yaml', 'action: Lend', 'action: Lent'), 'library/actions/lend.yaml', 1, /no action type "Lent"/],
+    ['two manifests for one action', { library: { ...changed(LIBRARY, 'pack.yaml', '  - actions/lend.yaml\n', '  - actions/lend.yaml\n  - actions/lend2.yaml\n'), 'actions/lend2.yaml': LIBRARY['actions/lend.yaml']! } }, 'library/actions/lend2.yaml', 1, /"Lend" has a manifest already/],
+    ['an effect on a link type that does not exist', inLibrary('actions/lend.yaml', 'linkType: BorrowedBy', 'linkType: LentTo'), 'library/actions/lend.yaml', 13, /LentTo/],
+    ['a rule that cannot be compiled', inLibrary('actions/lend.yaml', "book.status == 'IN'", 'book.status =='), 'library/actions/lend.yaml', 5, /Syntax error/i],
+    ['a constraint that cannot be compiled', inLibrary(odl, 'size(this.title) > 0', 'size(this.title) >'), `library/${odl}`, 7, /Syntax error/i],
+    ['permission rules that cannot be read', inLibrary('permissions/library.fga', 'define can_lend: viewer', 'define can_lend: viewr'), 'library/permissions/library.fga', 9, /viewr/],
+    ['permission rules for no type', inLibrary('permissions/library.fga', 'type member', 'type membre'), 'library/permissions/library.fga', 11, /no object type for "membre"/],
+    ['permission rules for the type of another pack', { library: LIBRARY, branches: changed(BRANCHES, 'permissions/branches.fga', 'type branch\n', 'type book\n  relations\n    define viewer: [user]\ntype branch\n') }, 'branches/permissions/branches.fga', 6, /"book" belongs to the pack "library"/],
+    ['a type with more behind it', inLibrary('permissions/library.fga', 'type member', 'type member extra'), 'library/permissions/library.fga', 11, /Cannot read "type member extra"/],
+    ['a rule before any type', inLibrary('permissions/library.fga', 'type user\n', 'define viewer: [user]\ntype user\n'), 'library/permissions/library.fga', 4, /belongs to no type/],
+    ['relations of the user', inLibrary('permissions/library.fga', 'type user\n', 'type user\n  relations\n    define boss: [user]\n'), 'library/permissions/library.fga', 5, /"user" cannot have relations/],
+    ['a field of a type that is an action', inLibrary(odl, 'email: String', 'email: Lend'), `library/${odl}`, 14, /"Lend"/],
+    ['a field of a type that is a link', inLibrary(odl, 'email: String', 'email: BorrowedBy'), `library/${odl}`, 14, /"BorrowedBy"/],
+    ['a link field of the wrong type', inLibrary(odl, 'borrower: Member @link', 'borrower: Book @link'), `library/${odl}`, 9, /"Member" or "BorrowedBy"/],
+    ['a role with no name', inLibrary('permissions/fields.yaml', 'librarian:', '"":'), 'library/permissions/fields.yaml', 4, /must not be empty/],
+    ['a user declared twice in one file', inLibrary('permissions/library.fga', 'type user\n', 'type user\ntype user\n'), 'library/permissions/library.fga', 5, /"user" is declared twice/],
+    ['a folder listed as a file', { library: { ...without(LIBRARY, 'actions/lend.yaml'), 'actions/lend.yaml/x.txt': '' } }, 'library/pack.yaml', 8, /"actions\/lend\.yaml" is not a file/],
+    ['field permissions for no type', inLibrary('permissions/fields.yaml', 'Member', 'Membre'), 'library/permissions/fields.yaml', 1, /no type "Membre"/],
+    ['field permissions for no field', inLibrary('permissions/fields.yaml', '[email]', '[e-mail]'), 'library/permissions/fields.yaml', 4, /"Member" has no stored field "e-mail"/],
+    ['field permissions given twice', inLibrary('permissions/fields.yaml', '- objectType', '- objectType: Member\n- objectType'), 'library/permissions/fields.yaml', 2, /"Member" twice/],
+    ['a seed of no type', inLibrary('seeds/books.yaml', 'type: Member', 'type: Membre'), 'library/seeds/books.yaml', 5, /no object type "Membre"/],
+    ['a seed with no such field', inLibrary('seeds/books.yaml', 'title: Dune', 'titel: Dune'), 'library/seeds/books.yaml', 4, /"Book" has no stored field "titel"/],
+    ['two seeds with one ref', inLibrary('seeds/books.yaml', 'ref: ada', 'ref: dune'), 'library/seeds/books.yaml', 6, /"dune" twice/],
+    ['a seeded link of no type', inLibrary('seeds/books.yaml', 'type: BorrowedBy', 'type: LentTo'), 'library/seeds/books.yaml', 9, /no link type "LentTo"/],
+  ])('refuses %s, and says where', (_name, packs, file, line, message) => {
+    const problems = problemsOf(() => load(packs));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.message).toMatch(message);
+    expect([problems[0]!.file, problems[0]!.line]).toEqual([file, line]);
+  });
+
+  it('takes any later version of a dependency', () => {
+    for (const version of ['1.2.0', '1.10.0', '2.0.0']) {
+      expect(load({ library: changed(LIBRARY, 'pack.yaml', '1.2.0', version), branches: BRANCHES }).packs).toHaveLength(2);
+    }
+  });
+
+  describe('keeps one pack out of another', () => {
+    const adding = (key: string, file: string, text: string, from = BRANCHES) => (
+      { library: LIBRARY, branches: { ...from, 'pack.yaml': `${from['pack.yaml']}${key}:\n  - ${file}\n`, [file]: text } }
+    );
+    const only = (packs: Record<string, Files>): string => {
+      const problems = problemsOf(() => load(packs));
+      expect(problems).toHaveLength(1);
+      return `${problems[0]!.file}:${problems[0]!.line} ${problems[0]!.message}`;
+    };
+
+    it('for the manifest of its action', () => {
+      const library = without(changed(LIBRARY, 'pack.yaml', 'actions:\n  - actions/lend.yaml\n', ''), 'actions/lend.yaml');
+      const problems = problemsOf(() => load({ ...adding('actions', 'actions/lend.yaml', LIBRARY['actions/lend.yaml']!), library }));
+      expect(problems.map((p) => `${p.file}:${p.line} ${p.message}`)).toEqual([
+        'branches/actions/lend.yaml:1 This pack has no action type "Lend".',
+        `library/${odl}:20 The action type "Lend" has no manifest.`,
+      ]);
+    });
+
+    it('for who sees its fields', () => {
+      expect(only(adding('fieldPermissions', 'permissions/fields.yaml', '- objectType: Book\n  alwaysVisible: [id]\n')))
+        .toMatch(/^branches\/permissions\/fields\.yaml:1 This pack has no type "Book"/);
+    });
+
+    it('for who may see what belongs to its objects, unless it depends on it', () => {
+      const alone: Files = {
+        'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nschema:\n  - schema/a.odl\npermissions:\n  - permissions/a.fga\n',
+        'schema/a.odl': 'type Shelf @objectType {\n  id: ID! @primary\n}\n',
+        'permissions/a.fga': 'type user\n\ntype shelf\n  relations\n    define holds: [book]\n    define viewer: viewer from holds\n',
+      };
+      expect(only({ library: LIBRARY, branches: alone })).toMatch(/^branches\/permissions\/a\.fga:5 "Book" belongs to the pack "library"/);
+      const depends = alone['pack.yaml']!.replace('schema:', 'dependencies: { example.library: ">=1.0.0" }\nschema:');
+      expect(load({ library: LIBRARY, branches: { ...alone, 'pack.yaml': depends } }).packs).toHaveLength(2);
+    });
+
+    it('for seeds and effects on its types, unless it depends on it', () => {
+      const alone: Files = {
+        'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nschema:\n  - schema/a.odl\nactions:\n  - actions/buy.yaml\n',
+        'schema/a.odl': 'type Buy @actionType {\n  title: String! @param\n}\n',
+        'actions/buy.yaml': 'action: Buy\nversion: 1\neffects:\n  - type: createObject\n    objectType: Book\n    properties: { title: title }\n',
+      };
+      expect(only({ library: LIBRARY, branches: alone })).toMatch(/^branches\/actions\/buy\.yaml:5 "Book" belongs to the pack "library"/);
+      const seeds = adding('seeds', 'seeds/a.yaml', 'objects:\n  - type: Book\n    fields: { title: Emma, status: IN }\n');
+      expect(load(seeds).seeds).toHaveLength(2);
+      const seedsOnly = { 'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nseeds:\n  - seeds/a.yaml\n', 'seeds/a.yaml': seeds.branches['seeds/a.yaml']! };
+      expect(only({ library: LIBRARY, branches: seedsOnly })).toMatch(/^branches\/seeds\/a\.yaml:2 "Book" belongs to the pack "library"/);
+    });
+  });
+
+  it('reports the problems of all files at once', () => {
+    const library = changed(changed(LIBRARY, odl, '@constraint', '@constrain'), 'actions/lend.yaml', 'effects', 'efects');
+    const problems = problemsOf(() => load({ library, branches: changed(BRANCHES, 'pack.yaml', 'version: 0.1.0', 'version: one') }));
+    expect(problems.map((p) => p.file)).toEqual(['branches/pack.yaml', `library/${odl}`, 'library/actions/lend.yaml']);
+  });
+
+  it('gives permission rules in one form, however they are written', () => {
+    const clean = LIBRARY['permissions/library.fga']!;
+    const messy = clean.replaceAll('  ', '\t').replace('type member', ' type member # who borrows').replace('define viewer:', 'define  viewer :').replace('[user]', '[ user ]').replaceAll('\n', '\r\n');
+    expect(messy).not.toBe(clean);
+    expect(load({ library: { ...LIBRARY, 'permissions/library.fga': messy } }).permissionRules).toEqual([clean]);
+    // A file need not declare the user, and may hold nothing but a note.
+    expect(load({ library: { ...LIBRARY, 'permissions/library.fga': clean.replace('type user\n\n', '') } }).permissionRules).toEqual([clean]);
+    const note = { ...changed(LIBRARY, 'pack.yaml', 'permissions:\n', 'permissions:\n  - permissions/a.fga\n'), 'permissions/a.fga': '# nothing yet\n' };
+    expect(load({ library: note }).permissionRules).toEqual([clean]);
+  });
+
+  it('names the right file where rules are wrong in the second', () => {
+    const problems = problemsOf(() => load({ library: LIBRARY, branches: changed(BRANCHES, 'permissions/branches.fga', 'type user\n', 'type user\n    define orphan: [user]\n') }));
+    expect(problems.map((p) => `${p.file}:${p.line}`)).toEqual(['branches/permissions/branches.fga:5']);
+  });
+
+  it('takes a link field that gives the links or what they lead to, now or ever', () => {
+    const fields = ['loan: BorrowedBy @link(type: "BorrowedBy", direction: OUTBOUND)', 'past: [Member!]! @link(type: "BorrowedBy", direction: OUTBOUND, history: true)'];
+    expect(load(inLibrary(odl, '  borrower:', `  ${fields.join('\n  ')}\n  borrower:`)).packs).toHaveLength(1);
+  });
+
+  it('takes rules with brackets in a text', () => {
+    expect(load(inLibrary(odl, 'size(this.title) > 0', "!value.contains('(')")).rules).toHaveLength(2);
+  });
+
+  it('passes over the hidden folders of a volume', () => {
+    expect(problemsOf(() => load({ library: { ...LIBRARY, 'schema/..2026_12_29/library.odl': LIBRARY[odl]! } }))).toEqual([]);
+  });
+
+  it('gives the same from inside the folder of the pack', () => {
+    const before = process.cwd();
+    process.chdir(join(onDisk({ library: { ...LIBRARY, 'actions/more.yaml': 'x' } }), 'library'));
+    try {
+      expect(problemsOf(() => compilePacks(findPacks({ dirs: ['.'] }))).map((p) => p.file)).toEqual(['library/actions/more.yaml']);
+    } finally {
+      process.chdir(before);
+    }
+  });
+
+  it('passes over notes and hidden files between the others', () => {
+    expect(problemsOf(() => load({ library: { ...LIBRARY, 'schema/README.md': 'x', 'schema/.library.odl.swp': 'x' } }))).toEqual([]);
+  });
+});
+
+describe('finding packs', () => {
+  it('takes a folder of packs, or a pack', () => {
+    const root = onDisk({ library: LIBRARY, other: BRANCHES, notes: { 'README.md': 'x' } });
+    expect(findPacks({ dirs: [root] }).map((p) => p.name)).toEqual(['library', 'branches']);
+    expect(findPacks({ dirs: [join(root, 'other')] }).map((p) => p.name)).toEqual(['branches']);
+    expect(findPacks({ dirs: [join(root, 'library'), join(root, 'other')], names: ['branches'] }).map((p) => p.dir)).toEqual([join(root, 'other')]);
+  });
+
+  it('refuses a pack that is not there, and says what is', () => {
+    expect(problemsOf(() => load({ library: LIBRARY }, ['libary']))[0]!.message).toMatch(/no pack "libary".*library/);
+  });
+
+  it('refuses two packs with one name, and two with one namespace', () => {
+    expect(problemsOf(() => load({ a: LIBRARY, b: LIBRARY }))[0]!.message).toMatch(/"library"/);
+    const twin = changed(LIBRARY, 'pack.yaml', 'name: library', 'name: twin');
+    expect(problemsOf(() => load({ a: LIBRARY, b: { 'pack.yaml': twin['pack.yaml']!.split('schema:')[0]! } }))[0]!.message).toMatch(/example\.library/);
+  });
+
+  it('passes over hidden folders, where a volume may keep a second copy', () => {
+    expect(findPacks({ dirs: [onDisk({ library: LIBRARY, '..data': LIBRARY })] })).toHaveLength(1);
+  });
+
+  it('refuses a folder that is not there, or has no packs', () => {
+    expect(problemsOf(() => findPacks({ dirs: ['/nowhere/at/all'] }))[0]!.message).toMatch(/not there/);
+    expect(problemsOf(() => findPacks({ dirs: [onDisk({ notes: { 'README.md': 'x' } })] }))[0]!.message).toMatch(/no packs/);
+  });
+
+  it('does not take a folder called pack.yaml for a pack', () => {
+    expect(findPacks({ dirs: [onDisk({ library: LIBRARY, odd: { 'pack.yaml/x.txt': '' } })] })).toHaveLength(1);
+  });
+
+  it('refuses a file in place of a folder, and says of an unreadable pack.yaml what is wrong with it', () => {
+    const root = onDisk({ library: LIBRARY, broken: { 'pack.yaml': 'format: 1\nname: broken\ndescription: *missing\n' } });
+    expect(problemsOf(() => findPacks({ dirs: [join(root, 'library/pack.yaml')] }))[0]!.message).toMatch(/not a folder/);
+    expect(problemsOf(() => compilePacks(findPacks({ dirs: [join(root, 'broken')] })))[0]!.message).toMatch(/alias/i);
+  });
+
+  it('does not let an old pack that nobody asked for stop the others', () => {
+    const old = { 'pack.yaml': 'name: old\nversion: 1.0.0\nnamespace: old\n' };
+    expect(load({ library: LIBRARY, old }, ['library']).packs.map((p) => p.name)).toEqual(['library']);
+    expect(problemsOf(() => load({ library: LIBRARY, old }))[0]!.message).toMatch(/v0\.4/);
+  });
+});

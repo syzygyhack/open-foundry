@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadDomainPacks } from '../schema-loader.js';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 import { generateOpenApiSpec } from '../rest/openapi.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -9,7 +9,7 @@ const DOMAIN_PACKS_DIR = resolve(__dirname, '..', '..', '..', '..', 'domain-pack
 
 describe('generateOpenApiSpec', () => {
   it('generates a valid OpenAPI 3.0.3 document from nhs-acute schema', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateOpenApiSpec(parsed);
 
     expect(spec['openapi']).toBe('3.0.3');
@@ -48,13 +48,13 @@ describe('generateOpenApiSpec', () => {
   it('stamps the supplied platform version into info.version (served-spec contract)', async () => {
     // server.ts passes readPlatformVersion() so the served /openapi.json reports
     // the real release version, not the generator default. Guards commit 3c7e602.
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateOpenApiSpec(parsed, '0.2.0');
     expect((spec['info'] as Record<string, unknown>)['version']).toBe('0.2.0');
   });
 
   it('includes component schemas for all object types and enums', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateOpenApiSpec(parsed);
 
     const components = spec['components'] as Record<string, unknown>;
@@ -73,7 +73,7 @@ describe('generateOpenApiSpec', () => {
   });
 
   it('includes security scheme and auth responses', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateOpenApiSpec(parsed);
 
     const components = spec['components'] as Record<string, unknown>;
@@ -88,7 +88,7 @@ describe('generateOpenApiSpec', () => {
   });
 
   it('generates action input schema with required params', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateOpenApiSpec(parsed);
 
     const paths = spec['paths'] as Record<string, unknown>;
@@ -104,7 +104,7 @@ describe('generateOpenApiSpec', () => {
   });
 
   it('generates filter parameters for object list routes', async () => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, ['core', 'nhs-acute']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: ['core', 'nhs-acute'] }));
     const spec = generateOpenApiSpec(parsed);
 
     const paths = spec['paths'] as Record<string, unknown>;

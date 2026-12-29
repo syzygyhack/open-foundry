@@ -2,8 +2,6 @@
 #
 # Per MVP Section 4.1 / 4.2: shared enums for the nhs.acute namespace.
 
-extend schema @namespace(name: "nhs.acute", version: "0.2.0")
-
 enum PatientStatus {
   ACTIVE
   DISCHARGED

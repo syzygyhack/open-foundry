@@ -1,4 +1,5 @@
 # pack.yaml
+format: 1
 name: nhs-acute
 version: 0.2.0
 description: "NHS acute healthcare domain pack — pilot slice"
@@ -14,15 +15,6 @@ dependencies:
 capabilities:
   - fhir
   - cdm
-
-provides:
-  objectTypes: 7
-  linkTypes: 6
-  actionTypes: 5
-  functions: 0
-  connectors: 1
-  widgets: 0
-  qualityRules: 0
 
 schema:
   - schema/enums.odl
@@ -48,3 +40,6 @@ connectors:
 
 permissions:
   - permissions/nhs-roles.fga
+
+fieldPermissions:
+  - permissions/field-permissions.yaml

@@ -133,7 +133,7 @@ silently diverge from the persisted schema. Recovery options:
 
 ### Boot seeds land in the `system` tenant unless you set `SEED_TENANT`
 
-Domain-pack boot seeds (`seed:` entries in `pack.yaml`) are written under the
+Domain-pack boot seeds (`seeds:` entries in `pack.yaml`) are written under the
 tenant in `SEED_TENANT`, which defaults to **`system`** — deliberately isolated
 from ordinary request tenants. Every object is created and persisted correctly,
 but because reads are tenant-scoped, an API query running under a different
@@ -515,7 +515,7 @@ To load domain packs from outside the monorepo:
 
 3. Restart the api-gateway: `docker compose up -d --build api-gateway`
 
-The host path is mounted read-only at `/external-packs` inside the container. The schema loader scans it for `pack.yaml` files using the same discovery logic as the primary `domain-packs/` directory.
+The host path is mounted read-only at `/external-packs` inside the container. The gateway looks there for packs as it does in the primary `domain-packs/` directory. If it finds none, or anything in a pack is wrong, it lists the problems and exits; `odl validate` gives the same list ([checking a pack](../docs/external-domain-packs.md#checking-a-pack)).
 
 ### Capability-gated facades (FHIR / CDM)
 

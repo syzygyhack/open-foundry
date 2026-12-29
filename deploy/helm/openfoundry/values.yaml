@@ -69,7 +69,7 @@ domainPacks:
 
 # -- External domain packs (loaded from volumes mounted into the api-gateway pod)
 # Each source defines a volume + mount that makes a pack directory available.
-# The schema loader scans each mountPath for pack.yaml files.
+# The gateway looks for packs in each mountPath, and does not start if there are none.
 #
 # Supported volume types: configMap, persistentVolumeClaim, emptyDir
 # emptyDir requires a git-sync init container to populate it — see docs/external-domain-packs.md.

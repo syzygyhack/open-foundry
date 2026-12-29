@@ -4,8 +4,8 @@ import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import { EngineEventEmitter, InMemoryEventBus, LinkManager, ObjectManager } from '@openfoundry/engine';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { toOntologySchema } from '../schema-loader.js';
-import type { SeedManifest } from '../schema-loader.js';
+import { toOntologySchema } from '../storage-schema.js';
+import type { SeedManifest } from '@openfoundry/packs';
 import { applySeeds, findLink } from '../seeds.js';
 
 const ctx = { tenantId: 't', actorId: 'boot' };

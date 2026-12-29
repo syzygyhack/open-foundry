@@ -11,7 +11,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { generateGraphQLSchema } from '@openfoundry/odl';
-import { loadDomainPacks } from '../schema-loader.js';
+import { loadPacks } from '../packs.js';
 
 async function main(): Promise<void> {
   const output = process.argv[2];
@@ -20,7 +20,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const { parsed } = await loadDomainPacks();
+  const { schema: parsed } = loadPacks();
   const sdl = generateGraphQLSchema(parsed);
 
   mkdirSync(dirname(resolve(output)), { recursive: true });

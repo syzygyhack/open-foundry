@@ -9,13 +9,11 @@
 import { Command } from 'commander';
 import { readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parseOdl } from '../parser/index.js';
-import { validateSchema } from '../validator/index.js';
-import { generateGraphQLSchema } from '../codegen/index.js';
-import { generateOpenFGASchema } from '../codegen/openfga.js';
-import { diff, classify, reverseDiff } from '../diff/index.js';
-import { InMemorySchemaRegistry } from '../registry/index.js';
-import type { MigrationPlan } from '../registry/types.js';
+import {
+  InMemorySchemaRegistry, classify, diff, generateGraphQLSchema, generateOpenFGASchema, parseOdl, reverseDiff, validateSchema,
+} from '@openfoundry/odl';
+import type { MigrationPlan, SchemaChange } from '@openfoundry/odl';
+import { PackError, compilePacks, findPacks } from './index.js';
 
 // ─── Helpers ───
 
@@ -53,37 +51,15 @@ program
 // ─── validate ───
 
 program
-  .command('validate <path>')
-  .description('Parse and validate ODL files. Exit 0 on success, 1 on error.')
-  .action((filePath: string) => {
+  .command('validate <paths...>')
+  .description('Check packs exactly as the gateway does. Each path is a pack or a folder of packs; name those that a pack depends on as well.')
+  .action((paths: string[]) => {
     try {
-      const source = readOdlSource(filePath);
-      const schema = parseOdl(source);
-      const result = validateSchema(schema);
-
-      for (const warning of result.warnings) {
-        process.stderr.write(`WARNING [${warning.code}]: ${warning.message}\n`);
-      }
-
-      for (const error of result.errors) {
-        process.stderr.write(`ERROR [${error.code}]: ${error.message}\n`);
-      }
-
-      if (!result.valid) {
-        process.stderr.write(
-          `\nValidation failed: ${result.errors.length} error(s), ${result.warnings.length} warning(s)\n`,
-        );
-        process.exitCode = 1;
-        return;
-      }
-
-      process.stdout.write(
-        `Validation passed (${result.warnings.length} warning(s))\n`,
-      );
+      const { packs } = compilePacks(findPacks({ dirs: paths }));
+      process.stdout.write(`${packs.map((p) => `${p.name} ${p.version}`).join(', ')}: nothing wrong.\n`);
     } catch (err) {
-      process.stderr.write(
-        `ERROR: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
+      if (!(err instanceof PackError)) throw err;
+      process.stderr.write(`${err.message}\n`);
       process.exitCode = 1;
     }
   });
@@ -319,8 +295,6 @@ program
   });
 
 // ─── Change formatting ───
-
-import type { SchemaChange } from '../diff/types.js';
 
 function formatChange(change: SchemaChange): string {
   switch (change.kind) {

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { generateOpenFGASchema, mergeOpenFGAOverrides, actionPermissionRelation } from '@openfoundry/odl';
 import { fgaDslToJson } from '../server.js';
 import type { FgaTypeDef } from '../server.js';
-import { loadDomainPacks } from '../schema-loader.js';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DOMAIN_PACKS_DIR = resolve(__dirname, '..', '..', '..', '..', 'domain-packs');
@@ -93,7 +93,7 @@ type resource
 
 describe('merged FGA model is OpenFGA-valid (production push guard)', () => {
   async function mergedModelTypes(packs: string[]) {
-    const { parsed, permissionOverrides } = await loadDomainPacks(DOMAIN_PACKS_DIR, packs);
+    const { schema: parsed, permissionRules: permissionOverrides } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: packs }));
     const dsl = permissionOverrides.length > 0
       ? mergeOpenFGAOverrides(generateOpenFGASchema(parsed), permissionOverrides)
       : generateOpenFGASchema(parsed);
@@ -136,8 +136,8 @@ describe('action permission relations are declared by the merged model', () => {
     ['aml', ['core', 'aml']],
     ['supply-chain', ['core', 'supply-chain']],
   ])('%s: every action relation exists on its target type', async (_name, packs) => {
-    const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR, packs as string[]);
-    const { permissionOverrides } = await loadDomainPacks(DOMAIN_PACKS_DIR, packs as string[]);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: packs as string[] }));
+    const { permissionRules: permissionOverrides } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR], names: packs as string[] }));
     const dsl = permissionOverrides.length > 0
       ? mergeOpenFGAOverrides(generateOpenFGASchema(parsed), permissionOverrides)
       : generateOpenFGASchema(parsed);

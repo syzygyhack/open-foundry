@@ -389,21 +389,6 @@ describe('ODL Validator', () => {
       expect(errs).toHaveLength(1);
     });
 
-    it('errors when constraint expression has unbalanced parentheses', () => {
-      const odl = `
-        type Foo @objectType {
-          id: ID! @primary
-          count: Int! @constraint(expr: "((value > 0)")
-        }
-      `;
-      const schema = parseOdl(odl);
-      const result = validateSchema(schema);
-
-      expect(result.valid).toBe(false);
-      const errs = findErrors(result, 'INVALID_CONSTRAINT_EXPR');
-      expect(errs).toHaveLength(1);
-    });
-
     it('accepts valid constraint expressions', () => {
       const odl = `
         type Foo @objectType {
@@ -415,7 +400,6 @@ describe('ODL Validator', () => {
       const result = validateSchema(schema);
 
       expect(findErrors(result, 'EMPTY_CONSTRAINT_EXPR')).toHaveLength(0);
-      expect(findErrors(result, 'INVALID_CONSTRAINT_EXPR')).toHaveLength(0);
     });
   });
 

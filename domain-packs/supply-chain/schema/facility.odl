@@ -1,7 +1,5 @@
 # Supply Chain Domain Pack — Facility ObjectType
 
-extend schema @namespace(name: "supply.chain", version: "0.1.0")
-
 type Facility @objectType {
   id: ID! @primary
   name: String! @indexed @searchable(weight: 2.0)

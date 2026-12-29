@@ -21,7 +21,7 @@ import { OpenFoundryError } from '@openfoundry/spi';
 import { createOpenFoundryError, wrapError } from '../graphql/errors.js';
 import { wrapErrorToRest } from '../rest/errors.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
-import { toOntologySchema } from '../schema-loader.js';
+import { toOntologySchema } from '../storage-schema.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 
 const rctx = { tenantId: 't1', actorId: 'alice', traceId: 'trace-1' };

@@ -3,8 +3,6 @@
 # Ships with every installation. Provides base interfaces, value types,
 # and custom scalars per Open Foundry spec Section 10.3.
 
-extend schema @namespace(name: "openfoundry.core", version: "1.0.0")
-
 # ─── Custom Scalars ───────────────────────────────────────────────────
 
 scalar Date

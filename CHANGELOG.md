@@ -30,6 +30,33 @@ are called out under **Breaking changes**.
   refused most of these. If a manifest of yours reads `params.x`, its action type
   must declare `x`. `RegisterPatient` now declares `family` and `given`, which it
   read without declaring them.
+- **Packs have a stricter format, and packs for v0.4 do not load as they are.** What
+  used to be ignored, skipped or only logged now stops the gateway from starting,
+  before it has written anything, with a list of every problem and its file and
+  line. `odl validate` gives the same list. To move a pack over:
+  - In `pack.yaml`, add `format: 1`, rename `seed` to `seeds`, list
+    `field-permissions.yaml` under `fieldPermissions`, and remove `provides`.
+    `version` and `namespace` are now required, and a dependency is written
+    `">=1.2.3"`.
+  - Remove `extend schema @namespace(...)` from the ODL files.
+  - Give every link type its `cardinality`, and every type one of `@objectType`,
+    `@linkType` and `@actionType`.
+  - Remove what has no effect: `undo` and `retryDelay` in manifests, and in ODL
+    `@default`, `@deprecated`, `@terminology`, `@function`, and directives where
+    they did nothing, such as `@constraint` on a parameter of an action.
+
+  Also refused: keys, directives and arguments that are not known; a primary field
+  that is not `id: ID!`; a `@link` field whose type is not what the link leads to; YAML aliases; a
+  file that is missing, or not listed in `pack.yaml`; a type, action or pack defined
+  twice; a dependency that is not loaded or too old; a pack named in `DOMAIN_PACKS`
+  that is not there; and permissions, field permissions or seeds for types or fields
+  that do not exist. A pack that uses the types of another must depend on it, and
+  only the pack that defines a type may give it permissions.
+- **Some names are refused in packs:** names that are not in `PascalCase` or
+  `camelCase`, names of the platform such as `User` or `ObjectSet`, names that end like
+  generated types (`Filter`, `Connection`, `Input` and others), and two names that
+  become one in the API or the database, such as `Bed` and `Beds`, or `LabTest` and
+  `Labtest`.
 - **The CEL evaluator service is gone.** The gateway evaluates rules itself. Remove
   the `cel-evaluator` container, and `CEL_EVALUATOR_URL`, `CEL_PORT` and, in the
   chart, `celEvaluator` and `celEvaluatorService` from your settings; they do
@@ -56,6 +83,8 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **JSON Schemas for the files of a pack**, in `packages/packs/schemas`, for editors.
+  They are what the gateway itself checks with.
 - **The specification says what is built.** A note under a heading marks what does
   not exist, or works differently.
 - **Backup and restore for the Compose stack**: `deploy/backup.sh`,
@@ -79,6 +108,15 @@ are called out under **Breaking changes**.
   type has a `@unique` field, that decides which object an earlier start made.
   Before, the second of two patients with one name was not made, and its links
   went to the first.
+- **Permission rules are no longer passed over because of how they are indented.** An
+  indented `type` line in a `.fga` file was ignored, and with it the rules of that
+  type: the type kept the rules that the platform makes by itself. Relations
+  indented by a tab were dropped too. No shipped pack is written that way.
+- **Two `@unique` fields can no longer share one index.** The index of
+  `Visit.doctorCode` and that of `VisitDoctor.code` had the same name, so the second
+  was not made. Only the check before each write was left, which two writes at the
+  same time can both pass. The gateway now refuses such packs. No shipped pack is
+  affected.
 - **A condition that is not a rule no longer counts as none.** With
   `condition: false`, without quotes, or an empty one, an effect was always
   applied: a `recordConsent` recorded consent. So was `decision: DENIED`, which

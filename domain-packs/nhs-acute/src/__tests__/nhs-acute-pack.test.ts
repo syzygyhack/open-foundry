@@ -38,8 +38,7 @@ function findDirective<K extends FieldDirective['kind']>(
 }
 
 // ─── Load all ODL files as combined source ───
-// The ODL parser works on a single source string. We concatenate all schema
-// files but keep only one namespace directive (the first one).
+// The ODL parser works on a single source string.
 
 const ODL_FILES = [
   'enums.odl',
@@ -55,13 +54,7 @@ const ODL_FILES = [
 ];
 
 function buildCombinedSource(): string {
-  const sources = ODL_FILES.map(f => readOdl(f));
-  // Only keep the first namespace directive; strip from subsequent files
-  const first = sources[0]!;
-  const rest = sources.slice(1).map(s =>
-    s.replace(/^extend schema @namespace\([^)]+\)\s*/m, ''),
-  );
-  return [first, ...rest].join('\n\n');
+  return ODL_FILES.map((f) => readOdl(f)).join('\n\n');
 }
 
 const combinedSource = buildCombinedSource();
@@ -72,14 +65,6 @@ describe('NHS Acute Domain Pack — ODL Schema Parsing', () => {
   let schema: ParsedSchema;
 
   schema = parseOdl(combinedSource);
-
-  describe('namespace', () => {
-    it('declares nhs.acute namespace', () => {
-      expect(schema.namespace).toBeDefined();
-      expect(schema.namespace!.name).toBe('nhs.acute');
-      expect(schema.namespace!.version).toBe('0.2.0');
-    });
-  });
 
   describe('enums', () => {
     it('declares all 7 enums', () => {
@@ -537,18 +522,6 @@ describe('NHS Acute Domain Pack — pack.yaml manifest', () => {
 
     const deps = pack['dependencies'] as Record<string, string>;
     expect(deps['openfoundry.core']).toBe('>=1.0.0');
-  });
-
-  it('declares correct provides counts', () => {
-    const packYamlPath = resolve(PACK_ROOT, 'pack.yaml');
-    const content = readFileSync(packYamlPath, 'utf-8');
-    const pack = parseYaml(content) as Record<string, unknown>;
-
-    const provides = pack['provides'] as Record<string, number>;
-    expect(provides['objectTypes']).toBe(7);
-    expect(provides['linkTypes']).toBe(6);
-    expect(provides['actionTypes']).toBe(5);
-    expect(provides['connectors']).toBe(1);
   });
 
   it('references all schema files', () => {

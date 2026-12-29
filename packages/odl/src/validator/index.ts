@@ -38,24 +38,20 @@ export function validateSchema(schema: ParsedSchema): ValidationResult {
 
   // Build lookup sets for cross-referencing
   const objectTypeNames = new Set(schema.objectTypes.map(t => t.name));
-  const linkTypeNames = new Set(schema.linkTypes.map(t => t.name));
   const linkTypeMap = new Map(schema.linkTypes.map(t => [t.name, t]));
   const enumNames = new Set(schema.enums.map(e => e.name));
   // enumValues available for future use if needed:
   // const enumValues = new Map(schema.enums.map(e => [e.name, new Set(e.values.map(v => v.name))]));
   const interfaceNames = new Set(schema.interfaces.map(i => i.name));
   const scalarNames = new Set(schema.scalars.map(s => s.name));
-  const actionTypeNames = new Set(schema.actionTypes.map(a => a.name));
 
-  // All known type names for field type resolution
+  // What a field can hold. A field with @link leads to objects or links, and is checked there.
   const allTypeNames = new Set([
     ...BUILTIN_SCALARS,
     ...objectTypeNames,
-    ...linkTypeNames,
     ...enumNames,
     ...interfaceNames,
     ...scalarNames,
-    ...actionTypeNames,
   ]);
 
   // ─── Rule 1: Every ObjectType has exactly one @primary field ───
@@ -304,6 +300,18 @@ function validateLinkFields(
       }
     }
 
+    // The field gives what the link leads to, or the links themselves.
+    const target = linkDir.direction === 'INBOUND' ? lt.from : lt.to;
+    if (field.type.name !== target && field.type.name !== lt.name) {
+      errors.push({
+        severity: 'error',
+        code: 'LINK_FIELD_TYPE_MISMATCH',
+        message: `Field "${typeName}.${field.name}" must be of the type "${target}" or "${lt.name}", as its @link says, not "${field.type.name}".`,
+        typeName,
+        fieldName: field.name,
+      });
+    }
+
     // Rule 12: @link(history: true) only on array fields
     if (linkDir.history && !field.type.isList) {
       errors.push({
@@ -388,17 +396,6 @@ function validateConstraintExpr(
       continue;
     }
 
-    // Basic CEL syntax check: balanced parentheses
-    if (!hasBalancedParens(c.expr)) {
-      errors.push({
-        severity: 'error',
-        code: 'INVALID_CONSTRAINT_EXPR',
-        message: `Field "${typeName}.${field.name}" has @constraint with unbalanced parentheses in expression: "${c.expr}".`,
-        typeName,
-        fieldName: field.name,
-      });
-    }
-
     // Warn on potential null access patterns (e.g., "foo.bar" without null check)
     if (/\w+\.\w+/.test(c.expr) && !c.expr.includes('has(') && !c.expr.includes('!= null')) {
       warnings.push({
@@ -410,16 +407,6 @@ function validateConstraintExpr(
       });
     }
   }
-}
-
-function hasBalancedParens(expr: string): boolean {
-  let depth = 0;
-  for (const ch of expr) {
-    if (ch === '(') depth++;
-    if (ch === ')') depth--;
-    if (depth < 0) return false;
-  }
-  return depth === 0;
 }
 
 /** Built-in compute functions available at runtime. */
@@ -500,11 +487,11 @@ function validateFieldTypeRef(
   allTypeNames: Set<string>,
   errors: ValidationIssue[],
 ): void {
-  if (!allTypeNames.has(field.type.name)) {
+  if (!allTypeNames.has(field.type.name) && !hasDirective(field.directives, 'link')) {
     errors.push({
       severity: 'error',
       code: 'UNKNOWN_TYPE_REF',
-      message: `Field "${typeName}.${field.name}" references unknown type "${field.type.name}".`,
+      message: `Field "${typeName}.${field.name}" cannot be of the type "${field.type.name}": it is not a scalar, an enum or an object type.`,
       typeName,
       fieldName: field.name,
     });

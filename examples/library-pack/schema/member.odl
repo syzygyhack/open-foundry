@@ -1,5 +1,3 @@
-extend schema @namespace(name: "example.library", version: "0.1.0")
-
 type Member @objectType {
   id: ID! @primary
   memberNumber: String @unique @indexed

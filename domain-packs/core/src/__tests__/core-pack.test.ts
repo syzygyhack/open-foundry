@@ -29,14 +29,6 @@ describe('Core Domain Pack — ODL Parsing', () => {
 
   schema = parseOdl(coreOdlSource);
 
-  describe('namespace', () => {
-    it('declares openfoundry.core namespace', () => {
-      expect(schema.namespace).toBeDefined();
-      expect(schema.namespace!.name).toBe('openfoundry.core');
-      expect(schema.namespace!.version).toBe('1.0.0');
-    });
-  });
-
   describe('custom scalars', () => {
     it('declares all 6 ODL spec scalars', () => {
       const scalarNames = schema.scalars.map(s => s.name).sort();

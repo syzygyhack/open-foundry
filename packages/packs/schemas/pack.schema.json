@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pack.schema.json",
+  "title": "pack.yaml",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "name",
+    "version",
+    "namespace"
+  ],
+  "properties": {
+    "format": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "description": "must be lower-case words joined by hyphens, such as nhs-acute"
+    },
+    "version": {
+      "$ref": "#/$defs/version"
+    },
+    "namespace": {
+      "$ref": "#/$defs/namespace"
+    },
+    "description": {
+      "type": "string"
+    },
+    "dependencies": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/namespace"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^>=(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+        "description": "must be the lowest version that will do, such as \">=1.2.3\""
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "fhir",
+          "cdm"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "schema": {
+      "description": "ODL files",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/path",
+        "type": "string",
+        "pattern": "\\.odl$",
+        "description": "must be an .odl file"
+      },
+      "uniqueItems": true
+    },
+    "actions": {
+      "description": "Action manifests",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/path",
+        "type": "string",
+        "pattern": "\\.ya?ml$",
+        "description": "must be an .yaml file"
+      },
+      "uniqueItems": true
+    },
+    "permissions": {
+      "description": "Permission rules",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/path",
+        "type": "string",
+        "pattern": "\\.fga$",
+        "description": "must be an .fga file"
+      },
+      "uniqueItems": true
+    },
+    "fieldPermissions": {
+      "description": "Field permissions",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/path",
+        "type": "string",
+        "pattern": "\\.ya?ml$",
+        "description": "must be an .yaml file"
+      },
+      "uniqueItems": true
+    },
+    "seeds": {
+      "description": "Seed data",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/path",
+        "type": "string",
+        "pattern": "\\.ya?ml$",
+        "description": "must be an .yaml file"
+      },
+      "uniqueItems": true
+    },
+    "connectors": {
+      "description": "Connectors (preview)",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/path",
+        "type": "string",
+        "pattern": "\\.ya?ml$",
+        "description": "must be an .yaml file"
+      },
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "path": {
+      "type": "string",
+      "pattern": "^(?!/)(?!(.*/)?\\.{1,2}(/|$))(?!.*//)[^\\\\]+$",
+      "description": "must be a path inside the pack, with forward slashes"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$",
+      "description": "must be a version such as 1.2.3"
+    },
+    "namespace": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)*$",
+      "description": "must be lower-case words joined by dots, such as nhs.acute"
+    }
+  }
+}

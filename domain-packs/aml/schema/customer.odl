@@ -3,8 +3,6 @@
 # KYC-checked entity (individual or organization).
 # Risk level drives monitoring thresholds and alert escalation.
 
-extend schema @namespace(name: "aml", version: "0.1.0")
-
 type Customer @objectType {
   id: ID! @primary
   externalId: String! @unique @indexed @immutable

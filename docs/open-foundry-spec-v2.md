@@ -91,7 +91,7 @@ ODL adds the following semantic concepts on top of GraphQL SDL via directives.
 
 #### 2.1.1 Object Types
 
-> **Partly built.** The gateway does not check at start that a type has exactly one `@primary` field; `odl validate` does. IDs come from a clock and a counter, not UUIDv7.
+> **Partly built.** IDs come from a clock and a counter, not UUIDv7.
 
 An ObjectType models a real-world entity or event. It is declared as a standard GraphQL `type` with the `@objectType` directive.
 
@@ -229,7 +229,7 @@ Action behaviour (preconditions, effects, side-effects) is defined in a companio
 
 #### 2.1.5 Functions
 
-> **Not built.** Do not use `@function`: the type becomes an ordinary object type.
+> **Not built.** A pack with `@function` is refused.
 
 Functions are named computations over the ontology. They are declared with `@function` and implemented in code (TypeScript or Python).
 
@@ -315,7 +315,7 @@ type Diagnosis @objectType {
 
 ### 2.3 Directives Reference
 
-> **Partly built.** Without effect: `@function`, `@readonly`, `@deprecated`, `@terminology`. `@computed` fields are never filled in. `@sensitive` only changes the generated TypeScript types. `@default` lifts the check that a required field is given, but the value is not filled in, and PostgreSQL then refuses the object.
+> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@default`, `@terminology`. `@readonly` has no effect yet. `@computed` fields are never filled in. `@sensitive` only changes the generated TypeScript types. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
 
 | Directive | Applies To | Description |
 |-----------|-----------|-------------|
@@ -437,20 +437,17 @@ Behaviour:
 
 ### 2.4 Namespaces
 
-> **Partly built.** Types of all loaded packs share one set of names. If two packs define the same object type, the first is used; for an action's manifest, the last.
+> **Partly built.** Types of all loaded packs share one set of names: packs that define the same name are refused. A namespace identifies a pack to those that depend on it.
 
-Schemas are organised into namespaces to avoid collisions across Domain Packs and instances.
+Every Domain Pack has a namespace. It is given in `pack.yaml`, with the version.
 
-```graphql
-# schema: nhs.acute
-# version: 1.4.0
-# depends: openfoundry.core >= 1.0.0
-
-extend schema @namespace(name: "nhs.acute", version: "1.4.0")
-
-type Patient @objectType {
-  # ...
-}
+```yaml
+format: 1
+name: nhs-acute
+version: 1.4.0
+namespace: nhs.acute
+dependencies:
+  openfoundry.core: ">=1.0.0"
 ```
 
 Namespaces are dot-separated. The `openfoundry.core` namespace is always available and provides base interfaces (`Identifiable`, `Auditable`, `Locatable`, `Temporal`).
@@ -2809,7 +2806,7 @@ Conflict resolution requirements:
 
 ### 10.1 Structure
 
-> **Partly built.** Loaded: `schema`, `actions`, `permissions`, `seed`, and `connectors` (logged only). Not `functions`, `consent`, `quality`, `webhooks` or `apps`.
+> **Partly built.** Loaded: `schema`, `actions`, `permissions`, `fieldPermissions`, `seeds`, and `connectors` (logged only). Not `functions`, `consent`, `quality`, `webhooks` or `apps`.
 
 A Domain Pack is a distributable bundle containing:
 
@@ -2851,10 +2848,11 @@ nhs-acute/
 
 ### 10.2 Pack Manifest
 
-> **Partly built.** `provides`, `fhir` and `terminology` are ignored. An unmet dependency is only a warning.
+> **Partly built.** `fhir` and `terminology` do not exist, and a pack with them is refused, as with any key that is not known. The JSON Schemas in `packages/packs/schemas` say what a pack may contain.
 
 ```yaml
 # pack.yaml
+format: 1
 name: nhs-acute
 version: 1.0.0
 description: "NHS acute healthcare domain pack for Open Foundry"
@@ -2872,15 +2870,6 @@ dependencies:
 capabilities:
   - fhir
   - cdm
-
-provides:
-  objectTypes: 14
-  linkTypes: 12
-  actionTypes: 8
-  functions: 5
-  connectors: 3
-  widgets: 6
-  qualityRules: 12
 
 fhir:
   profiles:
@@ -3279,7 +3268,7 @@ Degraded mode requirements:
 
 ## Appendix C: Directive Quick Reference
 
-> **Partly built.** All are parsed, but not all have an effect (2.3).
+> **Partly built.** Not all of them exist (2.3).
 
 | Directive | Target | Signature |
 |-----------|--------|-----------|
@@ -3301,7 +3290,6 @@ Degraded mode requirements:
 | `@sensitive` | field | `@sensitive` |
 | `@terminology` | field | `@terminology(system: String!)` |
 | `@searchable` | field | `@searchable(weight: Float, analyzer: String)` |
-| `@namespace` | schema | `@namespace(name: String!, version: String!)` |
 
 ## Appendix D: Directory Structure
 

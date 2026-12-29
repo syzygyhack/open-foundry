@@ -14,7 +14,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as gqlParse } from 'graphql';
-import { loadDomainPacks } from '../schema-loader.js';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 import { generateOpenApiSpec } from '../rest/openapi.js';
 import { generateAsyncApiSpec } from '../spec/asyncapi-generator.js';
 import { generateGraphQLSchema } from '@openfoundry/odl';
@@ -31,7 +31,7 @@ let asyncapi: Record<string, unknown>;
 let sdl: string;
 
 beforeAll(async () => {
-  const { parsed } = await loadDomainPacks(DOMAIN_PACKS_DIR);
+  const { schema: parsed } = compilePacks(findPacks({ dirs: [DOMAIN_PACKS_DIR] }));
   schema = parsed;
   openapi = generateOpenApiSpec(parsed);
   asyncapi = generateAsyncApiSpec(parsed);

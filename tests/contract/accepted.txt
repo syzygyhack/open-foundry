@@ -4,3 +4,7 @@
 setting of api: CEL_EVALUATOR_URL removed
 chart.celEvaluator removed
 chart.celEvaluatorService removed
+pack aml of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
+pack core of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
+pack nhs-acute of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
+pack supply-chain of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".

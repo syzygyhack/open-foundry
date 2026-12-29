@@ -21,7 +21,8 @@ import { createFhirRouter } from '../fhir/index.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
-import { loadDomainPacks, toOntologySchema } from '../schema-loader.js';
+import { compilePacks, findPacks } from '@openfoundry/packs';
+import { toOntologySchema } from '../storage-schema.js';
 
 const T1 = { tenantId: 't1', actorId: 'u' };
 const user = { id: 'u', name: '', email: '', roles: ['clinician'], groups: [], tenantId: 't1' };
@@ -63,16 +64,16 @@ function setup(schema: ParsedSchema, spiSchema: OntologySchema, manifests: Map<s
 }
 
 describe('consent on the NHS pack', () => {
-  let packs: Awaited<ReturnType<typeof loadDomainPacks>>;
+  let packs: ReturnType<typeof compilePacks>;
   let env: ReturnType<typeof setup>;
   let yes: string, no: string, ward: string, recordYes: string, recordNo: string;
 
   beforeAll(async () => {
-    packs = await loadDomainPacks(resolve(import.meta.dirname, '../../../../domain-packs'), ['core', 'nhs-acute']);
+    packs = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')], names: ['core', 'nhs-acute'] }));
   });
 
   beforeEach(async () => {
-    env = setup(packs.parsed, packs.spiSchema, new Map());
+    env = setup(packs.schema, toOntologySchema(packs.schema), new Map());
     await env.applySchema();
     const patient = (nhsNumber: string, name: string) =>
       env.create('Patient', { nhsNumber, name, dateOfBirth: '1950-01-01', status: 'ACTIVE' });

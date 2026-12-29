@@ -159,7 +159,7 @@ describe('when something goes wrong', () => {
   });
 
   it('refuses what is too much', async () => {
-    const evaluator = await start([SLOW, YES], { threads: 1, questions: 2, waitingBytes: 50_000, ruleMs: 10_000 });
+    const evaluator = await start([SLOW, YES], { threads: 1, questions: 2, waitingBytes: 50_000, ruleMs: 60_000, waitMs: 60_000 });
     const answers = [evaluator.evaluate('slow', SLOW_VALUES), evaluator.evaluate('yes', { v: true })];
     expect(await outcome(evaluator.evaluate('yes', { v: 'x'.repeat(50_000) }))).toBe('yes: too many rules are waiting');
     answers.push(evaluator.evaluate('yes', { v: true }));

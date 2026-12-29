@@ -1,3 +1,4 @@
+format: 1
 name: test-external
 version: 0.1.0
 namespace: test.external
@@ -19,5 +20,5 @@ connectors:
 permissions:
   - permissions/widget-roles.fga
 
-seed:
-  - seed/bootstrap.yaml
+seeds:
+  - seeds/bootstrap.yaml

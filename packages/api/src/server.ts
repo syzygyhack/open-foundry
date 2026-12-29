@@ -41,7 +41,7 @@ import {
   InMemoryObjectSetStore,
   ObjectSetManager,
 } from '@openfoundry/engine';
-import { ActionExecutor, packRules, SideEffectExecutor } from '@openfoundry/actions';
+import { ActionExecutor, SideEffectExecutor } from '@openfoundry/actions';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import type { SecurityLayer, ActionEventPublisher, EventBus as SideEffectEventBus, HttpClient as SideEffectHttpClient, LinkTupleMap } from '@openfoundry/actions';
 import { AuthorizationService, OidcAuthenticator, AuditWriter, MemoryAuditStore, ConsentService, MemoryConsentStore } from '@openfoundry/security';
@@ -69,7 +69,8 @@ import {
   extractUser,
   REQUIRED_PROD_VARS,
 } from './config.js';
-import { loadDomainPacks } from './schema-loader.js';
+import { isExternal, loadPacks } from './packs.js';
+import { toOntologySchema } from './storage-schema.js';
 import { generateOpenFGASchema, mergeOpenFGAOverrides, InMemorySchemaRegistry } from '@openfoundry/odl';
 import type { SchemaRegistry } from '@openfoundry/odl';
 import { recordSchemaVersion } from './schema-registry-boot.js';
@@ -179,9 +180,9 @@ async function main(): Promise<void> {
   // ([{"name":"nhs-acute","version":"0.2.0"}]). Handle both formats.
   const packNames = parseDomainPacksEnv(process.env['DOMAIN_PACKS']);
   const {
-    parsed: schema, spiSchema, packs, packInfos, manifestRegistry,
-    fieldPermissions, permissionOverrides, connectorManifests, seedManifests,
-  } = await loadDomainPacks(undefined, packNames);
+    schema, packs, manifests: manifestRegistry, rules: allRules,
+    fieldPermissions, permissionRules: permissionOverrides, connectors: connectorManifests, seeds: seedManifests,
+  } = loadPacks(packNames);
   logger.info(
     `Schema: loaded ${packs.length} domain pack(s) — ` +
     `${schema.objectTypes.length} object types, ` +
@@ -205,14 +206,11 @@ async function main(): Promise<void> {
 
   // ── Rules ──
   // Compiled before anything is written: packs with a rule that cannot be used do not start.
-  const rules = await RuleEvaluator.start(
-    packRules(schema, schema.actionTypes.map((a) => manifestRegistry.get(a.name)!)),
-    { log: (message) => logger.warn(message) },
-  );
+  const rules = await RuleEvaluator.start(allRules, { log: (message) => logger.warn(message) });
 
   // Apply schema to storage (creates tables/indexes in Postgres, registers types in memory)
   const bootCtx: RequestContext = { tenantId: 'system', actorId: 'boot' };
-  await storage.applySchema(bootCtx, spiSchema);
+  await storage.applySchema(bootCtx, toOntologySchema(schema));
 
   // Tenant for bootstrap seed data. Defaults to 'system' (isolated from ordinary
   // request tenants); set SEED_TENANT to the request tenant (e.g. 'default') when
@@ -255,15 +253,15 @@ async function main(): Promise<void> {
   // ── Register loaded packs in _domain_packs table (Postgres only) ──
   if (storage instanceof PostgresStorageProvider) {
     try {
-      for (const info of packInfos) {
+      for (const pack of packs) {
         await storage.pool.query(
           `INSERT INTO _domain_packs (name, version, namespace)
            VALUES ($1, $2, $3)
            ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, loaded_at = NOW()`,
-          [info.manifest.name, info.manifest.version, info.manifest.namespace],
+          [pack.name, pack.version, pack.namespace],
         );
       }
-      logger.info(`Domain packs: registered ${packInfos.length} pack(s) in _domain_packs`);
+      logger.info(`Domain packs: registered ${packs.length} pack(s) in _domain_packs`);
     } catch (err) {
       // Non-fatal: table may not exist yet (init-services.sh creates it)
       logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Domain packs: failed to register in _domain_packs (table may not exist yet)');
@@ -863,9 +861,9 @@ async function main(): Promise<void> {
 
   // ── Admin endpoints ──
   // Register Prometheus gauges for loaded packs
-  for (const info of packInfos) {
+  for (const pack of packs) {
     packLoaded.set(
-      { name: info.manifest.name, version: info.manifest.version, origin: info.external ? 'external' : 'primary' },
+      { name: pack.name, version: pack.version, origin: isExternal(pack) ? 'external' : 'primary' },
       1,
     );
   }
@@ -873,17 +871,17 @@ async function main(): Promise<void> {
   // GET /admin/packs — introspection of loaded domain packs
   app.get('/admin/packs', (_req, res) => {
     res.json({
-      packs: packInfos.map(info => ({
-        name: info.manifest.name,
-        version: info.manifest.version,
-        namespace: info.manifest.namespace,
-        description: info.manifest.description ?? null,
-        external: info.external,
-        objectTypes: info.typeCounts.objectTypes,
-        linkTypes: info.typeCounts.linkTypes,
-        actionTypes: info.typeCounts.actionTypes,
-        connectors: connectorManifests.filter(c => c.packName === info.manifest.name).length,
-        permissions: (info.manifest.permissions ?? []).filter(f => f.endsWith('.fga')).length,
+      packs: packs.map(pack => ({
+        name: pack.name,
+        version: pack.version,
+        namespace: pack.namespace,
+        description: pack.description ?? null,
+        external: isExternal(pack),
+        objectTypes: pack.types.objectTypes,
+        linkTypes: pack.types.linkTypes,
+        actionTypes: pack.types.actionTypes,
+        connectors: pack.connectors?.length ?? 0,
+        permissions: pack.permissions?.length ?? 0,
       })),
       totals: {
         objectTypes: schema.objectTypes.length,

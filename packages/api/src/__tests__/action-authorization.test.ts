@@ -9,7 +9,7 @@ import { parseOdl } from '@openfoundry/odl';
 import { AuthorizationService } from '@openfoundry/security';
 import type { OpenFgaClientInterface } from '@openfoundry/security';
 import { createSecurityLayer, deriveActionAuthzMappings } from '../config.js';
-import { loadDomainPacks } from '../schema-loader.js';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 
 const PACKS = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'domain-packs');
 const ctx = { tenantId: 't1', actorId: 'u1' };
@@ -29,7 +29,7 @@ function layer(schema: Parameters<typeof deriveActionAuthzMappings>[0], grants: 
 
 describe('authorization of the objects passed to an action', () => {
   it('refuses SubmitReport on a case the caller cannot view', async () => {
-    const { parsed } = await loadDomainPacks(PACKS, ['aml']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [PACKS], names: ['aml'] }));
     const params = { sar: 's1', investigationCase: 'c1' };
 
     const without = layer(parsed, ['can_submit suspicious_activity_report:s1']);
@@ -43,7 +43,7 @@ describe('authorization of the objects passed to an action', () => {
   });
 
   it('still needs the action\'s own permission on the first object', async () => {
-    const { parsed } = await loadDomainPacks(PACKS, ['aml']);
+    const { schema: parsed } = compilePacks(findPacks({ dirs: [PACKS], names: ['aml'] }));
     const { security } = layer(parsed, ['viewer suspicious_activity_report:s1', 'viewer case:c1']);
     const r = await security.checkPermission(user, 'SubmitReport', { sar: 's1', investigationCase: 'c1' }, ctx);
     expect(r.allowed).toBe(false);

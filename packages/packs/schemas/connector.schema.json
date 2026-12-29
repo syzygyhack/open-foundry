@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "connector.schema.json",
+  "title": "Connector (preview)",
+  "type": "object",
+  "required": [
+    "connector"
+  ],
+  "properties": {
+    "connector": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

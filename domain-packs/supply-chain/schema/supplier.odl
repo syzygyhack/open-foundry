@@ -1,7 +1,5 @@
 # Supply Chain Domain Pack — Supplier ObjectType
 
-extend schema @namespace(name: "supply.chain", version: "0.1.0")
-
 type Supplier @objectType {
   id: ID! @primary
   name: String! @indexed @searchable(weight: 2.0)

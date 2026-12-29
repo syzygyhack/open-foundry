@@ -1,0 +1,45 @@
+{
+  "name": "@openfoundry/packs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open Foundry pack compiler - reads and checks domain packs",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "odl": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./schemas/*": "./schemas/*"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist coverage"
+  },
+  "files": [
+    "dist",
+    "schemas"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@openfoundry/actions": "workspace:*",
+    "@openfoundry/cel-evaluator": "workspace:*",
+    "@openfoundry/engine": "workspace:*",
+    "@openfoundry/odl": "workspace:*",
+    "ajv": "^8.21.0",
+    "commander": "^15.1.0",
+    "graphql": "^17.1.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.0"
+  }
+}

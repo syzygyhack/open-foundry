@@ -5,8 +5,6 @@
 # graph-based traversal is available when links are populated by the
 # link-sync pipeline.
 
-extend schema @namespace(name: "supply.chain", version: "0.1.0")
-
 type InventoryRecord @objectType {
   id: ID! @primary
   quantity: Int! @constraint(expr: "value >= 0")

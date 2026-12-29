@@ -14,7 +14,7 @@ import { ObjectManager, EngineEventEmitter } from '@openfoundry/engine';
 import { generateRestRoutes } from '../rest/route-generator.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import { generateOpenApiSpec } from '../rest/openapi.js';
-import { toOntologySchema } from '../schema-loader.js';
+import { toOntologySchema } from '../storage-schema.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 
 const rctx = { tenantId: 't1', actorId: 'alice', traceId: 'trace-1' };

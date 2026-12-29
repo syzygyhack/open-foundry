@@ -3,8 +3,6 @@
 # Defines the GraphQL/REST input schema for domain actions.
 # Operational behavior (preconditions, effects, side effects) is in actions/*.yaml.
 
-extend schema @namespace(name: "aml", version: "0.1.0")
-
 type FlagTransaction @actionType {
   transaction: Transaction! @param
   customer: Customer! @param
