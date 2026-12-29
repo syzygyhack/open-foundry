@@ -154,6 +154,11 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **A type may have only an ID,** or an ID and links. Its tables could not be made.
+- **Objects with a `Duration` can be updated.** Copying the old state to the history
+  failed, and the update with it.
+- **Links keep lists in `JSON` fields.** An empty list became `{}`, and others were
+  refused.
 - **A FHIR Encounter starts when the patient was admitted.** `period.start` was the
   time the admission was recorded, which differs if it was entered later or
   imported.

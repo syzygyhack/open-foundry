@@ -20,6 +20,7 @@ import type {
 } from '@openfoundry/spi';
 import { SchemaGuardError, OpenFoundryError, encodeLinkCursor, decodeLinkCursor, assertCursorOrOffset } from '@openfoundry/spi';
 
+import { columnValue } from '../column-value.js';
 import { snakeCase, pgIdent } from '../schema/type-mapping.js';
 import { PgTransaction, resolveQueryable, withTransaction } from '../transactions/index.js';
 import { ageQuery } from '../graph/age-query.js';
@@ -290,7 +291,7 @@ async function insertLink(
   }
   const propEntries = Object.entries(userProps);
   const propCols = propEntries.map(([k]) => pgIdent(snakeCase(k)));
-  const propVals = propEntries.map(([, v]) => v);
+  const propVals = propEntries.map(([, v]) => columnValue(v));
 
   const allCols = [...systemCols, ...propCols];
   const allVals = [...systemVals, ...propVals];
@@ -366,7 +367,7 @@ export async function updateLink(
 
   for (const [key, value] of propEntries) {
     setClauses.push(`${pgIdent(snakeCase(key))} = $${paramIdx}`);
-    params.push(value);
+    params.push(columnValue(value));
     paramIdx++;
   }
 

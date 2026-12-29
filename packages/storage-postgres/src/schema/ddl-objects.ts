@@ -31,13 +31,12 @@ export function generateObjectTableDDL(objectType: ObjectTypeDefinition, schema 
 
   // Main table
   const propertyCols = objectType.properties
-    .map(p => propertyColumn(p))
-    .join(',\n  ');
+    .map(p => `${propertyColumn(p)},\n  `)
+    .join('');
 
   const mainTable = `CREATE TABLE IF NOT EXISTS ${qualifiedTable} (
   ${SYSTEM_COLUMNS.trim()},
-  ${propertyCols},
-  PRIMARY KEY ("_tenant_id", "_id")
+  ${propertyCols}PRIMARY KEY ("_tenant_id", "_id")
 );`;
   statements.push(mainTable);
 
@@ -45,8 +44,7 @@ export function generateObjectTableDDL(objectType: ObjectTypeDefinition, schema 
   const historyTable = `CREATE TABLE IF NOT EXISTS ${pgIdent(schema)}.${pgIdent(tableName + '_history')} (
   "_history_id" BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   ${SYSTEM_COLUMNS.trim()},
-  ${propertyCols},
-  "_history_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  ${propertyCols}"_history_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );`;
   statements.push(historyTable);
 

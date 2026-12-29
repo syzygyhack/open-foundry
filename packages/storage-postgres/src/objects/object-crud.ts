@@ -18,6 +18,7 @@ import type {
   DateTime,
 } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
+import { columnValue } from '../column-value.js';
 import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 
 import { filterToSql } from './filter-to-sql.js';
@@ -140,12 +141,7 @@ export async function createObject(
     const systemVals = [ctx.tenantId, id, type, 1, timestamp, timestamp];
 
     const propCols = propEntries.map(([k]) => pgIdent(snakeCase(k)));
-    // Serialize objects/arrays as JSON strings for JSONB columns —
-    // the pg driver does not auto-serialize non-primitive values.
-    // Dates must pass through for TIMESTAMPTZ columns.
-    const propVals = propEntries.map(([, v]) =>
-      v !== null && typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v,
-    );
+    const propVals = propEntries.map(([, v]) => columnValue(v));
 
     const allCols = [...systemCols, ...propCols];
     const allVals = [...systemVals, ...propVals];
@@ -224,8 +220,7 @@ export async function updateObject(
 
     for (const [key, value] of propEntries) {
       setClauses.push(`${pgIdent(snakeCase(key))} = $${paramIdx}`);
-      // Serialize objects/arrays as JSON strings for JSONB columns
-      params.push(value !== null && typeof value === 'object' && !(value instanceof Date) ? JSON.stringify(value) : value);
+      params.push(columnValue(value));
       paramIdx++;
     }
 
@@ -470,10 +465,7 @@ async function insertHistory(
   // Copy all columns except _history_id (auto-generated)
   const entries = Object.entries(row);
   const cols = entries.map(([k]) => `"${k}"`);
-  // Serialize objects/arrays for JSONB columns (pg driver returns JSONB as JS objects)
-  const vals = entries.map(([, v]) =>
-    v !== null && typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v,
-  );
+  const vals = entries.map(([, v]) => columnValue(v));
   const placeholders = vals.map((_, i) => `$${i + 1}`);
 
   await q.query(
