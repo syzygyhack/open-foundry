@@ -231,6 +231,20 @@ describe('ObjectManager', () => {
       });
     });
 
+    it('does not repeat a value that is wrong, which may have been copied from a hidden field', async () => {
+      const refusal: unknown = await manager.create('Patient', { nhsNumber: '1', name: 'Jane Doe', status: 'markSecret' }, ctx).catch((err: unknown) => err);
+      expect(JSON.stringify(refusal)).toMatch(/status.*ACTIVE/);
+      expect(JSON.stringify(refusal)).not.toContain('markSecret');
+    });
+
+    it('does not repeat a value that is taken, which the caller may not be allowed to see', async () => {
+      const patient = { nhsNumber: '1234567890', name: 'Jane Doe', status: 'ACTIVE' };
+      await manager.create('Patient', patient, ctx);
+      const refusal: unknown = await manager.create('Patient', patient, ctx).catch((err: unknown) => err);
+      expect(JSON.stringify(refusal)).toContain('nhsNumber');
+      expect(JSON.stringify(refusal)).not.toContain('1234567890');
+    });
+
     it('detects uniqueness violations', async () => {
       // Create first patient
       await manager.create('Patient', {

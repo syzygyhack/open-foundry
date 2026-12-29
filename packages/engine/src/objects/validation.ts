@@ -63,7 +63,8 @@ const SCALAR_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
 };
 
 /**
- * Validates properties for an object create or update.
+ * Validates properties for an object create or update. No failure repeats a value: an
+ * action can copy it from a field that is hidden from the caller.
  *
  * Runs the validation pipeline in the order specified by Section 4.3:
  * 1. Schema validation
@@ -287,7 +288,7 @@ function validateSchema(
               failures.push({
                 step: 'schema',
                 field: field.name,
-                message: `Invalid enum value '${typeof item === 'string' ? item : typeof item}' for field '${field.name}'. Valid values: ${[...enumValues].join(', ')}`,
+                message: `Invalid enum value for field '${field.name}'. Valid values: ${[...enumValues].join(', ')}`,
               });
             }
           }
@@ -296,7 +297,7 @@ function validateSchema(
         failures.push({
           step: 'schema',
           field: field.name,
-          message: `Invalid enum value '${typeof value === 'string' ? value : typeof value}' for field '${field.name}'. Valid values: ${[...enumValues].join(', ')}`,
+          message: `Invalid enum value for field '${field.name}'. Valid values: ${[...enumValues].join(', ')}`,
         });
       }
       continue;
@@ -463,7 +464,7 @@ async function checkUniqueness(
       failures.push({
         step: 'uniqueness',
         field: field.name,
-        message: `Uniqueness violation: field '${field.name}' with value '${String(value)}' already exists`,
+        message: `Uniqueness violation: there is already an object with this '${field.name}'`,
       });
     }
   }

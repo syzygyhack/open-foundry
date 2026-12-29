@@ -170,6 +170,9 @@ are called out under **Breaking changes**.
   database error is logged by its code, table and constraint only, as PostgreSQL
   can put submitted values in the text. The platform's own messages are
   unchanged.
+- **An error about a value that is taken, or that an enum does not have, no longer
+  repeats the value.** An action that copies a field could show it to a caller from
+  whom that field is hidden.
 - **Audit records of an action no longer contain linked objects.** The state
   before a change could include a whole object that a rule had looked at, such as
   the patient in a bed.
