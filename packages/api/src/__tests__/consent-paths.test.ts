@@ -239,7 +239,9 @@ type Paint @actionType { room: Room! @param  text: String! @param }
   it('looks nothing up for a parameter of the wrong form', async () => {
     const id = await env.create('Note', { patient: a, text: 'x' });
     const query = vi.spyOn(env.storage, 'queryObjects');
-    expect(await run('Edit', { note: [id], text: 'y' })).toBe('INVALID_PARAM');
+    for (const input of [{ note: [id], text: 'y' }, { note: id, text: false }, { note: id, text: 'y', extra: 1 }]) {
+      expect(await run('Edit', input)).toBe('INVALID_PARAM');
+    }
     expect(query).not.toHaveBeenCalled();
   });
 

@@ -476,7 +476,7 @@ describe('GraphQL API', () => {
         null, { input: { patient: 'p-1', destination: 'HOME' } }, createResolverContext(deps),
       );
       const actionCtx = executeMock.mock.calls[0]![3];
-      expect(actionCtx.consentSubjectIds).toEqual(['p-1']);
+      expect(await actionCtx.consentSubjects({ patient: 'p-1', destination: 'HOME' })).toEqual(['p-1']);
       expect(actionCtx.consentPurpose).toBeDefined();
     });
 
@@ -492,7 +492,7 @@ describe('GraphQL API', () => {
         null, { input: { patient: 'p-1', destination: 'HOME' } }, createResolverContext(deps),
       );
       const actionCtx = executeMock.mock.calls[0]![3];
-      expect(actionCtx.consentSubjectIds).toBeUndefined();
+      expect(await actionCtx.consentSubjects({ patient: 'p-1', destination: 'HOME' })).toEqual([]);
     });
   });
 

@@ -278,8 +278,9 @@ export class ActionExecutor {
       return failResult(actionId, [{ code: 'INVALID_PARAM', message: 'The parameters must be an object', path: 'params' }]);
     }
     // What is checked here is what the rules and effects get, whatever the caller
-    // does with its object meanwhile.
-    params = structuredClone(params);
+    // does with its object meanwhile. It has no prototype, so that a parameter named
+    // `constructor` is not there unless it was given.
+    params = Object.assign(Object.create(null) as Record<string, unknown>, structuredClone(params));
     const validationErrors = this.validateParams(actionTypeDef, params, schema);
     if (validationErrors.length > 0) {
       return failResult(actionId, validationErrors);
@@ -308,11 +309,11 @@ export class ActionExecutor {
     // ------------------------------------------------------------------
     // Step 3: CONSENT — call ConsentManager.checkConsent (if active)
     // ------------------------------------------------------------------
-    const consentSubjects = new Set([
-      ...(ctx.consentSubjectId ? [ctx.consentSubjectId] : []),
-      ...(ctx.consentSubjectIds ?? []),
-    ]);
     if (this.config.consentManager && ctx.consentPurpose) {
+      const consentSubjects = new Set([
+        ...(ctx.consentSubjectId ? [ctx.consentSubjectId] : []),
+        ...(await ctx.consentSubjects?.(params) ?? []),
+      ]);
       for (const subjectId of consentSubjects) {
         const consentDecision = await this.config.consentManager.checkConsent(
           subjectId,

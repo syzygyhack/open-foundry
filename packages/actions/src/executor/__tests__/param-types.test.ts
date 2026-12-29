@@ -2,7 +2,7 @@
  * Values of the wrong type, and names that the action does not have, are refused
  * before any rule sees them. REST passes on whatever JSON the client sent.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { parseActionManifest } from '../../parser/index.js';
@@ -30,6 +30,7 @@ type Try @actionType {
   money: Money @param
   monies: [Money!] @param
   marked: Boolean @param @primary
+  constructor: String @param
   needed: Boolean! @param
 }`);
 const { manifest } = parseActionManifest('action: Try\nversion: 1\nreversible: false\npreconditions:\n  - expr: "true"\n    error: "no"\neffects: []');
@@ -46,7 +47,7 @@ async function run(params: Record<string, unknown>) {
 
 describe('the types of action parameters', () => {
   it.each<[string, unknown]>([
-    ['text', 'false'], ['text', ''], ['flag', false], ['count', 0], ['count', -3], ['ratio', 1], ['ratio', 0.5], ['day', '2026-06-01'], ['colour', 'RED'],
+    ['text', 'false'], ['text', ''], ['flag', false], ['count', 0], ['count', -3], ['count', 2 ** 31 - 1], ['count', -(2 ** 31)], ['ratio', 1], ['ratio', 0.5], ['day', '2026-06-01'], ['colour', 'RED'],
     ['data', 'x'], ['data', { a: [1] }], ['data', false], ['texts', []], ['texts', ['a']], ['counts', [1, 2]], ['colours', ['RED', 'GREEN']],
     ['flag', null], ['text', undefined], ['texts', null],
     ['place', { lat: 1, lon: 2 }], ['wait', 'PT1H'], ['things', [1, 'a', {}]], ['loose', ['a', null]], ['looseColours', [null, 'RED']], ['money', 1], ['monies', ['1', 2]],
@@ -58,7 +59,7 @@ describe('the types of action parameters', () => {
     ['flag', 'false'], ['flag', 0], ['flag', []], ['text', 5], ['text', false], ['text', { a: 1 }], ['count', '5'], ['count', 1.5], ['count', true], ['ratio', '0.5'],
     ['day', 20260601], ['colour', 'red'], ['colour', 0], ['texts', 'a'], ['texts', [1]], ['texts', ['a', null]], ['counts', ['1']], ['colours', 'RED'], ['colours', ['BLUE']],
     ['place', [1, 2]], ['place', 'here'], ['wait', { hours: 1 }], ['things', [null]], ['loose', [1]], ['looseColours', ['BLUE']], ['monies', 42], ['monies', [null]],
-    ['marked', 'false'], ['colour', { toString: false }], ['colours', [{ toString: false }]], ['count', 2 ** 53], ['ratio', NaN], ['ratio', Infinity],
+    ['marked', 'false'], ['colour', { toString: false }], ['colours', [{ toString: false }]], ['count', 2 ** 31], ['count', -(2 ** 31) - 1], ['texts', new Array(1)], ['ratio', NaN], ['ratio', Infinity],
   ])('refuses %s: %j', async (name, value) => {
     const { success, errors, rules } = await run({ needed: true, [name]: value });
     expect(success).toBe(false);
@@ -69,7 +70,7 @@ describe('the types of action parameters', () => {
   });
 
   it('refuses a name that the action does not have', async () => {
-    for (const name of ['Flag', 'falg', 'constructor', '__proto__']) {
+    for (const name of ['Flag', 'falg', 'toString', '__proto__']) {
       const params = JSON.parse(`{"needed": true, "${name}": false}`) as Record<string, unknown>;
       expect(await run(params), name).toMatchObject({
         success: false, rules: 0, errors: [{ code: 'INVALID_PARAM', message: `Try has no parameter "${name}"`, path: `params.${name}` }],
@@ -96,5 +97,22 @@ describe('the types of action parameters', () => {
       cel: { evaluate: async (_rule, variables) => { seen = structuredClone(variables); return { value: true }; } },
     }).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
     expect(seen).toMatchObject({ flag: false, texts: ['a'], params: { flag: false, texts: ['a'] } });
+  });
+
+  it('looks for the people concerned only when the parameters and the permission are right', async () => {
+    const consentSubjects = vi.fn(async () => ['p1']);
+    const attempt = async (params: Record<string, unknown>, allowed: boolean) => (await new ActionExecutor({
+      storage: new MemoryStorageProvider(),
+      security: { checkPermission: async () => ({ allowed }) },
+      cel: { evaluate: async () => ({ value: true }) },
+      consentManager: { checkConsent: async () => ({ allowed: false }) } as never,
+    }).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, {
+      requestContext: { tenantId: 't1', actorId: 'u1' }, consentPurpose: 'DIRECT_CARE', consentSubjects,
+    }, schema)).errors[0]?.code;
+    expect(await attempt({ needed: 'true' }, true)).toBe('INVALID_PARAM');
+    expect(await attempt({ needed: true }, false)).toBe('AUTHORIZATION_DENIED');
+    expect(consentSubjects).not.toHaveBeenCalled();
+    expect(await attempt({ needed: true }, true)).toBe('CONSENT_DENIED');
+    expect(consentSubjects).toHaveBeenCalledWith({ needed: true });
   });
 });

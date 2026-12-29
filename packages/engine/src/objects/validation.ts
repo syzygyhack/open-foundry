@@ -184,8 +184,8 @@ export function validateLinkProperties(
 /** What a client can send for a parameter, where that differs from what storage gives. */
 const PARAMETER_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   ...SCALAR_TYPE_CHECKS,
-  // A larger number may already have lost digits on its way here.
-  Int: (v) => Number.isSafeInteger(v),
+  // 32 bits, as ODL says and PostgreSQL stores.
+  Int: (v) => Number.isInteger(v) && (v as number) >= -(2 ** 31) && (v as number) < 2 ** 31,
   Float: (v) => Number.isFinite(v),
   Duration: (v) => typeof v === 'string',
   GeoPoint: (v) => typeof v === 'object' && !Array.isArray(v),
@@ -214,7 +214,7 @@ export function validateParameterValues(
       return PARAMETER_TYPE_CHECKS[type.name]?.(v) ?? true;
     };
     const valid = type.isList
-      ? Array.isArray(value) && value.every((v) => (v === null || v === undefined ? !type.listElementNonNull : matches(v)))
+      ? Array.isArray(value) && Array.from(value).every((v) => (v === null || v === undefined ? !type.listElementNonNull : matches(v)))
       : matches(value);
     if (valid) continue;
 

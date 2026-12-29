@@ -48,6 +48,9 @@ are called out under **Breaking changes**.
   treat values of different types as different, so registering a patient over
   REST with `"consent": "false"`, as text, recorded consent as given. A misspelled
   name counted as left out, with the same result.
+- **An action looks up whose consent it needs only after the permission check.**
+  Records were read first, for callers without permission too. They were not
+  returned.
 - **Rules no longer get an answer to a question that cannot be answered.** The
   gateway does not give rules an object's links or the caller's permissions, so
   `count_links` was always 0, and `has_link` and `actor.hasPermission` always

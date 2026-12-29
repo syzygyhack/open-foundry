@@ -31,8 +31,11 @@ export interface ActionContext {
   consentPurpose?: DataPurpose;
   /** Subject ID for consent checks (e.g. patient ID). */
   consentSubjectId?: string;
-  /** The same for an action that concerns several subjects: every one must consent. */
-  consentSubjectIds?: readonly string[];
+  /**
+   * Finds everyone else the action concerns; each must consent. Asked with the checked
+   * parameters, and only once the actor is known to have permission.
+   */
+  consentSubjects?: (params: Record<string, unknown>) => Promise<readonly string[]>;
 }
 
 // ---------------------------------------------------------------------------

@@ -908,10 +908,10 @@ function generateActionRoute(
 
         // Every data subject the action's parameters name or refer to must
         // consent, under the deployment's default purpose.
-        const consentSubjectIds = await actionConsentSubjects(action, input, requestContext, deps);
         const actionCtx: ActionContext = {
           requestContext,
-          ...(consentSubjectIds.length > 0 ? { consentPurpose: DEFAULT_CONSENT_PURPOSE, consentSubjectIds } : {}),
+          consentPurpose: DEFAULT_CONSENT_PURPOSE,
+          consentSubjects: (params) => actionConsentSubjects(action, params, requestContext, deps),
         };
 
         // Resolve manifest from registry — fail closed if not found
