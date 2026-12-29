@@ -3,6 +3,7 @@ package rules
 import (
 	"fmt"
 	"math"
+	"sort"
 	"time"
 	// Hours in a named time zone. There are no files to read them from.
 	_ "time/tzdata"
@@ -11,9 +12,11 @@ import (
 	"github.com/google/cel-go/common/ast"
 	"github.com/google/cel-go/common/env"
 	"github.com/google/cel-go/common/operators"
+	"github.com/google/cel-go/common/overloads"
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/common/types/ref"
 	"github.com/google/cel-go/common/types/traits"
+	"github.com/google/cel-go/interpreter"
 )
 
 // The standard library of CEL with three things of our own: `has(x)`, which is also
@@ -33,6 +36,82 @@ func newEnvironment() (*cel.Env, error) {
 	)
 }
 
+// orderMaps makes the maps that a rule writes give their keys in order. Go's own order
+// changes each time, and so would the answer to {'a': 1, 'b': 2}.map(k, k)[0] == 'a'.
+func orderMaps(node interpreter.InterpretableV2) (interpreter.InterpretableV2, error) {
+	if maker, ok := node.(interpreter.InterpretableConstructor); ok && maker.Type() == types.MapType {
+		return orderedMaker{maker}, nil
+	}
+	return node, nil
+}
+
+type orderedMaker struct {
+	interpreter.InterpretableConstructor
+}
+
+func (m orderedMaker) Exec(frame *interpreter.ExecutionFrame) ref.Val {
+	made := m.InterpretableConstructor.Exec(frame)
+	if fields, ok := made.(traits.Mapper); ok {
+		return orderedMap{fields}
+	}
+	return made
+}
+
+func (m orderedMaker) Eval(activation interpreter.Activation) ref.Val {
+	return m.Exec(interpreter.AsFrame(activation))
+}
+
+type orderedMap struct{ traits.Mapper }
+
+func (m orderedMap) Equal(other ref.Val) ref.Val {
+	return equalInOrder(m, other)
+}
+
+// equalInOrder compares two maps by the keys of the first in their order, so that a rule
+// always comes to the same difference first, and reads the same values before it.
+func equalInOrder(a traits.Mapper, b ref.Val) ref.Val {
+	for _, side := range []ref.Val{a, b} {
+		if o, ok := side.(*object); ok && o.holds != "" {
+			o.facts.noteRead(o.holds)
+			return asError("the value of %s is not known", o.holds)
+		}
+	}
+	other, ok := b.(traits.Mapper)
+	if !ok || sizeOf(a) != sizeOf(other) {
+		return types.False
+	}
+	for it := a.Iterator(); it.HasNext() == types.True; {
+		key := it.Next()
+		left, _ := a.Find(key)
+		right, found := other.Find(key)
+		if !found {
+			return types.False
+		}
+		if same := types.Equal(left, right); same != types.True {
+			return same
+		}
+	}
+	return types.True
+}
+
+func (m orderedMap) Iterator() traits.Iterator {
+	keys := []ref.Val{}
+	for it := m.Mapper.Iterator(); it.HasNext() == types.True; {
+		keys = append(keys, it.Next())
+	}
+	// By type first, as only keys of one kind can be compared.
+	sort.Slice(keys, func(i, j int) bool {
+		if a, b := keys[i].Type().TypeName(), keys[j].Type().TypeName(); a != b {
+			return a < b
+		}
+		if key, ok := keys[i].(traits.Comparer); ok {
+			return key.Compare(keys[j]) == types.IntNegOne
+		}
+		return false
+	})
+	return types.NewRefValList(types.DefaultTypeAdapter, keys).Iterator()
+}
+
 // has(a.b) becomes has(a.b) && a.b != null: a field without a value is stored as null.
 func expandHas(factory cel.MacroExprFactory, _ ast.Expr, args []ast.Expr) (ast.Expr, *cel.Error) {
 	if args[0].Kind() != ast.SelectKind {
@@ -41,7 +120,8 @@ func expandHas(factory cel.MacroExprFactory, _ ast.Expr, args []ast.Expr) (ast.E
 	field := args[0].AsSelect()
 	return factory.NewCall(operators.LogicalAnd,
 		factory.NewPresenceTest(factory.Copy(field.Operand()), field.FieldName()),
-		factory.NewCall(operators.NotEquals, args[0], factory.NewLiteral(types.NullValue)),
+		// Without a type, since CEL refuses to compare a number that it knows to be one with null.
+		factory.NewCall(operators.NotEquals, factory.NewCall(overloads.TypeConvertDyn, args[0]), factory.NewLiteral(types.NullValue)),
 	), nil
 }
 
@@ -97,80 +177,101 @@ const exactInFloat = 1 << 53
 
 const inexact = "a whole number and a Float above 2^53 cannot be compared exactly"
 
-// compared gives the number of values that a comparison may look at. It stops a rule
-// that compares a whole number with a floating point number where both are so large
-// that CEL, which turns the first into the second, may be wrong.
+// compared gives the number of values that a comparison may look at, up to what no rule
+// is allowed. It stops a rule that compares a whole number with a floating point number
+// where both are so large that CEL, which turns the first into the second, may be wrong.
 func compared(function string, a, b ref.Val) uint64 {
+	c := comparison{}
 	if function != operators.In {
-		return comparedPair(a, b)
+		c.pair(a, b)
+		return c.count
 	}
 	if _, ok := b.(*object); ok {
 		return 1
 	}
 	// The elements of a list, or the keys of a map.
-	count := uint64(0)
 	if values, ok := b.(traits.Iterable); ok {
-		for it := values.Iterator(); it.HasNext() == types.True; {
-			count += comparedPair(a, it.Next())
+		for it := values.Iterator(); it.HasNext() == types.True && c.count <= MaxSteps; {
+			c.pair(a, it.Next())
 		}
 	}
-	return count
+	return c.count
 }
 
-func comparedPair(a, b ref.Val) uint64 {
-	// A list or a map differs from a text or null without a look inside.
-	if isContainer(a) != isContainer(b) {
-		return 1
+type comparison struct{ count uint64 }
+
+// pair looks at what CEL looks at to compare two values, and at what comes after the
+// first difference as well.
+func (c *comparison) pair(a, b ref.Val) {
+	if c.count++; c.count > MaxSteps {
+		return
 	}
-	var left, right contents
-	left.add(a)
-	right.add(b)
-	if (left.largeWhole && right.largeFloat) || (left.largeFloat && right.largeWhole) {
-		panic(inexact)
+	switch a := a.(type) {
+	case traits.Mapper:
+		if b, ok := b.(traits.Mapper); ok {
+			c.maps(a, b)
+		}
+	case traits.Lister:
+		b, ok := b.(traits.Lister)
+		if !ok || a.Size() != b.Size() {
+			return
+		}
+		for left, right := a.Iterator(), b.Iterator(); left.HasNext() == types.True && c.count <= MaxSteps; {
+			c.pair(left.Next(), right.Next())
+		}
+	case types.String:
+		if b, ok := b.(types.String); ok {
+			c.count += uint64(min(len(a), len(b)) / 100)
+		}
+	default:
+		if (isLargeWhole(a) && isLargeFloat(b)) || (isLargeFloat(a) && isLargeWhole(b)) {
+			panic(inexact)
+		}
 	}
-	return left.count + right.count
 }
 
-func isContainer(value ref.Val) bool {
-	switch value.(type) {
-	case traits.Mapper, traits.Lister:
-		return true
+func (c *comparison) maps(a, b traits.Mapper) {
+	if sizeOf(a) != sizeOf(b) {
+		return
+	}
+	for it := keysOf(a); it.HasNext() == types.True && c.count <= MaxSteps; {
+		key := it.Next()
+		if right, ok := fieldOf(b, key); ok {
+			left, _ := fieldOf(a, key)
+			c.pair(left, right)
+		}
+	}
+}
+
+// keysOf and fieldOf look into an object without noting that it is read: the rule may
+// not have.
+func keysOf(value traits.Mapper) traits.Iterator {
+	if o, ok := value.(*object); ok {
+		return o.Mapper.Iterator()
+	}
+	return value.Iterator()
+}
+
+func fieldOf(value traits.Mapper, key ref.Val) (ref.Val, bool) {
+	if o, ok := value.(*object); ok {
+		return o.Mapper.Find(key)
+	}
+	return value.Find(key)
+}
+
+func isLargeWhole(value ref.Val) bool {
+	switch value := value.(type) {
+	case types.Int:
+		return value >= exactInFloat || value <= -exactInFloat
+	case types.Uint:
+		return value >= exactInFloat
 	}
 	return false
 }
 
-// contents is what is in a value, at any depth.
-type contents struct {
-	count                  uint64
-	largeWhole, largeFloat bool
-}
-
-func (c *contents) add(value ref.Val) {
-	c.count++
-	switch value := value.(type) {
-	case types.Int:
-		c.largeWhole = c.largeWhole || value >= exactInFloat || value <= -exactInFloat
-	case types.Uint:
-		c.largeWhole = c.largeWhole || value >= exactInFloat
-	case types.Double:
-		c.largeFloat = c.largeFloat || math.Abs(float64(value)) >= exactInFloat
-	case types.String:
-		c.count += uint64(len(value) / 100)
-	case *object:
-		for _, field := range value.fields {
-			c.add(field)
-		}
-	case traits.Mapper:
-		for it := value.Iterator(); it.HasNext() == types.True; {
-			key := it.Next()
-			c.add(key)
-			c.add(value.Get(key))
-		}
-	case traits.Lister:
-		for it := value.Iterator(); it.HasNext() == types.True; {
-			c.add(it.Next())
-		}
-	}
+func isLargeFloat(value ref.Val) bool {
+	number, ok := value.(types.Double)
+	return ok && math.Abs(float64(number)) >= exactInFloat
 }
 
 func sizeOf(value ref.Val) uint64 {

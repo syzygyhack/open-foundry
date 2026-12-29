@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/cel-go/common/types"
 )
@@ -15,12 +16,12 @@ func str(text string) types.String { return types.String(text) }
 const facts = `{
 	"values": {
 		"patient": {"id": "p", "status": "ACTIVE", "nickname": null, "age": 41, "weight": 70.5,
-			"bed": {"id": "b", "status": "FREE"}, "visits": [{"id": "v1", "ward": "w"}, {"id": "v2"}]},
+			"bed": {"id": "b", "status": "FREE"}, "outer": {"id": "p", "bed": {"id": "b"}, "a": 1, "c": 2}, "visits": [{"id": "v1", "ward": "w"}, {"id": "v2"}]},
 		"ward": {"id": "w", "name": "West"}, "none": null, "field": "wards", "yes": true, "no": false,
 		"actor": {"id": "ann", "type": "user", "roles": ["nurse", "clinician"]},
 		"now": "2026-06-01T12:00:00Z", "list": [1, 2, 3], "text": "Zoë 👩‍⚕️"
 	},
-	"unknown": [["patient", "wards"], ["patient", "bed", "pumps"], ["patient", "visits", "1", "ward"]]
+	"unknown": [["patient", "wards"], ["patient", "bed", "pumps"], ["patient", "visits", "1", "ward"], ["patient", "outer", "bed", "hall"]]
 }`
 
 var variables = []string{"patient", "ward", "none", "field", "yes", "no", "actor", "now", "list", "text"}
@@ -111,6 +112,8 @@ func TestRefusedWhenCompiled(t *testing.T) {
 		{"1", "gives a int"}, {"[yes]", "gives a list"}, {"{'a': yes}", "gives a map"}, {"null", "gives a null"},
 		{"size(patient.status)", "gives a int"},
 		{"1 + 'a' == 2", "no matching overload"},
+		{"size(google.protobuf.Value{struct_value: patient}) == 0", "cannot make a message"},
+		{"yes || [1].exists(n, google.protobuf.Int64Value{value: n} == 1)", "cannot make a message"},
 		{"has(patient)", "has() needs a field"},
 		{"has(patient['status'])", "has() needs a field"},
 		{"has_link(patient, 'AdmittedTo')", "undeclared reference to 'has_link'"},
@@ -129,7 +132,7 @@ func TestRefusedWhenCompiled(t *testing.T) {
 
 // Nobody can say what a rule should answer when it depends on something unknown.
 func TestNotKnown(t *testing.T) {
-	const wards, pumps, ward = "patient.wards", "patient.bed.pumps", "patient.visits.1.ward"
+	const wards, pumps, ward, hall = "patient.wards", "patient.bed.pumps", "patient.visits.1.ward", "patient.outer.bed.hall"
 	refused := map[string]string{
 		"patient.wards == null":    wards,
 		"patient.wards != null":    wards,
@@ -149,18 +152,29 @@ func TestNotKnown(t *testing.T) {
 		"{'a': patient.wards}.size() == 1":                  wards,
 		"type(patient.wards) == list":                       wards,
 		// Without the name in the text.
-		"patient[field] == null || yes":                             wards,
-		"yes || patient['wa' + 'rds'] == null":                      "", // not read
-		"patient['wa' + 'rds'] == null || yes":                      wards,
-		"field in patient || yes":                                   wards,
-		"[patient].exists(p, p.wards == null) || yes":               wards,
-		"[patient].exists(p, !has(p.wards)) || yes":                 wards,
-		"[patient].map(p, p.bed).exists(b, b.pumps == null) || yes": pumps,
-		"(yes ? patient : ward).wards == null || yes":               wards,
-		"patient.visits.exists(v, v.ward == 'x') || yes":            ward,
-		"patient.visits.all(v, has(v.ward)) || yes":                 ward,
-		"patient.visits[1].ward == 'w' || yes":                      ward,
-		"patient.visits[list[0]].ward == 'w' || yes":                ward,
+		"patient[field] == null || yes":        wards,
+		"yes || patient['wa' + 'rds'] == null": "", // not read
+		"patient['wa' + 'rds'] == null || yes": wards,
+		"field in patient || yes":              wards,
+		"true || 'wards' in patient":           wards,
+		"false && 'pumps' in patient.bed":      pumps,
+		// Further down, with a difference elsewhere, or of another size.
+		"patient == {'id': 'p'} || yes":                                                               wards,
+		"patient.outer == {'id': 'x', 'bed': {'id': 'b'}, 'a': 1, 'c': 2} || yes":                     hall,
+		"{'id': 'x', 'bed': {'id': 'b'}, 'a': 1, 'c': 2} == patient.outer || yes":                     hall,
+		"patient.outer != {'id': 'x'} || yes":                                                         hall,
+		"{'a': 1, 'b': patient.outer.bed, 'c': 1} == {'a': 2, 'b': patient.outer.bed, 'c': 2} || yes": "", // different at once
+		"{'a': 1, 'b': patient.outer.bed, 'c': 1} == {'a': 1, 'b': patient.outer.bed, 'c': 2} || yes": hall,
+		"true || patient.visits[1].ward == 'w'":                                                       ward,
+		"true || patient.visits[1u].ward == 'w' || patient.visits[1.0].ward":                          ward,
+		"[patient].exists(p, p.wards == null) || yes":                                                 wards,
+		"[patient].exists(p, !has(p.wards)) || yes":                                                   wards,
+		"[patient].map(p, p.bed).exists(b, b.pumps == null) || yes":                                   pumps,
+		"(yes ? patient : ward).wards == null || yes":                                                 wards,
+		"patient.visits.exists(v, v.ward == 'x') || yes":                                              ward,
+		"patient.visits.all(v, has(v.ward)) || yes":                                                   ward,
+		"patient.visits[1].ward == 'w' || yes":                                                        ward,
+		"patient.visits[list[0]].ward == 'w' || yes":                                                  ward,
 		// Anything that depends on the whole object.
 		"size(patient) == 9 || yes":                                       wards,
 		"patient.exists(f, f == 'status') || yes":                         wards,
@@ -196,14 +210,16 @@ func TestNotKnown(t *testing.T) {
 
 func TestPaths(t *testing.T) {
 	cases := map[string][][]string{
-		"patient.bed.ward.id != ward.id":           {{"patient", "bed", "ward", "id"}, {"ward", "id"}},
-		`patient["bed"]["ward"].id == '1'`:         {{"patient", "bed", "ward", "id"}},
-		`patient.bed["ward"] == patient.bed`:       {{"patient", "bed", "ward"}, {"patient", "bed"}},
-		"has(patient.bed.ward)":                    {{"patient", "bed", "ward"}},
-		"patient[field].id == '1'":                 {{"patient"}, {"field"}},
-		"patient.visits[0].ward == 'w'":            {{"patient", "visits"}},
-		"[patient].exists(p, p.ward == yes)":       {{"patient"}, {"yes"}},
-		"patient.visits.all(v, v.ward == ward.id)": {{"patient", "visits"}, {"ward", "id"}},
+		"patient.bed.ward.id != ward.id":                 {{"patient", "bed", "ward", "id"}, {"ward", "id"}},
+		`patient["bed"]["ward"].id == '1'`:               {{"patient", "bed", "ward", "id"}},
+		`patient.bed["ward"] == patient.bed`:             {{"patient", "bed", "ward"}, {"patient", "bed"}},
+		"has(patient.bed.ward)":                          {{"patient", "bed", "ward"}},
+		"patient[field].id == '1'":                       {{"patient"}, {"field"}},
+		"patient.visits[0].ward == 'w'":                  {{"patient", "visits", "0", "ward"}},
+		"patient.visits[1u] == patient.visits[2.0]":      {{"patient", "visits", "1"}, {"patient", "visits", "2"}},
+		"patient.visits[1.5] == patient.visits[list[0]]": {{"patient", "visits"}, {"list", "0"}},
+		"[patient].exists(p, p.ward == yes)":             {{"patient"}, {"yes"}},
+		"patient.visits.all(v, v.ward == ward.id)":       {{"patient", "visits"}, {"ward", "id"}},
 		// A name of a macro hides the variable, inside it only.
 		"list.exists(ward, ward.id == 1) && ward.name == ''": {{"list"}, {"ward", "name"}},
 		"actor.hasRole(patient.status)":                      {{"actor"}, {"patient", "status"}},
@@ -247,7 +263,8 @@ func TestNumbers(t *testing.T) {
 			t.Fatal(err)
 		}
 		answer, err := rule.Evaluate(read)
-		if got := map[bool]string{true: "yes", false: "no"}[answer]; (err == nil && got != want) || (err != nil && !strings.Contains(err.Error(), want)) {
+		got := map[bool]string{true: "yes", false: "no"}[answer]
+		if refused := want != "yes" && want != "no"; refused != (err != nil) || (!refused && got != want) || (refused && !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s gave %v, %v", expression, answer, err)
 		}
 	}
@@ -280,7 +297,7 @@ func TestInexactComparisons(t *testing.T) {
 	for _, expression := range []string{
 		"n > d", "n >= d", "n < d", "n <= d", "n == d", "n != d", "d < n", "d == n", "minus < low", "low == minus", "n > 9007199254740992.0",
 		"n in [d]", "d in [n]", "[n] == [d]", "{'a': [n]} == {'a': [d]}", "object.n == d", "object == {'n': d}", "[n, 1].exists(x, x == d)",
-		"n == d || true", "true && n != d", "uint(n) == d",
+		"[1, n] == [1, d]", "{'a': 1, 'b': d} == {'a': 1, 'b': n}", "n in {d: 1}", "n == d || true", "true && n != d", "uint(n) == d",
 	} {
 		if got := answer(expression); got != inexact {
 			t.Errorf("%s\n\tgave %s", expression, got)
@@ -288,6 +305,8 @@ func TestInexactComparisons(t *testing.T) {
 	}
 	for _, expression := range []string{
 		"n > half", "n != 0.5", "d > five", "d > last", "n > last", "d == d", "n in [n]", "minus < half", "low < five", "n - 1 == 9007199254740992", "five > half", "n > 1.5e3",
+		// Each with its own kind.
+		"[n, d] == [n, d]", "{'a': n, 'b': d} == {'a': n, 'b': d}", "object == object", "[n, d] != [d]", "dyn([n, d]) != null", "!(n in [])",
 	} {
 		if got := answer(expression); got != "yes" {
 			t.Errorf("%s\n\tgave %s", expression, got)
@@ -330,6 +349,38 @@ func TestLargeObjects(t *testing.T) {
 	} {
 		if got := ask(t, expression, input); got != want {
 			t.Errorf("%s\n\tgave %s\n\twant %s", expression, got, want)
+		}
+	}
+}
+
+// A list that holds itself twice, 25 times over, has few values and very many ways to them.
+func TestSharedValues(t *testing.T) {
+	expression := "[[1]]" + strings.Repeat(".map(x, [x, x])", 25) + ".exists(x, [1, x] == [2, x])"
+	started := time.Now()
+	if got := ask(t, expression, facts); got != "the rule takes too many steps" {
+		t.Errorf("gave %s", got)
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Errorf("took %s", took)
+	}
+}
+
+// Go orders the keys of a map differently each time.
+func TestSameAnswerEachTime(t *testing.T) {
+	for _, expression := range []string{
+		"{'b': 2, 'a': 1, 'c': 3}.map(k, k) == ['a', 'b', 'c']",
+		"{3: 'c', 1: 'a', 2: 'b'}.map(k, k) == [1, 2, 3]",
+		"{'x': 1, 2: 1, true: 1}.map(k, k) == [true, 2, 'x']",
+		"[1].map(n, {'b': n, 'a': n})[0].map(k, k)[0] == 'a'",
+		"{'m': {'b': 1, 'a': 1}}.m.map(k, k)[0] == 'a'",
+		"ward.map(k, k) == ['id', 'name'] && {'b': 1, 'a': 1} == {'a': 1, 'b': 1} && {'a': 1}.a == 1 && 'a' in {'a': 1} && size({'a': 1}) == 1",
+		"type({'a': 1}) == map && has({'a': 1}.a) && !has({'a': 1}.b)",
+	} {
+		for range 50 {
+			if got := ask(t, expression, facts); got != "yes" {
+				t.Errorf("%s\n\tgave %s", expression, got)
+				break
+			}
 		}
 	}
 }

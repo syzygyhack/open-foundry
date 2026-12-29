@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/google/cel-go/cel"
@@ -72,7 +73,10 @@ func (c *Compiler) Compile(source Source) (*Rule, error) {
 	if kind := checked.OutputType(); !kind.IsExactType(cel.BoolType) && !kind.IsExactType(cel.DynType) {
 		return nil, fmt.Errorf("a rule answers yes or no, and this gives a %s", kind)
 	}
-	program, err := env.Program(checked, cel.CostLimit(MaxSteps), cel.CostTracking(costs{}))
+	if hasMessages(checked.NativeRep().Expr()) {
+		return nil, errors.New("a rule cannot make a message; use a map, such as {'id': patient.id}")
+	}
+	program, err := env.Program(checked, cel.CostLimit(MaxSteps), cel.CostTracking(costs{}), cel.CustomDecoratorV2(orderMaps))
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +120,8 @@ func notKnown(name string) error {
 }
 
 // pathsIn lists the paths that an expression names, from the variables on. An index
-// with a fixed name counts as a field. One that depends on a value ends the path.
+// with a fixed name counts as a field, and one with a fixed number as a place in a
+// list. One that depends on a value ends the path.
 func pathsIn(root ast.Expr, variables []string) [][]string {
 	declared := map[string]bool{}
 	for _, name := range variables {
@@ -140,8 +145,16 @@ func pathsIn(root ast.Expr, variables []string) [][]string {
 		case ast.CallKind:
 			call := e.AsCall()
 			if call.FunctionName() == operators.Index && call.Args()[1].Kind() == ast.LiteralKind {
-				if name, ok := call.Args()[1].AsLiteral().(types.String); ok {
+				if step, ok := stepOf(call.Args()[1].AsLiteral()); ok {
 					if start := path(call.Args()[0], bound); start != nil {
+						return append(start, step)
+					}
+				}
+			}
+			// 'ward' in patient
+			if call.FunctionName() == operators.In && call.Args()[0].Kind() == ast.LiteralKind {
+				if name, ok := call.Args()[0].AsLiteral().(types.String); ok {
+					if start := path(call.Args()[1], bound); start != nil {
 						return append(start, string(name))
 					}
 				}
@@ -191,6 +204,26 @@ func pathsIn(root ast.Expr, variables []string) [][]string {
 	}
 	walk(root, map[string]bool{})
 	return paths
+}
+
+// stepOf gives the step of a path that a fixed index stands for. CEL takes 1, 1u and 1.0
+// for the same place in a list.
+func stepOf(index ref.Val) (string, bool) {
+	switch index := index.(type) {
+	case types.String:
+		return string(index), true
+	case types.Int, types.Uint, types.Double:
+		if place, ok := index.ConvertToType(types.IntType).(types.Int); ok && place.Equal(index) == types.True {
+			return strconv.FormatInt(int64(place), 10), true
+		}
+	}
+	return "", false
+}
+
+// hasMessages says whether an expression makes a protobuf message. There are none in a
+// pack, and the values in them would be read without notice of what is not known.
+func hasMessages(root ast.Expr) bool {
+	return len(ast.MatchDescendants(ast.NavigateExpr(ast.NewAST(root, nil), root), ast.KindMatcher(ast.StructKind))) > 0
 }
 
 // asError makes an error that a rule can only pass on.

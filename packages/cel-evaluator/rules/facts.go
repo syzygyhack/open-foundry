@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -50,6 +51,12 @@ func ReadFacts(input []byte) (*Facts, error) {
 	return facts, nil
 }
 
+func (f *Facts) noteRead(path string) {
+	if f.read == "" {
+		f.read = path
+	}
+}
+
 // names says whether a path leads to, or through, something that is not known.
 func (f *Facts) names(path []string) (string, bool) {
 	if len(f.unknown) == 0 {
@@ -70,9 +77,11 @@ func (f *Facts) hide(path []string) error {
 		return lost
 	}
 	at, _ := f.variables[path[0]].(ref.Val)
+	above := []*object{}
 	for _, step := range path[1 : len(path)-1] {
 		switch holder := at.(type) {
 		case *object:
+			above = append(above, holder)
 			at = holder.fields[step]
 		case traits.Lister:
 			n, err := strconv.Atoi(step)
@@ -92,6 +101,11 @@ func (f *Facts) hide(path []string) error {
 		holder.hidden = map[string]string{}
 	}
 	holder.hidden[path[len(path)-1]] = strings.Join(path, ".")
+	for _, each := range append(above, holder) {
+		if each.holds == "" {
+			each.holds = strings.Join(path, ".")
+		}
+	}
 	f.unknown[strings.Join(path, "\x00")] = true
 	return nil
 }
@@ -142,6 +156,8 @@ type object struct {
 	fields map[string]ref.Val
 	// By field: its path, for the message.
 	hidden map[string]string
+	// The first path that is not known in this object or further down.
+	holds string
 }
 
 func newObject(facts *Facts, fields map[string]ref.Val) *object {
@@ -158,9 +174,7 @@ func (o *object) reads(name string) ref.Val {
 	if !hidden {
 		return nil
 	}
-	if o.facts.read == "" {
-		o.facts.read = path
-	}
+	o.facts.noteRead(path)
 	return asError("the value of %s is not known", path)
 }
 
@@ -215,10 +229,16 @@ func (o *object) Equal(other ref.Val) ref.Val {
 	if _, ok := other.(traits.Mapper); !ok {
 		return types.False
 	}
-	if unknown := o.readsAll(); unknown != nil {
-		return unknown
+	return equalInOrder(o, other)
+}
+
+// ConvertToNative would copy the fields that are there and say nothing of the others.
+func (o *object) ConvertToNative(kind reflect.Type) (any, error) {
+	if len(o.hidden) > 0 {
+		o.readsAll()
+		return nil, notKnown(o.facts.read)
 	}
-	return o.Mapper.Equal(other)
+	return o.Mapper.ConvertToNative(kind)
 }
 
 // Iterator goes through the names in order, so that a rule always takes the same steps.

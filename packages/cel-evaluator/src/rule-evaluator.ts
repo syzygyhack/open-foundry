@@ -23,7 +23,7 @@ export interface Rule {
 export interface Question {
   /** Paths whose value is not known. A rule that names or reads one gets an error. */
   unknown?: readonly (readonly string[])[];
-  /** When the answer is no longer wanted, in the time of `performance.now()`. */
+  /** When the answer is no longer wanted, in the time of `performance.now()`. No later one is given. */
   deadline?: number;
 }
 
@@ -31,7 +31,7 @@ export interface Limits {
   threads: number;
   /** How long one rule may hold a thread. CEL's own step limit should come first. */
   ruleMs: number;
-  /** How long a question may wait, unless it has a deadline of its own. */
+  /** How long a question may take in all, unless it has an earlier deadline. */
   waitMs: number;
   questions: number;
   questionBytes: number;
@@ -57,6 +57,8 @@ const DEFAULT_LIMITS: Limits = {
   pauseMs: 100,
   maxPauseMs: 10_000,
 };
+
+const TOO_LATE = 'waited too long to be evaluated';
 
 /** A rule that has no answer. */
 export class RuleError extends Error {
@@ -117,6 +119,7 @@ export class RuleEvaluator {
   private readonly index: ReadonlyMap<string, number>;
   private readonly limits: Limits;
   private readonly threads = new Set<Thread>();
+  private readonly stopping = new Set<Promise<unknown>>();
   private readonly waiting: Waiting[] = [];
   private waitingBytes = 0;
   private questions = 0;
@@ -144,10 +147,14 @@ export class RuleEvaluator {
     }
   }
 
-  private constructor(private readonly rules: readonly Rule[], limits: Limits, private readonly log: (message: string) => void) {
+  private readonly rules: readonly Rule[];
+
+  private constructor(rules: readonly Rule[], limits: Limits, private readonly log: (message: string) => void) {
+    // A copy: a thread that starts later must get the rules that `index` is about.
+    this.rules = structuredClone(rules);
     this.limits = limits;
     this.pause = limits.pauseMs;
-    this.index = new Map(rules.map((rule, i) => [rule.id, i]));
+    this.index = new Map(this.rules.map((rule, i) => [rule.id, i]));
   }
 
   /** Whether any thread can answer. */
@@ -166,17 +173,18 @@ export class RuleEvaluator {
   async evaluate(id: string, values: Readonly<Record<string, unknown>>, question: Question = {}): Promise<boolean> {
     const rule = this.index.get(id);
     if (rule === undefined) throw new RuleError(`There is no rule "${id}"`);
+    // While a thread is replaced, which takes a moment, questions wait.
+    if (this.closed || this.failing) throw new RuleError(`${id}: rules cannot be evaluated at the moment`);
+    if (this.waiting.length >= this.limits.questions) this.next();
+    if (this.waiting.length >= this.limits.questions) throw new RuleError(`${id}: too many rules are waiting`);
     let facts: Uint8Array;
     try {
-      facts = writeFacts(values, this.rules[rule]!.variables, question.unknown ?? []);
+      facts = writeFacts(values, this.rules[rule]!.variables, question.unknown ?? [], this.limits.questionBytes);
     } catch (err) {
       if (err instanceof FactsError) throw new RuleError(`${id}: ${err.message}`);
       throw err;
     }
-    if (facts.length > this.limits.questionBytes) throw new RuleError(`${id}: the values are too large`);
-    // While a thread is replaced, which takes a moment, questions wait.
-    if (this.closed || this.failing) throw new RuleError(`${id}: rules cannot be evaluated at the moment`);
-    if (this.waiting.length >= this.limits.questions || this.waitingBytes + facts.length > this.limits.waitingBytes) {
+    if (this.waitingBytes + facts.length > this.limits.waitingBytes) {
       throw new RuleError(`${id}: too many rules are waiting`);
     }
     const now = performance.now();
@@ -194,7 +202,8 @@ export class RuleEvaluator {
     clearTimeout(this.expiry);
     for (const timer of this.restarts) clearTimeout(timer);
     this.refuseWaiting('the evaluator was closed');
-    await Promise.all([...this.threads].map((t) => this.stop(t, 'the evaluator was closed')));
+    for (const thread of [...this.threads]) this.stop(thread, 'the evaluator was closed');
+    await Promise.all(this.stopping);
   }
 
   private refuseWaiting(reason: string): void {
@@ -229,7 +238,12 @@ export class RuleEvaluator {
       }
       this.waiting.splice(i, 1);
       this.waitingBytes -= question.message.facts.length;
-      question.reject(new RuleError(`${question.id}: waited too long to be evaluated`));
+      question.reject(new RuleError(`${question.id}: ${TOO_LATE}`));
+    }
+    // One that is being evaluated keeps its thread, but its answer no longer counts.
+    for (const { current } of this.threads) {
+      if (current && current.deadline <= now) current.reject(new RuleError(`${current.id}: ${TOO_LATE}`));
+      else if (current) first = Math.min(first, current.deadline);
     }
     if (first < Infinity) this.expiry = setTimeout(() => this.next(), Math.max(1, first - now));
   }
@@ -242,7 +256,7 @@ export class RuleEvaluator {
       return;
     }
     this.log(`A rule took longer than ${this.limits.ruleMs} ms and was stopped: ${thread.current?.id}`);
-    void this.stop(thread, 'the rule took too long');
+    this.stop(thread, 'the rule took too long');
     this.replace(0);
   }
 
@@ -258,10 +272,11 @@ export class RuleEvaluator {
     thread.current = undefined;
     const { value, error } = message.answer;
     if (error !== undefined) question.reject(new RuleError(`${question.id}: ${error}`));
+    else if (question.deadline <= performance.now()) question.reject(new RuleError(`${question.id}: ${TOO_LATE}`));
     else if (typeof value === 'boolean') question.resolve(value);
     else question.reject(new RuleError(`${question.id}: there was no answer`));
     if (message.memoryBytes > this.limits.threadBytes) {
-      void this.stop(thread, 'the thread was replaced');
+      this.stop(thread, 'the thread was replaced');
       this.replace(0);
     }
     this.next();
@@ -271,11 +286,11 @@ export class RuleEvaluator {
   private lost(thread: Thread, reason: string): void {
     if (thread.gone) return;
     this.log(`A thread that evaluates rules stopped${thread.current ? ` at ${thread.current.id}` : ''}: ${reason}`);
-    void this.stop(thread, 'the evaluator stopped while it worked on the rule');
+    this.stop(thread, 'the evaluator stopped while it worked on the rule');
     this.replace(0);
   }
 
-  private async stop(thread: Thread, reason: string): Promise<void> {
+  private stop(thread: Thread, reason: string): void {
     thread.gone = true;
     thread.ready = false;
     this.threads.delete(thread);
@@ -283,7 +298,10 @@ export class RuleEvaluator {
     thread.current?.reject(new RuleError(`${thread.current.id}: ${reason}`));
     thread.current = undefined;
     thread.port.close();
-    await thread.worker.terminate();
+    const stopped = thread.worker.terminate()
+      .catch((err: unknown) => this.log(`A thread that evaluates rules could not be stopped: ${String(err)}`))
+      .finally(() => this.stopping.delete(stopped));
+    this.stopping.add(stopped);
   }
 
   private replace(pause: number): void {
@@ -319,7 +337,7 @@ export class RuleEvaluator {
       this.threads.add(thread);
       const failed = (reason: string) => {
         if (thread.ready) this.lost(thread, reason);
-        else if (!thread.gone) void this.stop(thread, reason);
+        else if (!thread.gone) this.stop(thread, reason);
         reject(new Error(reason));
       };
       thread.timer = setTimeout(() => failed(`it was not ready after ${this.limits.startMs} ms`), this.limits.startMs);

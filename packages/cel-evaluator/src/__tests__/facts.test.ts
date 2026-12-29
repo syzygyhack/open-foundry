@@ -28,15 +28,35 @@ describe('the values of a rule', () => {
     ['more than 64 bits', 2n ** 63n, 'Int'], ['a bigint for a Float', 1n, 'Any'],
     ['NaN', NaN, 'Any'], ['NaN as a whole number', NaN, 'Int'], ['infinity', -Infinity, 'Any'], ['a date that is none', new Date('x'), 'Any'],
     ['half a character', '\ud83d', 'Any'], ['half a character in a name', { '\ud83d': 1 }, 'Any'], ['a function', () => 1, 'Any'], ['a circle', circle, 'Any'],
+    ['a Map', new Map([['status', 'x']]), 'Any'], ['a Set', new Set(['x']), 'Any'], ['a boxed value', new Boolean(false), 'Any'], ['bytes', new Uint8Array(2), 'Any'],
   ])('refuses %s', (_name, value, shape) => {
     expect(() => written(value, shape)).toThrow(FactsError);
     const inside: Shape = { list: { fields: { x: shape } } };
     expect(() => written([{ x: value }], inside)).toThrow(FactsError);
   });
 
+  it('reads an object of a class, as the PostgreSQL driver gives for an interval', () => {
+    class Interval { hours = 2; }
+    expect(written(new Interval())).toBe('{"hours":2.0}');
+    expect(() => writeFacts({}, {}, [['v', '\ud83d']])).toThrow('not valid Unicode');
+  });
+
   it('needs a value for every variable, and passes on no other', () => {
     expect(() => writeFacts({}, { v: 'Any' }, [])).toThrow('there is no value for v');
     expect(() => writeFacts({}, { constructor: 'Any' } as never, [])).toThrow('there is no value for constructor');
     expect(new TextDecoder().decode(writeFacts({ v: true, w: 1n }, { v: 'Any' }, [['v', 'x']]))).toBe('{"values":{"v":true},"unknown":[["v","x"]]}');
+  });
+
+  it('stops before it writes more than it may', () => {
+    const size = (value: unknown, limit: number) => writeFacts({ v: value }, { v: 'Int' }, [], limit).length;
+    expect(size([1, 2, 3], 43)).toBe(43);
+    expect(() => size([1, 2, 3], 42)).toThrow('the values are too large');
+    const started = performance.now();
+    const shared = 'x'.repeat(1000);
+    for (const large of [Array(1_000_000).fill(shared), new Array(2 ** 32 - 1), { [shared.repeat(5000)]: 1 }, shared.repeat(5000)]) {
+      expect(() => size(large, 1 << 20)).toThrow('the values are too large');
+    }
+    expect(() => writeFacts({}, {}, Array(1_000_000).fill([shared]), 1 << 20)).toThrow('the values are too large');
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });

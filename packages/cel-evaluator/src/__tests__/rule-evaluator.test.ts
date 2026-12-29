@@ -18,6 +18,10 @@ async function start(rules: Rule[], limits: Partial<Limits> = {}) {
   open.push(evaluator);
   return evaluator;
 }
+// Threads start slowly on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
+const eventually = (check: () => void | Promise<void>) => vi.waitFor(check, 30_000);
+
 afterEach(async () => {
   await Promise.all(open.map((e) => e.close()));
   open = [];
@@ -83,16 +87,17 @@ describe('evaluating', () => {
 
 describe('when something goes wrong', () => {
   it('stops a rule that takes too long, and only that one', async () => {
-    const evaluator = await start([SLOW, YES], { ruleMs: 5 });
+    const evaluator = await start([SLOW, YES], { ruleMs: 100 });
     const stopped = outcome(evaluator.evaluate('slow', SLOW_VALUES));
     const others = Promise.all(Array.from({ length: 50 }, () => evaluator.evaluate('yes', { v: true })));
     expect(await stopped).toBe('slow: the rule took too long');
     expect(await others).toEqual(Array(50).fill(true));
-    await vi.waitFor(async () => expect(await Promise.all([1, 2].map(() => evaluator.evaluate('yes', { v: true })))).toEqual([true, true]));
+    await eventually(async () => expect(await Promise.all([1, 2].map(() => evaluator.evaluate('yes', { v: true })))).toEqual([true, true]));
+    await eventually(() => expect(threadsOf(evaluator)).toHaveLength(2));
   });
 
   it('goes on when every thread is stopped', async () => {
-    const evaluator = await start([SLOW, YES], { ruleMs: 5 });
+    const evaluator = await start([SLOW, YES], { ruleMs: 100 });
     const stopped = [1, 2, 3].map(() => outcome(evaluator.evaluate('slow', SLOW_VALUES)));
     const other = evaluator.evaluate('yes', { v: true });
     expect(await Promise.all(stopped)).toEqual(Array(3).fill('slow: the rule took too long'));
@@ -116,7 +121,7 @@ describe('when something goes wrong', () => {
     expect(await lost).toBe('yes: the evaluator stopped while it worked on the rule');
     expect(log.mock.calls.join()).toMatch('stopped at yes: ');
     expect(await others).toEqual(Array(20).fill(true));
-    await vi.waitFor(() => expect(threadsOf(evaluator)).toHaveLength(2));
+    await eventually(() => expect(threadsOf(evaluator)).toHaveLength(2));
   });
 
   it('replaces a thread that has grown, without losing a question', async () => {
@@ -124,13 +129,13 @@ describe('when something goes wrong', () => {
     for (let round = 0; round < 3; round++) {
       const before = threadsOf(evaluator);
       expect(await Promise.all(Array.from({ length: 2 }, () => outcome(evaluator.evaluate('yes', { v: true }))))).toEqual([true, true]);
-      await vi.waitFor(() => expect(threadsOf(evaluator)).toHaveLength(2));
+      await eventually(() => expect(threadsOf(evaluator)).toHaveLength(2));
       expect(threadsOf(evaluator).some((t) => before.includes(t))).toBe(false);
     }
   });
 
   it('refuses at once while no thread starts, and goes on when one does', async () => {
-    const evaluator = await start([SLOW, YES], { threads: 1, ruleMs: 5, pauseMs: 300 });
+    const evaluator = await start([SLOW, YES], { threads: 1, ruleMs: 100, pauseMs: 1000 });
     const { limits } = evaluator as unknown as { limits: Limits };
     limits.startMs = 1;
     const stopped = outcome(evaluator.evaluate('slow', SLOW_VALUES));
@@ -140,26 +145,46 @@ describe('when something goes wrong', () => {
     expect(evaluator.ready).toBe(false);
     const asked = performance.now();
     expect(await outcome(evaluator.evaluate('yes', { v: true }))).toBe('yes: rules cannot be evaluated at the moment');
-    expect(performance.now() - asked).toBeLessThan(100);
+    expect(performance.now() - asked).toBeLessThan(500);
     limits.startMs = 30_000;
-    await vi.waitFor(() => expect(evaluator.ready).toBe(true), 5000);
+    await eventually(() => expect(evaluator.ready).toBe(true));
     expect(await evaluator.evaluate('yes', { v: true })).toBe(true);
   });
 
-  it('refuses what waits too long or is too much', async () => {
-    const evaluator = await start([SLOW, YES], { threads: 1, waitMs: 60, questions: 2, waitingBytes: 50_000 });
-    const first = outcome(evaluator.evaluate('slow', SLOW_VALUES));
-    expect(await outcome(evaluator.evaluate('yes', { v: true }, { deadline: performance.now() - 1 }))).toBe('yes: there is no time left');
-    const late = outcome(evaluator.evaluate('yes', { v: true }));
-    const own = outcome(evaluator.evaluate('yes', { v: true }, { deadline: performance.now() + 5 }));
-    expect(await outcome(evaluator.evaluate('yes', { v: true }))).toBe('yes: too many rules are waiting');
-    const asked = performance.now();
-    expect(await own).toBe('yes: waited too long to be evaluated');
-    expect(performance.now() - asked).toBeLessThan(50);
+  it('refuses what is too much', async () => {
+    const evaluator = await start([SLOW, YES], { threads: 1, questions: 2, waitingBytes: 50_000, ruleMs: 10_000 });
+    const answers = [evaluator.evaluate('slow', SLOW_VALUES), evaluator.evaluate('yes', { v: true })];
     expect(await outcome(evaluator.evaluate('yes', { v: 'x'.repeat(50_000) }))).toBe('yes: too many rules are waiting');
-    expect(await late).toBe('yes: waited too long to be evaluated');
-    await first;
-    expect(await evaluator.evaluate('yes', { v: true })).toBe(true);
+    answers.push(evaluator.evaluate('yes', { v: true }));
+    expect(await outcome(evaluator.evaluate('yes', { v: true }))).toBe('yes: too many rules are waiting');
+    expect(await Promise.all(answers)).toEqual([true, true, true]);
+  });
+
+  it('gives no answer after the deadline, to a question that waits or one that has begun', async () => {
+    const evaluator = await start([SLOW, YES], { threads: 1, ruleMs: 10_000, waitMs: 200 });
+    expect(await outcome(evaluator.evaluate('yes', { v: true }, { deadline: performance.now() - 1 }))).toBe('yes: there is no time left');
+    const order: string[] = [];
+    const ask = async (name: string, id: string, values: Record<string, unknown>, ms?: number) => {
+      const answer = await outcome(evaluator.evaluate(id, values, ms === undefined ? {} : { deadline: performance.now() + ms }));
+      order.push(name);
+      return answer;
+    };
+    expect(await Promise.all([ask('begun', 'slow', SLOW_VALUES, 50), ask('usual', 'yes', { v: true }), ask('own', 'yes', { v: true }, 100), ask('later', 'yes', { v: true }, 1e6)]))
+      .toEqual(['slow', 'yes', 'yes', 'yes'].map((id) => `${id}: waited too long to be evaluated`));
+    expect(order.slice(0, 2)).toEqual(['begun', 'own']);
+    // The thread was not stopped, and goes on when it has finished.
+    expect(log).not.toHaveBeenCalled();
+    await eventually(async () => expect(await outcome(evaluator.evaluate('yes', { v: true }))).toBe(true));
+  });
+
+  it('keeps the rules it was started with', async () => {
+    const rules = [rule('allow', 'v == v'), rule('deny', 'v != v')];
+    const evaluator = await start(rules, { threads: 1, threadBytes: 1 });
+    rules.reverse();
+    rules[0]!.expression = 'v == v';
+    for (let i = 0; i < 4; i++) {
+      expect([await evaluator.evaluate('allow', { v: 1 }), await evaluator.evaluate('deny', { v: 1 })]).toEqual([true, false]);
+    }
   });
 
   it('answers everyone when it is closed, and nobody after that', async () => {

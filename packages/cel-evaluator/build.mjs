@@ -38,6 +38,7 @@ function limitMemory(wasm) {
     let value = 0;
     for (let shift = 0, next = at; ; shift += 7) {
       const byte = wasm[next++];
+      if (byte === undefined || shift > 28) throw new Error('the module is damaged');
       value += (byte & 127) * 2 ** shift;
       if (byte < 128) return { value, next };
     }
@@ -49,6 +50,7 @@ function limitMemory(wasm) {
   };
   for (let at = 8; at < wasm.length;) {
     const { value: length, next: start } = size(at + 1);
+    if (start + length > wasm.length) throw new Error('the module is damaged');
     if (wasm[at] === 5) {
       const count = size(start);
       const initial = size(count.next + 1);

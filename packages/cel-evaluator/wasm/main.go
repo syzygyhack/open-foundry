@@ -21,7 +21,7 @@ var (
 
 func init() {
 	// Below the hard maximum of ../build.mjs, so that Go collects before it is reached.
-	debug.SetMemoryLimit(200 << 20)
+	debug.SetMemoryLimit(80 << 20)
 }
 
 func main() {}
