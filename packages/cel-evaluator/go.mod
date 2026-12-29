@@ -2,6 +2,9 @@ module github.com/openfoundry/cel-evaluator
 
 go 1.26.0
 
+// The version that everything here is built with. build.mjs and CI read it.
+toolchain go1.27.5
+
 require (
 	github.com/google/cel-go v0.31.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3

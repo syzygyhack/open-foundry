@@ -23,7 +23,7 @@ The monorepo is organised across four workspace roots:
 | `@openfoundry/sync` | JDBC connectors, Debezium CDC, overlay mode, conflict resolution (a library; no service runs it yet) |
 | `@openfoundry/observability` | OpenTelemetry traces, metrics, and structured logging |
 | `@openfoundry/sdk` | Generated TypeScript types; client calls are not implemented yet |
-| `cel-evaluator` | Go gRPC sidecar for CEL expression evaluation |
+| `@openfoundry/cel-evaluator` | CEL expression evaluation, in Go: the gRPC sidecar that the gateway uses, and the same as WebAssembly on worker threads, which will replace it |
 
 ### Domain Packs (`domain-packs/`)
 

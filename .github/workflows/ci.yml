@@ -43,12 +43,14 @@ jobs:
         run: pnpm run typecheck
       - name: Unit tests
         run: pnpm run test
-      # With the toolchain the image is built with.
-      - name: Rule evaluator tests (Go)
+      # With the toolchain the image is built with. The image scan does not see into
+      # WebAssembly, so the module's dependencies and Go itself are checked here.
+      - name: Rule evaluator tests and known vulnerabilities (Go)
         working-directory: packages/cel-evaluator
         run: |
           image=$(sed -n 's/^FROM \(golang:[^ ]*\) .*/\1/p' Dockerfile)
-          docker run --rm -v "$PWD:/app" -w /app "$image" go test ./...
+          docker run --rm -v "$PWD:/app" -w /app "$image" sh -c \
+            'go test ./... && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan module'
 
   postgres-integration:
     name: Postgres integration (AGE)
