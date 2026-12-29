@@ -28,7 +28,10 @@ export function writeFacts(
     if (!Object.hasOwn(values, name)) throw new FactsError(`there is no value for ${name}`);
     return `${text(name, name, budget)}:${write(values[name], shapes[name]!, name, 0, budget)}`;
   });
-  const paths = unknown.map((path) => `[${path.map((step) => text(step, step, budget)).join()}]`);
+  const paths = unknown.map((path) => {
+    spend(budget, 3); // [] and a comma
+    return `[${path.map((step) => text(step, step, budget)).join()}]`;
+  });
   const facts = new TextEncoder().encode(`{"values":{${variables.join()}},"unknown":[${paths.join()}]}`);
   if (facts.length > maxBytes) throw new FactsError(TOO_LARGE);
   return facts;
@@ -47,7 +50,7 @@ function spend(budget: Budget, size: number): void {
 function write(value: unknown, shape: Shape, path: string, depth: number, budget: Budget): string {
   if (depth > MAX_DEPTH) throw new FactsError(`${path} has too many levels`);
   // The shortest value and a comma, or an empty object.
-  spend(budget, 2);
+  if (typeof value !== 'string') spend(budget, 2);
   switch (typeof value) {
     case 'undefined':
       return 'null';
@@ -86,7 +89,7 @@ function write(value: unknown, shape: Shape, path: string, depth: number, budget
 }
 
 function text(value: string, path: string, budget: Budget): string {
-  spend(budget, value.length);
+  spend(budget, value.length + 2);
   // Half of a pair would become another character on the way.
   if (!value.isWellFormed()) throw new FactsError(`${path} holds text that is not valid Unicode`);
   return JSON.stringify(value);

@@ -2,6 +2,7 @@ package rules
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -349,6 +350,29 @@ func TestLargeObjects(t *testing.T) {
 	} {
 		if got := ask(t, expression, input); got != want {
 			t.Errorf("%s\n\tgave %s\n\twant %s", expression, got, want)
+		}
+	}
+}
+
+// Objects without a name in common are different at the first, but not free to compare.
+func TestDifferentNames(t *testing.T) {
+	object := func(prefix, more string) string {
+		fields := []string{}
+		for i := range 2000 {
+			fields = append(fields, `"`+prefix+strconv.Itoa(i)+`": 1`)
+		}
+		return "{" + strings.Join(fields, ",") + more + "}"
+	}
+	input := `{"values": {"patient": ` + object("a", "") + `, "ward": ` + object("b", "") + `}}`
+	if got := ask(t, "[0,1,2,3,4,5,6,7,8,9].all(i, [0,1,2,3,4,5,6,7,8,9].all(j, patient != ward))", input); got != "the rule takes too many steps" {
+		t.Errorf("gave %s", got)
+	}
+	// Which of two reasons to refuse comes first does not change.
+	big := "[" + strings.TrimSuffix(strings.Repeat("1,", 50000), ",") + "]"
+	input = `{"values": {"patient": {"a": 1, "big": ` + big + `, "num": 9007199254740993}, "ward": {"a": 2, "big": ` + big + `, "num": 9007199254740992.0}}}`
+	for range 20 {
+		if got := ask(t, "patient == ward", input); got != "the rule takes too many steps" {
+			t.Fatalf("gave %s", got)
 		}
 	}
 }

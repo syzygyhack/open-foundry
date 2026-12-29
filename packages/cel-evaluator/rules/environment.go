@@ -245,6 +245,7 @@ func (c *comparison) maps(a, b traits.Mapper) {
 	}
 	for it := keysOf(a); it.HasNext() == types.True && c.count <= MaxSteps; {
 		key := it.Next()
+		c.count++
 		if right, ok := fieldOf(b, key); ok {
 			left, _ := fieldOf(a, key)
 			c.pair(left, right)
@@ -256,7 +257,7 @@ func (c *comparison) maps(a, b traits.Mapper) {
 // not have.
 func keysOf(value traits.Mapper) traits.Iterator {
 	if o, ok := value.(*object); ok {
-		return o.Mapper.Iterator()
+		return o.names()
 	}
 	return value.Iterator()
 }

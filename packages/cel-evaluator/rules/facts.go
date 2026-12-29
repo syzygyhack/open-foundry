@@ -158,6 +158,8 @@ type object struct {
 	hidden map[string]string
 	// The first path that is not known in this object or further down.
 	holds string
+	// The names of the fields in order, once they have been asked for.
+	sorted []string
 }
 
 func newObject(facts *Facts, fields map[string]ref.Val) *object {
@@ -244,10 +246,17 @@ func (o *object) ConvertToNative(kind reflect.Type) (any, error) {
 // Iterator goes through the names in order, so that a rule always takes the same steps.
 func (o *object) Iterator() traits.Iterator {
 	o.readsAll()
-	names := make([]string, 0, len(o.fields))
-	for name := range o.fields {
-		names = append(names, name)
+	return o.names()
+}
+
+// names gives the names in order, without noting that they are read.
+func (o *object) names() traits.Iterator {
+	if o.sorted == nil {
+		o.sorted = make([]string, 0, len(o.fields))
+		for name := range o.fields {
+			o.sorted = append(o.sorted, name)
+		}
+		sort.Strings(o.sorted)
 	}
-	sort.Strings(names)
-	return types.NewStringList(types.DefaultTypeAdapter, names).Iterator()
+	return types.NewStringList(types.DefaultTypeAdapter, o.sorted).Iterator()
 }

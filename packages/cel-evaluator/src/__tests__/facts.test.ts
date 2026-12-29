@@ -56,7 +56,10 @@ describe('the values of a rule', () => {
     for (const large of [Array(1_000_000).fill(shared), new Array(2 ** 32 - 1), { [shared.repeat(5000)]: 1 }, shared.repeat(5000)]) {
       expect(() => size(large, 1 << 20)).toThrow('the values are too large');
     }
-    expect(() => writeFacts({}, {}, Array(1_000_000).fill([shared]), 1 << 20)).toThrow('the values are too large');
+    for (const path of [[shared], [], Array(1000).fill('')]) {
+      expect(() => writeFacts({}, {}, Array(1_000_000).fill(path), 1 << 20)).toThrow('the values are too large');
+    }
+    expect(size('', 32)).toBe(32);
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
