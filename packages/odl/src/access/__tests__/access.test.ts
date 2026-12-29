@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -36,8 +36,7 @@ type b
   });
 
   it('reads every shipped rule file', () => {
-    const files = ['domain-packs', 'examples'].flatMap((dir) => readdirSync(join(ROOT, dir), { recursive: true, encoding: 'utf8' })
-      .filter((file) => file.endsWith('.fga') && !file.includes('node_modules')).map((file) => join(ROOT, dir, file)));
+    const files = globSync('{domain-packs,examples}/*/permissions/*.fga', { cwd: ROOT }).map((file) => join(ROOT, file));
     expect(files.length).toBeGreaterThanOrEqual(4);
     for (const file of files) expect(parseAccessRules(readFileSync(file, 'utf8')).permissions.size, file).toBeGreaterThan(0);
   });
