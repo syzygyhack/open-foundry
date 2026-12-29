@@ -32,3 +32,6 @@ connectors:
 
 permissions:
   - permissions/aml-roles.fga
+
+fieldPermissions:
+  - permissions/field-permissions.yaml

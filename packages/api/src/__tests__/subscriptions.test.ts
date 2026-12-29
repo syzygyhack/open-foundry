@@ -625,14 +625,20 @@ describe('subscription resolver shape (graphql-js execution contract)', () => {
   // but the subscription FIELD may differ (plural "patientsChanged"). Without an
   // explicit resolve, graphql-js's default resolver looks up the field name and
   // returns undefined — so `patientsChanged` delivered nothing.
-  it('resolve() extracts the change event by topic key, not field name', () => {
+  it('resolve() withholds old values if it cannot tell who is asking', async () => {
+    const event = mapObjectEvent(createObjectUpdatedEvent('Patient', 'p-1'))!.changeEvent;
+    const { resolve } = createIdFilteredSubscription(new PubSub(), 'patientChanged');
+    expect(await resolve({ patientChanged: event })).toEqual({ ...event, previousValues: null });
+  });
+
+  it('resolve() extracts the change event by topic key, not field name', async () => {
     const evt = { changeType: 'UPDATED', object: { id: 'p-1', _type: 'Patient' } };
     const idSub = createIdFilteredSubscription(new PubSub(), 'patientChanged');
     const filterSub = createFilteredSubscription(new PubSub(), 'patientChanged');
-    expect(idSub.resolve({ patientChanged: evt })).toBe(evt);
+    expect(await idSub.resolve({ patientChanged: evt })).toBe(evt);
     // The plural foosChanged field receives the same topic-keyed payload.
-    expect(filterSub.resolve({ patientChanged: evt })).toBe(evt);
-    expect(filterSub.resolve({})).toBeUndefined();
+    expect(await filterSub.resolve({ patientChanged: evt })).toBe(evt);
+    expect(await filterSub.resolve({})).toBeUndefined();
   });
 });
 

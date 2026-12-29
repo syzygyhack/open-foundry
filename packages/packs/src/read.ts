@@ -56,6 +56,12 @@ export function readYaml<T = unknown>(kind: Kind, file: string, text: string, pr
 
   visit(doc, {
     Alias: (_key, node) => report(node.range?.[0], `The alias "*${node.source}" is not allowed; write the value out.`),
+    // It would become another text: the role 01 would be "1".
+    Pair: (_key, { key }) => {
+      const offset = isNode(key) ? key.range?.[0] : undefined;
+      if (!isScalar(key)) report(offset, 'A key must be a text, not a list or a group of keys.');
+      else if (typeof key.value !== 'string') report(offset, `The key ${key.source || 'that is empty'} is not a text to YAML; write it in quotes.`);
+    },
   });
   if (problems.length > before) return undefined;
 
@@ -141,6 +147,7 @@ function messageOf(error: ErrorObject, root: unknown): string {
     case 'enum': return `${name} must be one of: ${(error.params as { allowedValues: unknown[] }).allowedValues.join(', ')}.`;
     case 'const': return `${name} must be ${JSON.stringify((error.params as { allowedValue: unknown }).allowedValue)}.`;
     case 'pattern': return `${name} ${schema?.description ?? error.message}.`;
+    case 'minItems': case 'minProperties': return `${name} must not be empty; leave it out.`;
     case 'uniqueItems': return `${name} names the same thing twice.`;
     default: return `${name} ${error.message}.`;
   }

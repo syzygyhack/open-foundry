@@ -315,7 +315,7 @@ type Diagnosis @objectType {
 
 ### 2.3 Directives Reference
 
-> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. `@sensitive` only changes the generated TypeScript types. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
+> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. `@sensitive` makes field permissions a must (Section 7.1.3); it does not affect logs. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
 
 | Directive | Applies To | Description |
 |-----------|-----------|-------------|
@@ -334,7 +334,7 @@ type Diagnosis @objectType {
 | `@constraint(expr)` | field, type | Validation expression. Field-level: `value` refers to the field (e.g., `"value >= 0"`). Type-level: `this` refers to the object (e.g., `"this.endDate > this.startDate"`). See Section 2.3.2. |
 | `@default(value)` | field | Constant that a new object or link gets if the field is left out. See Section 2.3.4. |
 | `@immutable` | field | Field value cannot be changed after object creation. See Section 2.3.3. |
-| `@sensitive` | field | Marks field as containing sensitive data (affects logging, access) |
+| `@sensitive` | field | Not everybody may see the field: the pack needs field permissions for the type that do not make it visible to all. See Section 7.1.3 |
 | `@terminology(system)` | field | Binds a CodeableConcept field to a terminology system |
 | `@searchable` | field | Includes a `String` field in the full-text index when supported |
 
@@ -1933,7 +1933,23 @@ This model encodes: a user assigned to a ward can view and edit patients admitte
 
 #### 7.1.3 Field-Level Security Behaviour
 
-> **Partly built.** The primary field keeps the nullability declared for it, and is best named `id`: another name is not filled in everywhere.
+> **Partly built.** The primary field keeps the nullability declared for it, and must be named `id`.
+
+**Field permissions.** A pack says which roles see which fields of an object or link type:
+
+```yaml
+- objectType: Patient
+  alwaysVisible: [status]
+  fieldsByRole:
+    clinician: [nhsNumber, name, clinicalNotes]
+    receptionist: [nhsNumber, name]
+  hidden: [importKey]
+```
+
+1. The roles are those of the caller's login, matched by their exact name. A caller sees what any of their roles sees.
+2. If a type is listed, each of its stored fields MUST be named: under roles, under `alwaysVisible`, or under `hidden`, and in only one of the three. A pack where one is missing is refused. The primary field is always visible and MUST NOT be named.
+3. A type with a `@sensitive` field MUST be listed, and the field MUST NOT be under `alwaysVisible`.
+4. A type that is not listed shows all its fields to whoever may see the object.
 
 Returning `null` for a non-null (`!`) field would trigger GraphQL's null-bubbling behaviour, which propagates the null up to the nearest nullable parent and can destroy entire response subtrees. Because Open Foundry always supports field-level redaction, the generated GraphQL API wraps non-primary ObjectType fields in a nullable envelope in all deployments.
 

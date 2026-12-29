@@ -166,7 +166,7 @@ function createInMemoryFgaClient(): OpenFgaClientInterface & {
 /** Patient field permissions per spec Section 7.1.3. */
 const PATIENT_FIELD_CONFIG: FieldPermissionConfig = {
   objectType: "patient",
-  fieldsByRelation: {
+  fieldsByRole: {
     // Clinicians see everything
     clinician: [
       "nhsNumber", "name", "dateOfBirth", "demographics", "clinicalNotes",
@@ -429,7 +429,7 @@ describe("AuthorizationService", () => {
       expect(result.data.clinicalNotes).toBe("History of cardiac issues");
     });
 
-    it("redacts for a role NOT present in fieldsByRelation — exact key match, no fuzzy/prefix", () => {
+    it("redacts for a role NOT present in fieldsByRole — exact key match, no fuzzy/prefix", () => {
       // Regression guard: field-permission relation keys are matched against the
       // caller's platform roles EXACTLY. A pack keyed `nurse` while the runtime
       // role was `nurse_in_charge` silently nulled all sensitive fields for
@@ -452,6 +452,10 @@ describe("AuthorizationService", () => {
       const visible = authz.getVisibleFields("nic-1", ["nurse_in_charge"], "patient");
       expect(visible).toBeDefined();
       expect([...visible!]).toEqual(["id"]);
+    });
+
+    it("a role with the name of something that every object has sees nothing more", () => {
+      expect([...authz.getVisibleFields("x", ["constructor", "__proto__"], "patient")!]).toEqual(["id"]);
     });
 
     it("unknown object type returns data unredacted", () => {
@@ -481,6 +485,12 @@ describe("AuthorizationService", () => {
       expect(v1).not.toBe(v2);
       expect(v1!.has("clinicalNotes")).toBe(false);
       expect(v2!.has("clinicalNotes")).toBe(true);
+    });
+
+    it("keeps apart roles whose names have a comma in them", () => {
+      const service = new AuthorizationService({} as never, [{ objectType: "T", alwaysVisible: ["id"], fieldsByRole: { a: ["secret"] } }]);
+      expect(service.getVisibleFields("u", ["a", "b"], "T")!.has("secret")).toBe(true);
+      expect(service.getVisibleFields("u", ["a,b"], "T")!.has("secret")).toBe(false);
     });
 
     it("clearFieldCache resets per-request cache", () => {

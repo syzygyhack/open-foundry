@@ -57,6 +57,11 @@ function isPrimaryField(field: FieldDefinition): boolean {
   return field.directives.some(d => d.kind === 'primary');
 }
 
+/** Follows links or counts them. No part of the object: what it leads to is checked by itself. */
+function isVirtualField(field: FieldDefinition): boolean {
+  return field.directives.some(d => d.kind === 'link' || d.kind === 'computed');
+}
+
 function isParamField(field: FieldDefinition): boolean {
   return field.directives.some(d => d.kind === 'param');
 }
@@ -222,7 +227,7 @@ function objectToGraphQL(obj: OntologyObject, objectType: ObjectType): Record<st
     if (isPrimaryField(field)) {
       // Primary field (usually 'id') maps to _id
       result[field.name] = obj[`_${field.name}`] ?? obj[field.name];
-    } else {
+    } else if (!isVirtualField(field)) {
       result[field.name] = obj[field.name];
     }
   }

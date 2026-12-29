@@ -73,7 +73,7 @@ let patient2Id: string;
 // Field permission config: receptionist can see demographics but NOT clinicalNotes
 const patientFieldConfig: FieldPermissionConfig = {
   objectType: 'Patient',
-  fieldsByRelation: {
+  fieldsByRole: {
     receptionist: ['id', 'nhsNumber', 'name', 'dateOfBirth', 'status'],
     nurse: ['id', 'nhsNumber', 'name', 'dateOfBirth', 'status', 'clinicalNotes', 'currentWard'],
     clinician: ['id', 'nhsNumber', 'name', 'dateOfBirth', 'status', 'clinicalNotes', 'currentWard'],

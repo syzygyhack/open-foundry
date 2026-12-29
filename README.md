@@ -206,10 +206,10 @@ the authorization model, and exits rather than starting without them.
 
 Two things worth knowing before you rely on the defaults:
 
-- **Field redaction is policy-driven.** Marking a field `@sensitive` records
-  intent; redaction engages for an object type only once a
-  `permissions/field-permissions.yaml` lists it — after which every unlisted
-  stored field is hidden. Link fields are not redacted: following one checks
+- **Who sees which fields is up to the pack.** For a type in
+  `permissions/field-permissions.yaml`, every stored field is given to roles, to
+  everybody or to nobody; a type with a `@sensitive` field has to be there. Any
+  other type shows all its fields to whoever sees the object. Link fields are not redacted: following one checks
   the caller's access to each linked object, and the links themselves
   (admission dates, for example) are visible to a viewer of either end unless
   a data subject at one end refuses consent.

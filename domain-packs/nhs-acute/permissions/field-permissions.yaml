@@ -1,17 +1,10 @@
-# Field-level permission configuration for NHS Acute domain pack.
-#
-# Maps object types to role-based field visibility rules per spec Section 7.1.3.
-# Fields not listed in any relation are never visible unless in alwaysVisible.
-#
-# Field names MUST match the ObjectType schema (patient.odl, discharge-record.odl).
-# Virtual @link fields and system fields (_id, _redactedFields, etc.) are not
-# subject to redaction and should not be listed here.
+# Who sees which fields, by the roles that a login gives. Every stored field of a type
+# is named once: under roles, under alwaysVisible, or under hidden.
 
 - objectType: Patient
   alwaysVisible:
-    - id
     - status
-  fieldsByRelation:
+  fieldsByRole:
     clinician:
       - nhsNumber
       - name
@@ -19,6 +12,7 @@
       - given
       - dateOfBirth
       - triageCategory
+      - presentingComplaint
     nurse_in_charge:
       - nhsNumber
       - name
@@ -26,6 +20,7 @@
       - given
       - dateOfBirth
       - triageCategory
+      - presentingComplaint
     admin:
       - nhsNumber
       - name
@@ -39,9 +34,8 @@
 
 - objectType: DischargeRecord
   alwaysVisible:
-    - id
     - dischargeDate
-  fieldsByRelation:
+  fieldsByRole:
     clinician:
       - patient
       - ward

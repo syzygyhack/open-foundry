@@ -86,7 +86,7 @@ Tests run at every layer:
 | Postgres integration | Live PostgreSQL + Apache AGE provider — DDL, graph traversal, multi-tenancy | When `PG_TEST_URL` is set |
 | Docker-stack integration | Full Compose stack — governed action pipeline, REST/GraphQL/FHIR, subscriptions | Against a running stack |
 | Enforcement E2E | Production-mode security (real OIDC + OpenFGA), capability gating, and consent-vocabulary validation | Env-gated (`SECURITY_E2E` / `CAPABILITY_E2E` / `CONSENT_VOCAB_E2E`); a dedicated CI job |
-| Upgrade check (`tests/upgrade`) | A saved, filled v0.4.5 deployment is restored and started on the current build: no row is lost, every user sees what they saw, and actions work | `node tests/upgrade/check.mjs` with built images; part of the enforcement CI job |
+| Upgrade check (`tests/upgrade`) | A saved, filled v0.4.5 deployment is restored and started on the current build: no row is lost, every user sees what they saw but for listed changes, and actions work | `node tests/upgrade/check.mjs` with built images; part of the enforcement CI job |
 | Contract check (`tests/contract`) | The APIs, event formats, settings and chart values have lost nothing since the last release, and its packs still load. Intended breaks are listed in `accepted.txt` | `node tests/contract/check.mjs` after a build; part of the unit test CI job |
 
 The enforcement E2E specs boot the stack in non-default modes (production mode, a

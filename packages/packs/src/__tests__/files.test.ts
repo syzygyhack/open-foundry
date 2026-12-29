@@ -14,7 +14,7 @@ const SHIPPED: Record<Exclude<Kind, 'pack'>, string> = {
   connector: 'domain-packs/*/connectors/*.yaml',
 };
 /** Groups whose keys are the author's own names; they are checked against the schema of the pack. */
-const NAMES = new Set(['set', 'properties', 'data', 'body', 'headers', 'fields', 'fieldsByRelation']);
+const NAMES = new Set(['set', 'properties', 'data', 'body', 'headers', 'fields', 'fieldsByRole']);
 
 function read(kind: Kind, text: string): Problem[] {
   const problems: Problem[] = [];

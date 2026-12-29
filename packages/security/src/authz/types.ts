@@ -13,36 +13,15 @@ export type PermissionLevel =
   | "field";   // Which properties are visible per role
 
 /**
- * Field-level permission rule.
- *
- * Defines which fields are visible to which relations on a given object type.
- * Fields not listed for a relation are redacted.
- */
-export interface FieldPermissionRule {
-  /** The OpenFGA object type (e.g., "patient"). */
-  objectType: string;
-  /** The relation that must hold for field access (e.g., "viewer", "clinician"). */
-  relation: string;
-  /** Fields visible to holders of this relation. All other fields are redacted. */
-  visibleFields: string[];
-}
-
-/**
- * Field-level permission configuration for an object type.
- *
- * Maps relation names to sets of visible fields.
- * Used for field-level redaction per Section 7.1.3.
+ * Who sees which fields of a type (Section 7.1.3). A field that is neither always
+ * visible nor listed for a role of the caller is redacted.
  */
 export interface FieldPermissionConfig {
-  /** Object type this configuration applies to (e.g., "patient"). */
+  /** The object or link type, as the schema names it. */
   objectType: string;
-  /**
-   * Map of relation → visible field names.
-   * A user holding a given relation sees only the listed fields.
-   * Primary key fields (e.g., "id") should always be included.
-   */
-  fieldsByRelation: Record<string, string[]>;
-  /** Fields that are never redacted regardless of relation (e.g., primary keys). */
+  /** By the roles that the login of the caller gives. The names have to be the same. */
+  fieldsByRole: Record<string, string[]>;
+  /** The ID among them, since it is never redacted. */
   alwaysVisible: string[];
 }
 
