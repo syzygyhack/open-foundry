@@ -1,0 +1,28 @@
+{
+  "name": "@openfoundry/cel-evaluator",
+  "version": "0.1.0",
+  "description": "Evaluates the CEL rules of domain packs, in WebAssembly on worker threads",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist coverage"
+  },
+  "files": [
+    "dist"
+  ],
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "vitest": "^5.1.0"
+  }
+}

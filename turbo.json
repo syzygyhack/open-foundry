@@ -4,6 +4,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["RULES_WASM"],
       "outputs": ["dist/**"]
     },
     "test": {
