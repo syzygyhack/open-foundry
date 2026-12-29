@@ -22,13 +22,12 @@ import type {
 import { OpenFoundryError } from '@openfoundry/spi';
 
 import { parseActionManifest } from '../../parser/index.js';
-import { ActionExecutor, logger, readLinkPages } from '../action-executor.js';
+import { logger, readLinkPages } from '../action-executor.js';
+import { executorWith } from './with-rules.js';
 import type {
   ActionActor,
   ActionContext,
   SecurityLayer,
-  CelEvaluator,
-  CelEvalResult,
   AuditWriter,
   ActionEventPublisher,
   SideEffectHandler,
@@ -443,147 +442,8 @@ effects:
     subject: "patient"
     purpose: "DIRECT_CARE"
     decision: "GRANT"
-    condition: "params.consent != false"
+    condition: "!(has(params.consent) && params.consent == false)"
 `;
-
-// ---------------------------------------------------------------------------
-// Mock CEL Evaluator
-// ---------------------------------------------------------------------------
-
-/**
- * Mock CEL evaluator that interprets simple expressions against the context.
- * Supports: dot-path access, string literals, equality, inequality, null checks,
- * boolean OR/AND, and hasRole() calls.
- */
-function createMockCelEvaluator(): CelEvaluator {
-  return {
-    async evaluate(expression: string, variables: Record<string, unknown>): Promise<CelEvalResult> {
-      try {
-        const value = evalCelExpression(expression, variables);
-        return { value };
-      } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err) };
-      }
-    },
-  };
-}
-
-function evalCelExpression(expr: string, ctx: Record<string, unknown>): unknown {
-  expr = expr.trim();
-
-  // Handle OR (||)
-  if (expr.includes('||')) {
-    const parts = splitTopLevel(expr, '||');
-    if (parts.length > 1) {
-      return parts.some((p) => evalCelExpression(p, ctx) === true);
-    }
-  }
-
-  // Handle AND (&&)
-  if (expr.includes('&&')) {
-    const parts = splitTopLevel(expr, '&&');
-    if (parts.length > 1) {
-      return parts.every((p) => evalCelExpression(p, ctx) === true);
-    }
-  }
-
-  // Handle != comparison
-  if (expr.includes('!=')) {
-    const [left, right] = expr.split('!=').map((s) => s.trim());
-    if (left && right) {
-      const lVal = resolveValue(left, ctx);
-      const rVal = resolveValue(right, ctx);
-      return lVal !== rVal;
-    }
-  }
-
-  // Handle == comparison
-  if (expr.includes('==')) {
-    const [left, right] = expr.split('==').map((s) => s.trim());
-    if (left && right) {
-      const lVal = resolveValue(left, ctx);
-      const rVal = resolveValue(right, ctx);
-      return lVal === rVal;
-    }
-  }
-
-  // Handle hasRole() calls: actor.hasRole('clinician')
-  const hasRoleMatch = expr.match(/^actor\.hasRole\('(\w+)'\)$/);
-  if (hasRoleMatch) {
-    const role = hasRoleMatch[1]!;
-    const actor = ctx['actor'] as { roles?: string[] } | undefined;
-    return actor?.roles?.includes(role) ?? false;
-  }
-
-  // Simple value resolution
-  return resolveValue(expr, ctx);
-}
-
-function resolveValue(expr: string, ctx: Record<string, unknown>): unknown {
-  expr = expr.trim();
-
-  // String literal: 'VALUE'
-  if (expr.startsWith("'") && expr.endsWith("'")) {
-    return expr.slice(1, -1);
-  }
-
-  // null literal
-  if (expr === 'null') return null;
-  // boolean literals
-  if (expr === 'true') return true;
-  if (expr === 'false') return false;
-
-  // Dot-path: patient.status, params.reason, etc.
-  const parts = expr.split('.');
-
-  // Handle hasRole at the end
-  if (parts.length >= 2 && parts[parts.length - 1]?.startsWith('hasRole(')) {
-    // Already handled above
-    return evalCelExpression(expr, ctx);
-  }
-
-  let current: unknown = ctx;
-  for (const part of parts) {
-    if (current === null || current === undefined) return null;
-    if (typeof current === 'object') {
-      current = (current as Record<string, unknown>)[part];
-    } else {
-      return null;
-    }
-  }
-
-  return current ?? null;
-}
-
-/** Split expression by operator at top level (not within quotes). */
-function splitTopLevel(expr: string, op: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let inQuote = false;
-  let current = '';
-
-  for (let i = 0; i < expr.length; i++) {
-    const ch = expr[i]!;
-    if (ch === "'") {
-      inQuote = !inQuote;
-      current += ch;
-    } else if (!inQuote && ch === '(') {
-      depth++;
-      current += ch;
-    } else if (!inQuote && ch === ')') {
-      depth--;
-      current += ch;
-    } else if (!inQuote && depth === 0 && expr.slice(i, i + op.length) === op) {
-      parts.push(current);
-      current = '';
-      i += op.length - 1;
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current);
-  return parts;
-}
 
 // ---------------------------------------------------------------------------
 // Mock Security Layer
@@ -712,7 +572,7 @@ describe('ActionExecutor', () => {
   let auditWriter: ReturnType<typeof createMockAuditWriter>;
   let sideEffectHandler: ReturnType<typeof createMockSideEffectHandler>;
   let eventPublisher: ReturnType<typeof createMockEventPublisher>;
-  let executor: ActionExecutor;
+  let executor: ReturnType<typeof executorWith>;
 
   beforeEach(async () => {
     const fixtures = await setupStorage();
@@ -728,10 +588,9 @@ describe('ActionExecutor', () => {
     sideEffectHandler = createMockSideEffectHandler();
     eventPublisher = createMockEventPublisher();
 
-    executor = new ActionExecutor({
+    executor = executorWith({
       storage,
       security: createAllowAllSecurity(),
-      cel: createMockCelEvaluator(),
       auditWriter,
       sideEffectHandler,
       eventPublisher,
@@ -1078,10 +937,9 @@ describe('ActionExecutor', () => {
 
   describe('authorization failures', () => {
     it('rejects unauthorized actor', async () => {
-      const denyExecutor = new ActionExecutor({
+      const denyExecutor = executorWith({
         storage,
         security: createDenySecurity('Insufficient permissions'),
-        cel: createMockCelEvaluator(),
         auditWriter,
       });
 
@@ -1114,21 +972,8 @@ describe('ActionExecutor', () => {
 
   describe('transaction rollback on effect failure', () => {
     it('rolls back all effects when one fails', async () => {
-      // Use a CEL evaluator that throws on a specific condition to
-      // simulate a mid-transaction failure after the first effect succeeds
-      const failingCel: CelEvaluator = {
-        async evaluate(expression: string, variables: Record<string, unknown>): Promise<CelEvalResult> {
-          // Trigger failure on a specific condition to simulate effect error
-          if (expression === 'shouldFail != null') {
-            throw new Error('Simulated effect failure');
-          }
-          // Otherwise delegate to normal evaluator for preconditions etc.
-          return createMockCelEvaluator().evaluate(expression, variables);
-        },
-      };
-
       // Craft a manifest that updates patient first (success), then
-      // hits a condition that throws (causing rollback)
+      // hits a condition that cannot be evaluated (causing rollback)
       const failYaml = `
 action: AdmitPatient
 version: 1
@@ -1142,16 +987,15 @@ effects:
 
   - type: updateObject
     target: "patient"
-    condition: "shouldFail != null"
+    condition: "patient.missing != null"
     set:
       status: "FAILED"
 `;
       const { manifest } = parseActionManifest(failYaml);
 
-      const failExecutor = new ActionExecutor({
+      const failExecutor = executorWith({
         storage,
         security: createAllowAllSecurity(),
-        cel: failingCel,
         auditWriter,
       });
 
@@ -1187,12 +1031,10 @@ effects:
 
   describe('a rule that asks about facts it was not given', () => {
     afterEach(() => { vi.restoreAllMocks(); });
-    const unanswerable: CelEvaluator = {
-      evaluate: async (expr, vars) => (expr.includes('has_link')
-        ? { error: `evaluating expression "${expr}": has_link cannot be answered: the links of this object were not supplied` }
-        : createMockCelEvaluator().evaluate(expr, vars)),
-    };
-    const run = async (schema: ParsedSchema, condition?: string) => {
+    type Values = Record<string, Record<string, unknown>>;
+    const seen: Array<[string, Values]> = [];
+    beforeEach(() => { seen.length = 0; });
+    const run = async (schema: ParsedSchema, condition?: string, evaluate?: () => Promise<boolean>) => {
       const { manifest } = parseActionManifest(`
 action: AdmitPatient
 version: 1
@@ -1200,35 +1042,47 @@ reversible: false
 effects:
   - type: updateObject
     target: "patient"
-${condition ? `    condition: "${condition}"\n` : ''}    set:
+${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
       status: "ACTIVE"
 `);
-      const result = await new ActionExecutor({ storage, security: createAllowAllSecurity(), cel: unanswerable, auditWriter }).execute(
+      const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter }, (rules) => ({
+        evaluate: async (id, values, question) => {
+          seen.push([id, structuredClone(values) as Values]);
+          return evaluate ? evaluate() : rules.evaluate(id, values, question);
+        },
+      })).execute(
         manifest!, { patient: patient._id, ward: ward._id, consultant: consultant._id }, ACTOR, ACTION_CTX, schema,
       );
       return { result, status: (await storage.getObject(REQ_CTX, 'Patient', patient._id))!.status };
     };
-
-    it('refuses the action when it is the condition of an effect', async () => {
-      const { result, status } = await run(NHS_SCHEMA, "!has_link(patient, 'AdmittedTo')");
-      expect(result.success).toBe(false);
-      expect(result.errors[0]!.message).toContain('cannot be checked');
+    const constrained = (schema: ParsedSchema, expr: string): ParsedSchema => ({
+      ...schema,
+      objectTypes: schema.objectTypes.map((o) => (o.name === 'Patient'
+        ? { ...o, directives: [...o.directives, { kind: 'constraint' as const, expr }] } : o)),
+    });
+    const refused = async (schema: ParsedSchema, condition?: string, evaluate?: () => Promise<boolean>) => {
+      const { result, status } = await run(schema, condition, evaluate);
+      expect(result.success, condition).toBe(false);
+      expect(result.errors[0]?.message).toContain('cannot be checked');
       expect(status).toBe('WAITING');
+    };
+
+    it('refuses the action when a condition or a constraint has no answer', async () => {
+      await refused(NHS_SCHEMA, "patient.colour == 'red'");
+      await refused(NHS_SCHEMA, 'patient.name');
+      await refused(constrained(NHS_SCHEMA, "this.colour == 'red'"));
+      await refused(NHS_SCHEMA, 'patient.name != null', async () => { throw new Error('no thread is left'); });
     });
 
-    it('refuses the action on any other evaluation error, or an answer that is not yes or no', async () => {
-      for (const answer of [{ error: 'no such key: colour' }, { value: 'yes' }, {}] as CelEvalResult[]) {
-        vi.spyOn(unanswerable, 'evaluate').mockResolvedValueOnce(answer);
-        const { result, status } = await run(NHS_SCHEMA, "patient.colour == 'red'");
-        expect(result.errors[0]?.message).toContain('cannot be checked');
-        expect(status).toBe('WAITING');
-      }
+    it('does not start with a rule that asks for facts nobody supplies', async () => {
+      for (const [schema, condition] of [
+        [NHS_SCHEMA, "!has_link(patient, 'AdmittedTo')"], [constrained(NHS_SCHEMA, "has_link(this, 'ApprovedBy')"), undefined],
+      ] as const) await expect(run(schema, condition)).rejects.toThrow('has_link');
     });
 
     it('gives rules null for a link the object does not have, and for a field left out', async () => {
-      const evaluate = vi.spyOn(unanswerable, 'evaluate').mockResolvedValue({ value: true });
       const text = { name: 'String', nonNull: false, isList: false, listElementNonNull: false };
-      const schema: ParsedSchema = {
+      const schema = constrained({
         ...NHS_SCHEMA,
         objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient' ? {
           ...o,
@@ -1237,23 +1091,15 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
             { name: 'ward', type: { ...text, name: 'Ward' }, directives: [{ kind: 'link' as const, type: 'AdmittedTo', direction: 'OUTBOUND' as const }] },
             { name: 'number', type: text, directives: [] },
           ],
-          directives: [...o.directives, { kind: 'constraint' as const, expr: 'this.number == null || size(this.number) == 10' }],
         } : o)),
-      };
-      expect((await run(schema, 'patient.ward == null')).result.success).toBe(true);
-      const seen = (part: string) => evaluate.mock.calls.find(([expr]) => expr.includes(part))![1] as Record<string, Record<string, unknown>>;
-      expect(seen('patient.ward')['patient']).toHaveProperty('ward', null);
-      expect(seen('this.number')['this']).toHaveProperty('number', null);
+      }, 'this.number == null || size(this.number) == 10');
+      expect((await run(schema, 'patient.ward == null')).result.errors).toEqual([]);
+      expect(seen[0]![1]['patient']).toHaveProperty('ward', null);
+      expect(seen[1]![1]['this']).toHaveProperty('number', null);
     });
 
     describe('about links', () => {
-      const seen: Array<[string, Record<string, Record<string, unknown>>]> = [];
       beforeEach(async () => {
-        seen.length = 0;
-        vi.spyOn(unanswerable, 'evaluate').mockImplementation(async (expr, vars) => {
-          seen.push([expr, vars as never]);
-          return { value: true };
-        });
         await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
       });
       const link = (name: string, isList: boolean, linkType: string) => ({
@@ -1268,44 +1114,36 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
           : o)),
       };
 
-      it('makes has() false for null, and leaves other reads of it alone', async () => {
-        await run(WITH_LINKS, 'patient.bed == null || (has(patient.bed) && has(patient.ward))');
-        const [expr, vars] = seen[0]!;
-        expect(expr).toBe('patient.bed == null || ((has(patient.bed) && patient.bed != null) && (has(patient.ward) && patient.ward != null))');
-        expect(vars['patient']).toMatchObject({ bed: null, ward: { _id: ward._id } });
+      it('fetches what a rule names, however it writes it, and has() is false for null', async () => {
+        for (const rule of [
+          'patient.bed == null && !has(patient.bed) && has(patient.ward)',
+          'patient["ward"].id == ward.id', "patient['ward']['name'] == ward.name",
+        ]) {
+          const { result, status } = await run(WITH_LINKS, rule);
+          expect(result.errors, rule).toEqual([]);
+          expect(status, rule).toBe('ACTIVE');
+        }
+        expect(seen[0]![1]['patient']).toMatchObject({ bed: null, ward: { _id: ward._id } });
       });
 
       it('leaves quoted text in a rule alone, and adds nothing to what a constraint sees', async () => {
         const rule = "patient.name != 'has(patient.wards)' && has(patient.name)";
-        const schema = {
-          ...WITH_LINKS,
-          objectTypes: WITH_LINKS.objectTypes.map((o) => (o.name === 'Patient'
-            ? { ...o, directives: [...o.directives, { kind: 'constraint' as const, expr: 'this.exists(k, this[k] != null)' }] } : o)),
-        };
-        await run(schema, rule);
-        expect(seen[0]![0]).toBe("patient.name != 'has(patient.wards)' && (has(patient.name) && patient.name != null)");
+        expect((await run(constrained(WITH_LINKS, 'this.name != null'), rule)).status).toBe('ACTIVE');
         expect(seen[1]![1]['this']).not.toHaveProperty('_type');
       });
 
       it('refuses a rule that reads a list of links, whichever way it asks', async () => {
-        for (const rule of ['size(patient.wards) < 5', '!has(patient.wards)', '!has(patient . wards)']) {
-          expect((await run(WITH_LINKS, rule)).result.errors[0]?.message).toContain('cannot be checked');
-        }
-        const constrained = {
-          ...WITH_LINKS,
-          objectTypes: WITH_LINKS.objectTypes.map((o) => (o.name === 'Patient'
-            ? { ...o, directives: [...o.directives, { kind: 'constraint' as const, expr: '!has(this.ward) || size(this.name) > 0' }] } : o)),
-        };
-        expect((await run(constrained)).result.errors[0]?.message).toContain('cannot be checked');
-        expect(seen).toHaveLength(0);
+        for (const rule of [
+          'size(patient.wards) < 5', '!has(patient.wards)', '!has(patient . wards)', "patient['wards'] == null", 'true || patient.wards == null',
+          "patient.exists(name, name == 'wards') || true",
+        ]) await refused(WITH_LINKS, rule);
+        await refused(constrained(WITH_LINKS, '!has(this.ward) || size(this.name) > 0'));
       });
 
       it('refuses a rule about a link whose object cannot be read', async () => {
         const getObject = storage.getObject.bind(storage);
         vi.spyOn(storage, 'getObject').mockImplementation(async (ctx, type, id) => (type === 'Ward' ? null : getObject(ctx, type, id)));
-        for (const rule of ['patient.ward == null', '!has(patient.ward)']) {
-          expect((await run(WITH_LINKS, rule)).result.errors[0]?.message).toContain('cannot be checked');
-        }
+        for (const rule of ['patient.ward == null', '!has(patient.ward)']) await refused(WITH_LINKS, rule);
       });
 
       it('keeps what a rule looked at out of the audit record', async () => {
@@ -1314,19 +1152,6 @@ ${condition ? `    condition: "${condition}"\n` : ''}    set:
         expect(audited).toContain(patient._id);
         expect(audited).not.toContain('"ward":{');
       });
-    });
-
-    it('refuses the action when it is a constraint', async () => {
-      const schema: ParsedSchema = {
-        ...NHS_SCHEMA,
-        objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient'
-          ? { ...o, directives: [...o.directives, { kind: 'constraint' as const, expr: "has_link(this, 'ApprovedBy')" }] }
-          : o)),
-      };
-      const { result, status } = await run(schema);
-      expect(result.success).toBe(false);
-      expect(result.errors[0]!.message).toContain('cannot be checked');
-      expect(status).toBe('WAITING');
     });
   });
 
@@ -1687,10 +1512,9 @@ effects:
     });
 
     it('writes a denied audit record on authorization denial', async () => {
-      const denyExecutor = new ActionExecutor({
+      const denyExecutor = executorWith({
         storage,
         security: createDenySecurity('No access'),
-        cel: createMockCelEvaluator(),
         auditWriter,
       });
 
@@ -1725,8 +1549,8 @@ effects:
         async revokeConsent() { return {}; },
         async getConsentRecord() { return []; },
       } as unknown as import('@openfoundry/spi').ConsentManager;
-      const consentExecutor = new ActionExecutor({
-        storage, security: createAllowAllSecurity(), cel: createMockCelEvaluator(),
+      const consentExecutor = executorWith({
+        storage, security: createAllowAllSecurity(),
         auditWriter, sideEffectHandler, consentManager: denyConsent,
       });
       const ctxWithConsent: ActionContext = {
@@ -1811,10 +1635,9 @@ effects:
           return { success: false, error: 'downstream broker unavailable' };
         },
       };
-      const rollbackExecutor = new ActionExecutor({
+      const rollbackExecutor = executorWith({
         storage,
         security: createAllowAllSecurity(),
-        cel: createMockCelEvaluator(),
         auditWriter,
         sideEffectHandler: failingSideEffectHandler,
       });
@@ -1853,10 +1676,9 @@ effects:
           return { success: false, error: 'downstream broker unavailable' };
         },
       };
-      const rollbackExecutor = new ActionExecutor({
+      const rollbackExecutor = executorWith({
         storage,
         security: createAllowAllSecurity(),
-        cel: createMockCelEvaluator(),
         auditWriter,
         sideEffectHandler: failingSideEffectHandler,
       });
@@ -1890,10 +1712,9 @@ effects:
           return { success: false, error: 'downstream broker unavailable' };
         },
       };
-      const logExecutor = new ActionExecutor({
+      const logExecutor = executorWith({
         storage,
         security: createAllowAllSecurity(),
-        cel: createMockCelEvaluator(),
         auditWriter,
         sideEffectHandler: failingSideEffectHandler,
       });
@@ -1940,10 +1761,9 @@ effects:
 
     it('records consent for the subject when not opted out (default-on)', async () => {
       const consentManager = createRecordingConsentManager();
-      const consentExecutor = new ActionExecutor({
+      const consentExecutor = executorWith({
         storage,
         security: createAllowAllSecurity(),
-        cel: createMockCelEvaluator(),
         auditWriter,
         consentManager,
       });
@@ -1968,10 +1788,9 @@ effects:
 
     it('skips recording when the caller opts out (condition false)', async () => {
       const consentManager = createRecordingConsentManager();
-      const consentExecutor = new ActionExecutor({
+      const consentExecutor = executorWith({
         storage,
         security: createAllowAllSecurity(),
-        cel: createMockCelEvaluator(),
         auditWriter,
         consentManager,
       });
@@ -1986,7 +1805,7 @@ effects:
       );
 
       expect(result.success).toBe(true);
-      // condition "params.consent != false" is false → recordConsent not called.
+      // The condition is false → recordConsent not called.
       expect(consentManager.calls).toHaveLength(0);
     });
   });
@@ -2001,18 +1820,10 @@ effects:
       // (prevents information leakage per spec Section 5.3)
       let preconditionEvaluated = false;
 
-      const trackingCel: CelEvaluator = {
-        async evaluate(_expression: string, _variables: Record<string, unknown>): Promise<CelEvalResult> {
-          preconditionEvaluated = true;
-          return { value: true };
-        },
-      };
-
-      const denyExecutor = new ActionExecutor({
+      const denyExecutor = executorWith({
         storage,
         security: createDenySecurity('No access'),
-        cel: trackingCel,
-      });
+      }, () => ({ evaluate: async () => { preconditionEvaluated = true; return true; } }));
 
       const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
       const result = await denyExecutor.execute(
@@ -2105,8 +1916,8 @@ effects:
         async revokeConsent() { return {}; },
         async getConsentRecord() { return []; },
       } as unknown as import('@openfoundry/spi').ConsentManager;
-      const exec = new ActionExecutor({
-        storage, security: createAllowAllSecurity(), cel: createMockCelEvaluator(), consentManager,
+      const exec = executorWith({
+        storage, security: createAllowAllSecurity(), consentManager,
       });
       return { exec, calls };
     }
@@ -2132,7 +1943,7 @@ effects:
   // -------------------------------------------------------------------------
 
   describe('ReBAC tuple sync', () => {
-    function makeTupleExecutor(): { exec: ActionExecutor; calls: Array<{ op: string; user: string; relation: string; resource: string }> } {
+    function makeTupleExecutor(): { exec: ReturnType<typeof executorWith>; calls: Array<{ op: string; user: string; relation: string; resource: string }> } {
       const calls: Array<{ op: string; user: string; relation: string; resource: string }> = [];
       const relationshipWriter = {
         async writeRelationship(user: string, relation: string, resource: string) { calls.push({ op: 'write', user, relation, resource }); },
@@ -2141,10 +1952,9 @@ effects:
       const linkTupleMap = new Map([
         ['AdmittedTo', { relation: 'admitted_to', fromType: 'patient', toType: 'ward' }],
       ]);
-      const exec = new ActionExecutor({
+      const exec = executorWith({
         storage,
         security: createAllowAllSecurity(),
-        cel: createMockCelEvaluator(),
         auditWriter,
         sideEffectHandler,
         eventPublisher,

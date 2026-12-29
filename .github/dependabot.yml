@@ -64,14 +64,18 @@ updates:
   # gomod is deliberately absent. Dependabot's Go helper currently fails on this
   # module with `go_module_path_mismatch` (it misreads a "go: downloading" line
   # as a module path), so the ecosystem would fail every week and train everyone
-  # to ignore a red Dependabot run. Go dependencies are covered instead by the
-  # trivy image scan in CI plus the scheduled drift scan, which is strictly
-  # broader here: it catches Go *stdlib* advisories that come from the toolchain
-  # rather than go.mod, and Dependabot cannot see those at all.
+  # to ignore a red Dependabot run. Go dependencies are covered instead by
+  # govulncheck in CI, before a release and in the scheduled scan, which also
+  # catches Go *stdlib* advisories: those come from the toolchain rather than
+  # go.mod, and Dependabot cannot see them at all.
 
+  # For golang, in step with `toolchain` in packages/cel-evaluator/go.mod.
   - package-ecosystem: docker
-    directory: /packages/cel-evaluator
+    directory: /packages/api
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
     commit-message:
       prefix: 'chore(deps)'

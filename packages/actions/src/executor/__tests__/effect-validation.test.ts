@@ -1,13 +1,12 @@
 /**
  * Every write an action makes is held to the schema.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import type { OntologySchema, RequestContext } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { parseActionManifest } from '../../parser/index.js';
-import { ActionExecutor } from '../action-executor.js';
-import type { CelEvalResult } from '../types.js';
+import { executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 extend schema @namespace(name: "test", version: "0.1.0")
@@ -95,13 +94,12 @@ const actor = { id: 'u1', type: 'user' as const, roles: [] };
 
 describe('action effects are validated against the schema', () => {
   let storage: MemoryStorageProvider;
-  let evaluate: ReturnType<typeof vi.fn<(expr: string, vars: Record<string, unknown>) => Promise<CelEvalResult>>>;
+  let evaluate: (() => Promise<boolean>) | undefined;
   const run = (m: typeof OPEN, params: Record<string, unknown>) =>
-    new ActionExecutor({
+    executorWith({
       storage,
       security: { checkPermission: async () => ({ allowed: true }) },
-      cel: { evaluate },
-    }).execute(m, params, actor, { requestContext: ctx }, schema);
+    }, (rules) => ({ evaluate: evaluate ?? rules.evaluate })).execute(m, params, actor, { requestContext: ctx }, schema);
   const cases = async () => (await storage.queryObjects(ctx, 'Case', { and: [] }, { limit: 10, offset: 0 })).items;
   const seed = (props: Record<string, unknown> = {}) =>
     storage.createObject(ctx, 'Case', { caseNumber: 'C1', priority: 'LOW', ...props });
@@ -109,7 +107,7 @@ describe('action effects are validated against the schema', () => {
   beforeEach(async () => {
     storage = new MemoryStorageProvider();
     await storage.applySchema(ctx, spi);
-    evaluate = vi.fn(async () => ({ value: true }));
+    evaluate = undefined;
   });
 
   it('creates an object whose values are all valid', async () => {
@@ -137,18 +135,16 @@ describe('action effects are validated against the schema', () => {
     expect(await cases()).toHaveLength(1);
   });
 
-  it('evaluates with CEL a constraint the engine cannot evaluate inline', async () => {
-    evaluate.mockResolvedValue({ value: false });
+  it('refuses a value that breaks a constraint of any kind', async () => {
     const r = await run(OPEN, { caseNumber: 'C1', priority: 'LOW', code: 'ab' });
-    expect(r.errors[0]).toMatchObject({ code: 'VALIDATION_ERROR', path: 'Case.code' });
-    expect(evaluate).toHaveBeenCalledWith("value.matches('^[A-Z]+$')", expect.objectContaining({ value: 'ab' }));
+    expect(r.errors[0]).toMatchObject({ code: 'VALIDATION_ERROR', path: 'Case.code', message: expect.stringContaining('violated') as string });
     expect(await cases()).toHaveLength(0);
   });
 
   it('refuses a write when a constraint cannot be evaluated', async () => {
-    evaluate.mockResolvedValue({ error: 'unknown function' });
-    const r = await run(OPEN, { caseNumber: 'C1', priority: 'LOW', code: 'ab' });
-    expect(r.errors[0]).toMatchObject({ code: 'VALIDATION_ERROR', path: 'Case.code' });
+    evaluate = async () => { throw new Error('no thread is left'); };
+    const r = await run(OPEN, { caseNumber: 'C1', priority: 'LOW', code: 'AB' });
+    expect(r.errors[0]).toMatchObject({ code: 'VALIDATION_ERROR', path: 'Case.code', message: expect.stringContaining('cannot be checked') as string });
     expect(await cases()).toHaveLength(0);
   });
 

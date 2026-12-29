@@ -1,5 +1,12 @@
 # API Gateway — GraphQL + REST + FHIR
+# The rule evaluator is Go, compiled to WebAssembly. Keep the version in step with
+# `toolchain` in packages/cel-evaluator/go.mod; the build fetches that one if it differs.
+FROM golang:1.27.5-alpine AS go
+
 FROM node:24-alpine AS builder
+
+COPY --from=go /usr/local/go /usr/local/go
+ENV PATH="/usr/local/go/bin:${PATH}"
 
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 

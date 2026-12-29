@@ -188,7 +188,7 @@ export async function extractUser(
         id: 'dev-user',
         name: 'Development User',
         email: 'dev@openfoundry.local',
-        roles: ['admin', 'clinician', 'nurse_in_charge', 'compliance_analyst', 'compliance_officer', 'bsa_officer', 'operator', 'governor', 'auditor'],
+        roles: ['admin', 'clinician', 'nurse_in_charge', 'compliance_analyst', 'compliance_officer', 'bsa_officer', 'supply_chain_admin', 'operator', 'governor', 'auditor'],
         groups: [],
         tenantId: 'default',
       };

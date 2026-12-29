@@ -30,8 +30,8 @@ import type {
 import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
-import { validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
-import type { ValidationFailure } from '@openfoundry/engine';
+import { unknownPaths, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
+import type { Rule, ValidationFailure } from '@openfoundry/engine';
 import type {
   ActionManifest,
   ActionEffect,
@@ -49,6 +49,7 @@ import type {
   AffectedObject,
   ActionExecutorConfig,
 } from './types.js';
+import { createdName, rulesOfAction } from './rules.js';
 
 /** Exported for tests. */
 export const logger: ReturnType<typeof createLogger> = createLogger('action-executor');
@@ -193,39 +194,11 @@ const effectError = (message: string): OpenFoundryError =>
 
 const fieldsOf = (schema: ParsedSchema, type: string): readonly FieldDefinition[] =>
   [...schema.objectTypes, ...schema.linkTypes].find((t) => t.name === type)?.fields ?? [];
-/** Whether a field has a stored value of its own, so that leaving it out means null. */
-const isStored = (field: FieldDefinition): boolean =>
-  !field.directives.some((d) => d.kind === 'link' || d.kind === 'computed' || d.kind === 'primary');
-
 /** An object's stored fields, without the linked objects resolved into it for rules. */
 function storedFields(schema: ParsedSchema, obj: OntologyObject): Record<string, unknown> {
   const links = new Set(fieldsOf(schema, obj._type)
     .filter((f) => f.directives.some((d) => d.kind === 'link')).map((f) => f.name));
   return Object.fromEntries(Object.entries(obj).filter(([name]) => !links.has(name)));
-}
-
-/** A rule split at its string literals, which are the odd entries. */
-const splitStrings = (expr: string): string[] => expr.split(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/);
-
-/**
- * The first path in a rule that names a link or computed field whose value is not
- * known: a list of links, a link whose object cannot be read, or a computed field.
- * Leaving it to CEL would make `!has(x)` true. `thisType` is the type of `this`.
- */
-function unknownPath(expr: string, context: Record<string, unknown>, schema: ParsedSchema, thisType?: string): string | undefined {
-  const code = splitStrings(expr).filter((_, i) => i % 2 === 0).join(' ');
-  for (const [path] of code.matchAll(/[a-zA-Z_]\w*(?:\s*\.\s*\w+)+/g)) {
-    let current: unknown = context;
-    for (const part of path.split(/\s*\.\s*/)) {
-      if (typeof current !== 'object' || current === null) break;
-      const obj = current as Record<string, unknown>;
-      if (obj[part] === undefined && fieldsOf(schema, obj === context['this'] && thisType ? thisType : String(obj['_type'])).some((f) => (
-        f.name === part && f.directives.some((d) => d.kind === 'link' || d.kind === 'computed')
-      ))) return path;
-      current = obj[part];
-    }
-  }
-  return undefined;
 }
 
 /** An effect whose values the schema does not allow. */
@@ -358,23 +331,19 @@ export class ActionExecutor {
     // (e.g. "patient.currentWard", "patient.currentBed").
     await this.preResolveLinkPaths(manifest, resolvedVariables, schema, reqCtx);
 
-    for (const precondition of manifest.preconditions) {
-      const result = await this.evaluateRule(precondition.expr, resolvedVariables, schema);
-      if (result.error) {
+    const rules = rulesOfAction(manifest, schema);
+    for (const [i, rule] of rules.preconditions.entries()) {
+      let holds: boolean;
+      try {
+        holds = await this.evaluateRule(rule, resolvedVariables, schema);
+      } catch (err) {
+        logger.warn({ rule: rule.id, err: loggable(err) }, 'Precondition could not be evaluated');
         return failResult(actionId, [
-          {
-            code: 'PRECONDITION_EVAL_ERROR',
-            message: `Failed to evaluate precondition: ${result.error}`,
-          },
+          { code: 'PRECONDITION_EVAL_ERROR', message: `Precondition cannot be checked: ${rule.expression}` },
         ]);
       }
-      if (result.value !== true) {
-        return failResult(actionId, [
-          {
-            code: 'PRECONDITION_FAILED',
-            message: precondition.error,
-          },
-        ]);
+      if (!holds) {
+        return failResult(actionId, [{ code: 'PRECONDITION_FAILED', message: manifest.preconditions[i]!.error }]);
       }
     }
 
@@ -393,6 +362,8 @@ export class ActionExecutor {
 
     try {
       for (const effect of manifest.effects) {
+        const condition = rules.conditions.get(effect);
+        if (condition && !(await this.conditionHolds(condition, effectContext, schema))) continue;
         await this.executeEffect(
           effect,
           effectContext,
@@ -697,18 +668,12 @@ export class ActionExecutor {
   ): Promise<void> {
     // Collect all dotted paths from the manifest
     const paths = new Set<string>();
-
-    for (const pre of manifest.preconditions) {
-      // Extract variable references from CEL: simple heuristic for dot paths
-      for (const match of pre.expr.matchAll(/([a-zA-Z_]\w*(?:\.\w+)+)/g)) {
-        paths.add(match[1]!);
-      }
+    const { preconditions, conditions } = rulesOfAction(manifest, schema);
+    for (const rule of [...preconditions, ...conditions.values()]) {
+      for (const path of this.config.rules.pathsOf(rule.id)) paths.add(path.join('.'));
     }
 
     for (const effect of manifest.effects) {
-      if ('condition' in effect) {
-        for (const match of effect.condition?.matchAll(/([a-zA-Z_]\w*(?:\.\w+)+)/g) ?? []) paths.add(match[1]!);
-      }
       if (effect.type === 'updateObject' && effect.target.includes('.')) {
         paths.add(effect.target);
       }
@@ -792,15 +757,14 @@ export class ActionExecutor {
         await this.executeCreateObject(effect, context, txn, reqCtx, schema, affectedObjects, afterStates);
         break;
       case 'recordConsent':
-        await this.executeRecordConsent(effect, context, txn, reqCtx, schema);
+        await this.executeRecordConsent(effect, context, txn, reqCtx);
         break;
     }
   }
 
   /**
    * Record a consent decision via the ConsentManager. Resolves `subject` from
-   * context (e.g. a just-created patient), honours an optional CEL `condition`
-   * (opt-out), and defaults purpose=DIRECT_CARE, decision=GRANT. No-op if no
+   * context (e.g. a just-created patient), and defaults purpose=DIRECT_CARE, decision=GRANT. No-op if no
    * consent manager is wired. The record is part of the action's transaction
    * when the consent store shares its database (PostgreSQL); the in-memory
    * store cannot roll back, so there it should be the last effect.
@@ -810,12 +774,8 @@ export class ActionExecutor {
     context: Record<string, unknown>,
     txn: Transaction,
     reqCtx: RequestContext,
-    schema: ParsedSchema,
   ): Promise<void> {
     if (!this.config.consentManager) return;
-    if (effect.condition) {
-      if (!(await this.conditionHolds(effect.condition, context, schema))) return;
-    }
     const subjectId = String(this.resolveExpression(effect.subject, context) ?? '');
     if (!subjectId) {
       throw effectError(`recordConsent: subject "${effect.subject}" did not resolve to an id`);
@@ -842,11 +802,6 @@ export class ActionExecutor {
     afterStates: Map<string, Record<string, unknown>>,
     schema: ParsedSchema,
   ): Promise<void> {
-    // Evaluate condition if present
-    if (effect.condition) {
-      if (!(await this.conditionHolds(effect.condition, context, schema))) return;
-    }
-
     // Resolve target to an object (supports dotted paths like "patient.currentBed")
     const target = await this.resolveTarget(effect.target, context, schema, txn);
     if (!target) {
@@ -871,10 +826,10 @@ export class ActionExecutor {
       const current = { ...storedFields(schema, target), ...afterStates.get(beforeKey) };
       const merged = { ...stripSystemFields(current), ...properties };
       const { failures } = await validateObjectProperties(
-        schema, target._type, merged, reqCtx, uniquenessSource(txn),
+        schema, target._type, merged, reqCtx, uniquenessSource(txn), this.config.rules,
         target._id, new Set(Object.keys(properties)),
       );
-      await this.assertValid(effect.target, failures, merged, schema, target._type);
+      if (failures.length > 0) throw new EffectValidationError(effect.target, failures);
     }
 
     const updated = await txn.updateObject(target._type, target._id, properties);
@@ -895,11 +850,6 @@ export class ActionExecutor {
     affectedObjects: AffectedObject[],
     afterStates: Map<string, Record<string, unknown>>,
   ): Promise<void> {
-    // Evaluate condition if present
-    if (effect.condition) {
-      if (!(await this.conditionHolds(effect.condition, context, schema))) return;
-    }
-
     const fromObj = await this.resolveTarget(effect.from, context, schema, txn);
     const toObj = await this.resolveTarget(effect.to, context, schema, txn);
     if (!fromObj) throw effectError(`createLink "from" param "${effect.from}" not found in context`);
@@ -913,8 +863,8 @@ export class ActionExecutor {
       }
     }
 
-    const { failures } = validateLinkProperties(schema, effect.linkType, properties);
-    await this.assertValid(effect.linkType, failures, properties, schema, effect.linkType);
+    const { failures } = await validateLinkProperties(schema, effect.linkType, properties, this.config.rules);
+    if (failures.length > 0) throw new EffectValidationError(effect.linkType, failures);
 
     const link = await txn.createLink(effect.linkType, fromObj._id, toObj._id, properties);
 
@@ -984,16 +934,16 @@ export class ActionExecutor {
     }
 
     const { failures } = await validateObjectProperties(
-      schema, effect.objectType, properties, reqCtx, uniquenessSource(txn),
+      schema, effect.objectType, properties, reqCtx, uniquenessSource(txn), this.config.rules,
     );
-    await this.assertValid(effect.objectType, failures, properties, schema, effect.objectType);
+    if (failures.length > 0) throw new EffectValidationError(effect.objectType, failures);
 
     const created = await txn.createObject(effect.objectType, properties);
 
     // Inject created object into context so subsequent effects (e.g. createLink)
     // can reference it. Key is the camelCase form of the objectType name:
     //   "CorpusEntry" → "corpusEntry", "Instance" → "instance"
-    const contextKey = effect.objectType[0]!.toLowerCase() + effect.objectType.slice(1);
+    const contextKey = createdName(effect.objectType);
     if (!(contextKey in context)) {
       context[contextKey] = created;
     }
@@ -1005,46 +955,6 @@ export class ActionExecutor {
       id: created._id,
       changeType: 'created',
     });
-  }
-
-  /**
-   * Throw if validation found an error. Constraints the engine cannot evaluate
-   * inline come back as warnings; they are evaluated here with CEL (`value` is
-   * the field, `this` the whole object). A field that is not set has nothing to
-   * constrain. One that is false, or cannot be evaluated, fails the action.
-   */
-  private async assertValid(
-    target: string,
-    failures: ValidationFailure[],
-    properties: Record<string, unknown>,
-    schema: ParsedSchema,
-    type: string,
-  ): Promise<void> {
-    const errors = failures.filter((f) => f.severity !== 'warning');
-    // A field left out is null to a constraint, as it will be once stored.
-    const whole = { ...Object.fromEntries(fieldsOf(schema, type).filter(isStored).map((f) => [f.name, null])), ...properties };
-    for (const pending of failures) {
-      if (pending.severity !== 'warning' || pending.expr === undefined) continue;
-      const value = pending.field === undefined ? undefined : properties[pending.field];
-      if (pending.field !== undefined && (value === undefined || value === null)) continue;
-      const result = await this.evaluateRule(pending.expr, { value, this: whole }, schema, type);
-      if (result.value === true) continue;
-      if (typeof result.value !== 'boolean') {
-        logger.warn({ target, field: pending.field, expr: pending.expr, err: result.error }, 'Constraint could not be evaluated');
-        errors.push({
-          step: 'constraint', field: pending.field, message: `Constraint on '${target}' cannot be checked: ${pending.expr}`,
-        });
-        continue;
-      }
-      errors.push({
-        step: 'constraint',
-        field: pending.field,
-        message: pending.field === undefined
-          ? `Constraint violated on '${target}': ${pending.expr}`
-          : `Constraint violated on field '${pending.field}': ${pending.expr}`,
-      });
-    }
-    if (errors.length > 0) throw new EffectValidationError(target, errors);
   }
 
   // ─── deleteLink filter resolution (Section 5.3) ───
@@ -1231,23 +1141,20 @@ export class ActionExecutor {
     }
   }
 
-  /** Evaluate a rule. CEL's `has(x)` is true for a null; here a null counts as not there. */
-  private async evaluateRule(expr: string, context: Record<string, unknown>, schema: ParsedSchema, thisType?: string): Promise<{ value?: unknown; error?: string }> {
-    const unknown = unknownPath(expr, context, schema, thisType);
-    if (unknown !== undefined) return { error: `the value of ${unknown} is not known` };
-    const nullAware = splitStrings(expr)
-      .map((part, i) => (i % 2 ? part : part.replace(/\bhas\(\s*([\w.\s]+?)\s*\)/g, '(has($1) && $1 != null)'))).join('');
-    return this.config.cel.evaluate(nullAware, context);
+  /** Yes or no. Throws if there is no clear answer. */
+  private evaluateRule(rule: Rule, context: Record<string, unknown>, schema: ParsedSchema): Promise<boolean> {
+    const values = Object.fromEntries(Object.keys(rule.variables).filter((name) => Object.hasOwn(context, name)).map((name) => [name, context[name]]));
+    return this.config.rules.evaluate(rule.id, values, { unknown: unknownPaths(schema, values) });
   }
 
   /** Whether an effect's condition holds. One that cannot be evaluated fails the action. */
-  private async conditionHolds(condition: string, context: Record<string, unknown>, schema: ParsedSchema): Promise<boolean> {
-    const result = await this.evaluateRule(condition, context, schema);
-    if (typeof result.value !== 'boolean') {
-      logger.warn({ condition, err: result.error }, 'Condition could not be evaluated');
-      throw effectError(`Condition cannot be checked: ${condition}`);
+  private async conditionHolds(rule: Rule, context: Record<string, unknown>, schema: ParsedSchema): Promise<boolean> {
+    try {
+      return await this.evaluateRule(rule, context, schema);
+    } catch (err) {
+      logger.warn({ rule: rule.id, err: loggable(err) }, 'Condition could not be evaluated');
+      throw effectError(`Condition cannot be checked: ${rule.expression}`);
     }
-    return result.value;
   }
 
   private resolveExpression(expr: string, context: Record<string, unknown>): unknown {

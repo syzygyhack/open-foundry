@@ -33,7 +33,6 @@ open http://localhost:4000/graphql
 | action-executor | 4002 (internal) | CEL-based action pipeline |
 | sync-engine | 4003 (internal) | Overlay mode, CDC |
 | security-service | 4004 (internal) | OIDC, OpenFGA authz, audit |
-| cel-evaluator | 50051 | gRPC CEL runtime |
 | openfga | 8280 | Authorization (ReBAC) |
 | postgresql | 5432 | PostgreSQL 17 + Apache AGE |
 | redis | 6379 | Rate limiter + cache store |
@@ -57,17 +56,19 @@ open http://localhost:4000/graphql
 
 **The shipped `docker-compose.yaml` runs every app service with
 `NODE_ENV=development`.** Dev mode exists for fast local iteration and
-**disables all governance enforcement**. In dev mode the api-gateway
+**disables authorization**. In dev mode the api-gateway
 (`packages/api/src/server.ts`, where `isDev = NODE_ENV !== 'production'`):
 
 - **OpenFGA → allow-all stub** — every `check` returns `true`, `listObjects`
   returns the `['*']` "all authorized" sentinel.
-- **CEL evaluator → allow-all stub** — every action precondition evaluates `true`.
 - **Security layer → allow-all** — and when no `Authorization` header is present,
-  `extractUser` returns a **synthetic admin user** with every role.
+  `extractUser` returns a **synthetic admin user** with the roles of every pack.
+
+The rules of the packs (preconditions, conditions and constraints) are evaluated in
+both modes.
 
 **Consequence:** a default `docker compose up` demonstrates none of the
-ReBAC / CEL / consent enforcement the platform is built for. To evaluate or
+ReBAC enforcement the platform is built for. To evaluate or
 integrate against real governance, you **must** set `NODE_ENV=production` on the
 app services (and satisfy the production requirements below).
 
@@ -227,10 +228,6 @@ helm install openfoundry \
   health endpoint. To give the URL inline, set `sync.pas.dbUrl` and clear
   `sync.pas.existingSecret` (`--set sync.pas.existingSecret=`), which
   otherwise takes precedence.
-- **CEL evaluator.** The gateway reaches the release's own CEL evaluator
-  Service by default; set `celEvaluator.url` only for one outside the release.
-  Where NetworkPolicy is enforced, an external evaluator on TCP 50051 (or any
-  port the chart's egress rules do not list) also needs an egress rule.
 - An OpenTelemetry collector (`observability.otlp.endpoint`, OTLP/HTTP on
   4318) is optional.
 
@@ -243,7 +240,7 @@ to the install command, for example
 service's `image.digest` takes precedence over its tag and must be
 `sha256:` followed by 64 lowercase hex digits; set it per service
 (`apiGateway`, `ontologyEngine`, `actionExecutor`, `securityService`,
-`syncEngine`, `celEvaluatorService`). `image.repository` is a bare
+`syncEngine`). `image.repository` is a bare
 repository path (registry host and port included), without a tag or digest.
 
 Release assets also include the OpenAPI, GraphQL and AsyncAPI contracts, a
@@ -555,8 +552,7 @@ GIT_REVISION=$(git rev-parse HEAD) docker compose up -d --build
 ```
 
 Without `--build`, Docker Compose reuses locally cached images and will not
-reflect source changes. This applies to both TypeScript services and the Go
-CEL evaluator.
+reflect source changes.
 
 **Domain-pack changes need an api-gateway rebuild too.** New or changed actions
 (ODL `@actionType` + manifest), permissions, or seeds are baked into the

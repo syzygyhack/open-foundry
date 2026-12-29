@@ -25,6 +25,7 @@ import {
   validationError,
   type ValidationResult,
 } from './validation.js';
+import type { Rules } from '../rules/index.js';
 import { EngineEventEmitter, type ChangeSet, type EventCause } from '../events/event-emitter.js';
 import type { ComputedFieldEvaluator } from '../computed/computed-field-evaluator.js';
 import type { LineageRecorder } from '../lineage/lineage-recorder.js';
@@ -37,6 +38,8 @@ export interface ObjectManagerConfig {
   storage: StorageProvider;
   schema: ParsedSchema;
   eventEmitter: EngineEventEmitter;
+  /** Evaluates constraints. Without it, a write that has one to meet is refused. */
+  rules?: Rules;
   /** Optional computed field evaluator for LAZY field resolution on reads. */
   computedFieldEvaluator?: ComputedFieldEvaluator;
   /** Optional lineage recorder for field-level provenance tracking. */
@@ -55,6 +58,7 @@ export class ObjectManager {
   private readonly storage: StorageProvider;
   private readonly schema: ParsedSchema;
   private readonly eventEmitter: EngineEventEmitter;
+  private readonly rules?: Rules;
   private readonly computedFieldEvaluator?: ComputedFieldEvaluator;
   private readonly lineageRecorder?: LineageRecorder;
 
@@ -62,6 +66,7 @@ export class ObjectManager {
     this.storage = config.storage;
     this.schema = config.schema;
     this.eventEmitter = config.eventEmitter;
+    this.rules = config.rules;
     this.computedFieldEvaluator = config.computedFieldEvaluator;
     this.lineageRecorder = config.lineageRecorder;
   }
@@ -345,6 +350,7 @@ export class ObjectManager {
       properties,
       ctx,
       this.storage,
+      this.rules,
       existingId,
       patchKeys,
     );

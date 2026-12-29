@@ -19,6 +19,8 @@ import type {
 } from '@openfoundry/spi';
 import type { ParsedSchema, LinkType, Cardinality } from '@openfoundry/odl';
 import { getTracer, withSpan, SpanAttributes } from '@openfoundry/observability';
+import { validateLinkProperties, validationError } from '../objects/validation.js';
+import type { Rules } from '../rules/index.js';
 import { EngineEventEmitter, type ChangeSet, type EventCause } from '../events/event-emitter.js';
 import { generateUUIDv7 } from './uuidv7.js';
 
@@ -29,6 +31,8 @@ export interface LinkManagerConfig {
   storage: StorageProvider;
   schema: ParsedSchema;
   eventEmitter: EngineEventEmitter;
+  /** Evaluates constraints. Without it, a write that has one to meet is refused. */
+  rules?: Rules;
 }
 
 /**
@@ -46,11 +50,18 @@ export class LinkManager {
   private readonly storage: StorageProvider;
   private readonly schema: ParsedSchema;
   private readonly eventEmitter: EngineEventEmitter;
+  private readonly rules?: Rules;
 
   constructor(config: LinkManagerConfig) {
     this.storage = config.storage;
     this.schema = config.schema;
     this.eventEmitter = config.eventEmitter;
+    this.rules = config.rules;
+  }
+
+  private async assertValid(type: string, properties: Record<string, unknown>, changed?: Set<string>): Promise<void> {
+    const { valid, failures } = await validateLinkProperties(this.schema, type, properties, this.rules, changed);
+    if (!valid) throw validationError(failures);
   }
 
   /**
@@ -74,6 +85,8 @@ export class LinkManager {
     }, async () => {
       // 1. Validate link type exists in schema
       const linkDef = this.getLinkTypeDefinition(type);
+
+      await this.assertValid(type, { ...properties });
 
       // 2. Validate from/to objects exist and are not soft-deleted
       await this.assertObjectExists(linkDef.from, fromId, ctx);
@@ -160,6 +173,9 @@ export class LinkManager {
         };
         throw error;
       }
+
+      const stored = Object.fromEntries(Object.entries(existing).filter(([name]) => !name.startsWith('_')));
+      await this.assertValid(type, { ...stored, ...properties }, new Set(Object.keys(properties)));
 
       // Update via SPI
       const updated = await this.storage.updateLink(ctx, type, linkId, properties, expectedVersion);

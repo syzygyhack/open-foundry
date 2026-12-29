@@ -9,7 +9,7 @@
  * Runs against the in-memory stack (no Docker required).
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { ActionExecutor, parseActionManifest } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
@@ -21,7 +21,7 @@ import {
   ADMIT_PATIENT_YAML,
   DISCHARGE_PATIENT_YAML,
   TRANSFER_WARD_YAML,
-  createMockCelEvaluator,
+  startRules,
   createAllowAllSecurity,
   createMockSideEffectHandler,
   createMockAuditWriter,
@@ -63,6 +63,10 @@ let bed1Id: string;
 let consultantId: string;
 let patientId: string;
 
+let rules: Awaited<ReturnType<typeof startRules>>;
+beforeAll(async () => { rules = await startRules(); });
+afterAll(() => rules.close());
+
 beforeEach(async () => {
   storage = new MemoryStorageProvider();
   reqCtx = createRequestContext('nhs-trust-1', 'trace-audit-test-001');
@@ -71,7 +75,7 @@ beforeEach(async () => {
   executor = new ActionExecutor({
     storage,
     security: createAllowAllSecurity(),
-    cel: createMockCelEvaluator(),
+    rules,
     sideEffectHandler: createMockSideEffectHandler(),
     auditWriter,
     eventPublisher: createMockEventPublisher(),

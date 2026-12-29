@@ -12,7 +12,8 @@ COPY tests/ tests/
 COPY tools/ tools/
 
 RUN pnpm install --frozen-lockfile
-RUN pnpm turbo build --filter=@openfoundry/sync...
+# Without what only tests need: the rule evaluator is built with Go.
+RUN pnpm --filter-prod "@openfoundry/sync..." run build
 
 FROM node:24-alpine
 

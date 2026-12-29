@@ -51,7 +51,7 @@ export function sql(statement) {
 }
 
 let IMAGES = {};
-export const useImages = (gateway, cel) => { IMAGES = { GATEWAY_IMAGE: gateway, CEL_IMAGE: cel }; };
+export const useImages = (gateway, cel) => { IMAGES = { GATEWAY_IMAGE: gateway, ...(cel ? { CEL_IMAGE: cel } : {}) }; };
 export const up = (services, env = {}) => compose(['up', '-d', '--quiet-pull', '--no-build', ...services], { ...IMAGES, ...env });
 export const down = () => compose(['down', '-v', '--remove-orphans', '--timeout', '3'], IMAGES);
 export const logs = (service) => compose(['logs', '--no-color', service], IMAGES).toString();

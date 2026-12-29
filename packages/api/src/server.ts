@@ -17,7 +17,6 @@
  *   OPENFGA_URL          — OpenFGA API URL (matches Helm configmap / docker-compose)
  *   OPENFGA_STORE_ID     — OpenFGA store ID
  *   POSTGRES_URL         — PostgreSQL connection string (with ?sslmode= for TLS)
- *   CEL_EVALUATOR_URL    — CEL gRPC sidecar address (default: localhost:50051)
  *   CORS_ALLOWED_ORIGINS — Comma-separated allowed origins (empty = deny all in prod)
  *   FHIR_BASE_URL        — Externally routable FHIR base URL for Bundle links
  *   REDPANDA_BROKERS     — Comma-separated Kafka/Redpanda brokers (enables persistent events)
@@ -42,8 +41,9 @@ import {
   InMemoryObjectSetStore,
   ObjectSetManager,
 } from '@openfoundry/engine';
-import { ActionExecutor, CelClient, SideEffectExecutor } from '@openfoundry/actions';
-import type { SecurityLayer, CelEvaluator, ActionEventPublisher, EventBus as SideEffectEventBus, HttpClient as SideEffectHttpClient, LinkTupleMap } from '@openfoundry/actions';
+import { ActionExecutor, packRules, SideEffectExecutor } from '@openfoundry/actions';
+import { RuleEvaluator } from '@openfoundry/cel-evaluator';
+import type { SecurityLayer, ActionEventPublisher, EventBus as SideEffectEventBus, HttpClient as SideEffectHttpClient, LinkTupleMap } from '@openfoundry/actions';
 import { AuthorizationService, OidcAuthenticator, AuditWriter, MemoryAuditStore, ConsentService, MemoryConsentStore } from '@openfoundry/security';
 import type { OpenFgaClientInterface } from '@openfoundry/security';
 import type { StorageProvider, RequestContext } from '@openfoundry/spi';
@@ -73,6 +73,8 @@ import { loadDomainPacks } from './schema-loader.js';
 import { generateOpenFGASchema, mergeOpenFGAOverrides, InMemorySchemaRegistry } from '@openfoundry/odl';
 import type { SchemaRegistry } from '@openfoundry/odl';
 import { recordSchemaVersion } from './schema-registry-boot.js';
+import { applySeeds } from './seeds.js';
+import type { SeededLink } from './seeds.js';
 import { SlidingWindowRateLimiter, RedisRateLimiter, monitorRedisRateLimiterConnection, QueryComplexityAnalyzer } from './governance/index.js';
 import { createOperationGuard } from './subscriptions/operation-guard.js';
 import type { RateLimiter, RateLimitIdentity } from './governance/index.js';
@@ -201,6 +203,13 @@ async function main(): Promise<void> {
     logger.warn('WARNING: No object types loaded — check DOMAIN_PACKS configuration.');
   }
 
+  // ── Rules ──
+  // Compiled before anything is written: packs with a rule that cannot be used do not start.
+  const rules = await RuleEvaluator.start(
+    packRules(schema, schema.actionTypes.map((a) => manifestRegistry.get(a.name)!)),
+    { log: (message) => logger.warn(message) },
+  );
+
   // Apply schema to storage (creates tables/indexes in Postgres, registers types in memory)
   const bootCtx: RequestContext = { tenantId: 'system', actorId: 'boot' };
   await storage.applySchema(bootCtx, spiSchema);
@@ -280,96 +289,23 @@ async function main(): Promise<void> {
     }
   }
   const emitter = new EngineEventEmitter(eventBus);
-  const objectManager = new ObjectManager({ storage, schema, eventEmitter: emitter });
-  const linkManager = new LinkManager({ storage, schema, eventEmitter: emitter });
+  const objectManager = new ObjectManager({ storage, schema, eventEmitter: emitter, rules });
+  const linkManager = new LinkManager({ storage, schema, eventEmitter: emitter, rules });
 
   // ── Bootstrap Seeds ──
-  // Apply seed data from domain packs (idempotent — skips objects that already exist).
-  // Runs through ObjectManager/LinkManager for full validation and event
-  // emission. Note this path is OUTSIDE the action pipeline, so it performs no
-  // authorization or consent check and writes no audit record — audit is
-  // emitted by the action executor and the governance routers, not by the
-  // object/link managers.
-  // Objects can declare a `ref` label; links reference objects by `ref` or literal ID.
-  //
-  // Seeded links bypass the action executor, so their ReBAC tuples aren't minted
-  // by the pipeline. We capture the resolved (type, fromId, toId) here and mint
-  // the matching tuples once the authz layer + linkTupleMap are available below —
-  // keeping seeded links consistent with runtime-created ones.
-  const seededLinkTuples: Array<{ type: string; fromId: string; toId: string }> = [];
+  // Idempotent: skips what an earlier start has made. The ReBAC tuples of the links are
+  // minted below, once the authorization layer and linkTupleMap are there.
+  let seededLinks: SeededLink[] = [];
   if (seedManifests.length > 0) {
-    let seededObjects = 0;
-    let seededLinks = 0;
-    let skippedObjects = 0;
-    // ref → generated _id, shared across all seeds for cross-pack references
-    const refMap = new Map<string, string>();
-
-    for (const seed of seedManifests) {
-      // Phase 1: Create objects
-      for (const obj of seed.objects) {
-        // Idempotency: if this ref was seeded in a prior run, try to find it
-        // by a unique field. For objects with a `name` field we use that as
-        // the natural key. This is best-effort — packs with non-unique fields
-        // will re-create on each boot (ObjectManager deduplication protects
-        // unique-indexed fields from duplicates).
-        const nameValue = obj.fields['name'] ?? obj.fields['title'];
-        if (nameValue && typeof nameValue === 'string') {
-          try {
-            const results = await storage.queryObjects(seedCtx, obj.type,
-              { field: 'name', operator: 'eq', value: nameValue },
-              { limit: 1 },
-            );
-            if (results.items.length > 0) {
-              const existingId = results.items[0]!._id;
-              if (obj.ref) refMap.set(obj.ref, existingId);
-              skippedObjects++;
-              continue;
-            }
-          } catch {
-            // Type may not support filter or field doesn't exist — proceed to create
-          }
-        }
-        try {
-          const created = await objectManager.create(obj.type, obj.fields, seedCtx);
-          const createdId = created['_id'] as string;
-          if (obj.ref) refMap.set(obj.ref, createdId);
-          logger.info(`Seed: created ${obj.type} '${createdId}' (ref: ${obj.ref ?? 'none'}) from pack '${seed.packName}'`);
-          seededObjects++;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          logger.warn(`Seed: failed to create ${obj.type} from pack '${seed.packName}': ${msg}`);
-        }
-      }
-
-      // Phase 2: Create links (after all objects in this seed exist)
-      for (const lnk of seed.links) {
-        const fromId = refMap.get(lnk.from) ?? lnk.from;
-        const toId = refMap.get(lnk.to) ?? lnk.to;
-        // Record for tuple minting regardless of create/exists (writes are
-        // idempotent), so re-boots backfill tuples for pre-existing seed links.
-        seededLinkTuples.push({ type: lnk.type, fromId, toId });
-        try {
-          await linkManager.createLink(lnk.type, fromId, toId, lnk.fields, seedCtx);
-          seededLinks++;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          // Duplicate link is expected on re-run — don't warn loudly
-          if (msg.includes('already exists') || msg.includes('duplicate') || msg.includes('cardinality')) {
-            logger.info(`Seed: link ${lnk.type} ${fromId}→${toId} already exists, skipping`);
-          } else {
-            logger.warn(`Seed: failed to create link ${lnk.type} from pack '${seed.packName}': ${msg}`);
-          }
-        }
-      }
-    }
-
-    if (seededObjects > 0 || seededLinks > 0 || skippedObjects > 0) {
+    const seeded = await applySeeds(seedManifests, { storage, objectManager, linkManager, ctx: seedCtx, logger });
+    seededLinks = seeded.existing;
+    if (seeded.objects > 0 || seeded.links > 0 || seeded.skippedObjects > 0) {
       // Always name the tenant: seeds written under the isolating 'system'
       // default are invisible to API reads in another tenant, which otherwise
       // looks like "the seed silently did nothing".
       logger.info(
-        `Seed: created ${seededObjects} object(s) + ${seededLinks} link(s), ` +
-        `skipped ${skippedObjects} existing (tenant '${seedCtx.tenantId}')`,
+        `Seed: created ${seeded.objects} object(s) + ${seeded.links} link(s), ` +
+        `skipped ${seeded.skippedObjects} existing (tenant '${seedCtx.tenantId}')`,
       );
       if (!seedTenant) {
         logger.warn(
@@ -527,11 +463,11 @@ async function main(): Promise<void> {
   // mint their tuples here now that the model + authz layer are ready. Mirrors
   // the executor's syncLinkTuple. Prod-only (linkTupleMap is built from the
   // merged FGA model); idempotent; best-effort.
-  if (linkTupleMap && linkTupleMap.size > 0 && seededLinkTuples.length > 0) {
+  if (linkTupleMap && linkTupleMap.size > 0 && seededLinks.length > 0) {
     let minted = 0;
-    for (const l of seededLinkTuples) {
+    for (const l of seededLinks) {
       const m = linkTupleMap.get(l.type);
-      if (!m || !l.fromId || !l.toId) continue;
+      if (!m) continue;
       try {
         await authorizationService.writeRelationship(`${m.toType}:${l.toId}`, m.relation, `${m.fromType}:${l.fromId}`);
         minted++;
@@ -540,19 +476,6 @@ async function main(): Promise<void> {
       }
     }
     if (minted > 0) logger.info(`Seed: minted ${minted} ReBAC tuple(s) for seeded links`);
-  }
-
-  // ── CEL Evaluator ──
-  let cel: CelEvaluator;
-  const celAddress = (process.env['CEL_EVALUATOR_URL'] ?? 'localhost:50051')
-    .replace(/^grpc:\/\//, '');
-  if (!isDev || process.env['CEL_EVALUATOR_URL']) {
-    cel = new CelClient({ address: celAddress });
-    logger.info(`CEL evaluator: gRPC @ ${celAddress}`);
-  } else {
-    // Dev stub: always evaluate to true
-    cel = { async evaluate() { return { value: true }; } };
-    logger.warn('CEL evaluator: allow-all stub (development mode)');
   }
 
   // ── Security Layer (for action pipeline) ──
@@ -665,7 +588,7 @@ async function main(): Promise<void> {
   });
 
   const actionExecutor = new ActionExecutor({
-    storage, security, cel, auditWriter,
+    storage, security, rules, auditWriter,
     eventPublisher: actionEventPublisher,
     consentManager: consentService,
     sideEffectHandler,
@@ -894,16 +817,16 @@ async function main(): Promise<void> {
   const stopHealthGauge = startStorageHealthGauge(storage);
 
   // ── Health check ──
-  // /health — used by readiness probe; returns 503 when storage is degraded
+  // /health — used by readiness probe; returns 503 when storage is degraded or no rule can be evaluated
   app.get('/health', async (_req, res) => {
     try {
       const storageHealth = await storage.healthCheck();
-      const status = storageHealth.healthy ? 'ok' : 'degraded';
-      const httpStatus = storageHealth.healthy ? 200 : 503;
-      res.status(httpStatus).json({
-        status,
+      const healthy = storageHealth.healthy && rules.ready;
+      res.status(healthy ? 200 : 503).json({
+        status: healthy ? 'ok' : 'degraded',
         service: 'api-gateway',
         storage: { healthy: storageHealth.healthy },
+        rules: { healthy: rules.ready },
       });
     } catch (err) {
       logger.error({ err: err instanceof Error ? err.message : 'unknown' }, 'Health check failed');
@@ -1158,9 +1081,7 @@ async function main(): Promise<void> {
     stopHealthGauge();
     subscriptionManager.stop();
     await apolloServer.stop();
-    if (cel instanceof CelClient) {
-      cel.close();
-    }
+    await rules.close();
     // Disconnect persistent event bus (Redpanda/Kafka) with timeout
     if (eventBus instanceof RedpandaEventBus) {
       try {

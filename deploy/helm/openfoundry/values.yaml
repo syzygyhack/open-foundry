@@ -104,14 +104,6 @@ sync:
   debezium:
     url: http://debezium:8083
 
-# -- CEL evaluator (Go sidecar)
-# HELM-20: Include grpc:// protocol prefix
-# Empty: the chart's own CEL evaluator Service,
-# grpc://<fullname>-cel-evaluator:<celEvaluatorService.port>. Set a URL only for
-# an evaluator outside the release.
-celEvaluator:
-  url: ""
-
 # -- CORS (comma-separated origins for production; empty = deny all cross-origin)
 cors:
   allowedOrigins: []
@@ -277,21 +269,6 @@ securityService:
       cpu: 500m
       memory: 512Mi
       ephemeral-storage: 500Mi
-
-celEvaluatorService:
-  replicaCount: 1
-  image:
-    repository: ghcr.io/syzygyhack/open-foundry/cel-evaluator
-  port: 50051
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-      ephemeral-storage: 50Mi
-    limits:
-      cpu: 500m
-      memory: 256Mi
-      ephemeral-storage: 200Mi
 
 # -- Ingress for api-gateway
 ingress:

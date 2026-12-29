@@ -44,7 +44,7 @@ function setup(schema: ParsedSchema, spiSchema: OntologySchema, manifests: Map<s
     actionExecutor: new ActionExecutor({
       storage, consentManager: consent,
       security: { checkPermission: async () => ({ allowed: true }) },
-      cel: { evaluate: async () => ({ value: true }) },
+      rules: { pathsOf: () => [], evaluate: async () => true },
     }),
   } as unknown as ApiDependencies;
   const context = (): ResolverContext => ({ requestContext: { ...T1, traceId: 't' }, user, deps });

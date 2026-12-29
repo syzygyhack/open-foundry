@@ -165,25 +165,6 @@ services:
 
   # ─── Application Services ────────────────────────────────────────
 
-  cel-evaluator:
-    build:
-      context: ../packages/cel-evaluator
-      dockerfile: Dockerfile
-      args:
-        GIT_REVISION: ${GIT_REVISION:-unknown}
-    ports:
-      - "${CEL_PORT:-50051}:50051"
-    environment:
-      CEL_PORT: "50051"
-    healthcheck:
-      test: ["CMD", "grpc-health-probe", "-addr=localhost:50051"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 5s
-    networks:
-      - foundry
-
   api-gateway:
     build:
       context: ..
@@ -198,7 +179,6 @@ services:
       POSTGRES_URL: "postgresql://${POSTGRES_USER:-openfoundry}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB:-openfoundry}"
       OPENFGA_URL: "http://openfga:8080"
       OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
-      CEL_EVALUATOR_URL: "cel-evaluator:50051"
       REDPANDA_BROKERS: "redpanda:9092"
       REDIS_URL: "redis://redis:6379"
       KEYCLOAK_URL: "http://keycloak:8080/auth"
@@ -243,8 +223,6 @@ services:
       postgresql:
         condition: service_healthy
       openfga:
-        condition: service_started
-      cel-evaluator:
         condition: service_started
       redpanda:
         condition: service_healthy
@@ -292,7 +270,6 @@ services:
     environment:
       NODE_ENV: development
       PORT: "4002"
-      CEL_EVALUATOR_URL: "cel-evaluator:50051"
       POSTGRES_URL: "postgresql://${POSTGRES_USER:-openfoundry}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB:-openfoundry}"
       REDPANDA_BROKERS: "redpanda:9092"
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
@@ -300,8 +277,6 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
-      cel-evaluator:
-        condition: service_started
       redpanda:
         condition: service_healthy
     healthcheck:
