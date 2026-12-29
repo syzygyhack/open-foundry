@@ -27,13 +27,18 @@ describe('the rules of the shipped packs', () => {
     beforeAll(async () => { rules = await RuleEvaluator.start(await rulesOf('domain-packs', ['core', 'nhs-acute']), { limits: { threads: 1 } }); });
     afterAll(() => rules.close());
 
-    it.each([[{}, true], [{ consent: true }, true], [{ consent: false }, false]])('with %j, records consent: %s', async (params, records) => {
+    it.each([[null, []], [true, ['GRANT']], [false, ['DENY']]])('with consent: %j, records %j', async (consent, decisions) => {
       const { manifests: manifestRegistry } = compilePacks(findPacks({ dirs: [resolve(root, 'domain-packs')], names: ['core', 'nhs-acute'] }));
-      const effect = manifestRegistry.get('RegisterPatient')!.effects.findIndex((e) => e.type === 'recordConsent') + 1;
-      const id = `RegisterPatient, condition of effect ${effect}`;
-      const rule = (await rulesOf('domain-packs', ['core', 'nhs-acute'])).find((r) => r.id === id)!;
-      const values = { ...Object.fromEntries(Object.keys(rule.variables).map((name) => [name, null])), params };
-      expect(await rules.evaluate(id, values)).toBe(records);
+      const all = await rulesOf('domain-packs', ['core', 'nhs-acute']);
+      const recorded: unknown[] = [];
+      for (const [i, effect] of manifestRegistry.get('RegisterPatient')!.effects.entries()) {
+        if (effect.type !== 'recordConsent') continue;
+        const id = `RegisterPatient, condition of effect ${i + 1}`;
+        const rule = all.find((r) => r.id === id)!;
+        const values = { ...Object.fromEntries(Object.keys(rule.variables).map((name) => [name, null])), params: { consent } };
+        if (await rules.evaluate(id, values)) recorded.push(effect.decision);
+      }
+      expect(recorded).toEqual(decisions);
     });
   });
 });

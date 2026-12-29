@@ -222,8 +222,6 @@ describeMaybe('security enforcement (production mode)', () => {
         nhsNumber: makeNhsNumber(Date.now() % 1_000_000_000),
         name: 'Prod Security Test',
         dateOfBirth: '1985-03-12',
-        // Skip the consent side-effect; not under test here.
-        consent: false,
       }),
     });
     expect(res.status).toBe(200);

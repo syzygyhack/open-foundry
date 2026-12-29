@@ -39,6 +39,7 @@ async function registerPatient(name: string, seed: number): Promise<string> {
     nhsNumber: makeNhsNumber(seed),
     name,
     dateOfBirth: '1992-07-20',
+    consent: true,
   });
   return (res as { data: { affectedObjects: { id: string }[] } }).data.affectedObjects[0]!.id;
 }

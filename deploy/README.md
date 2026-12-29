@@ -459,8 +459,9 @@ effects → audit). These bite a production single-trust pilot specifically.
   when a link to or from one is listed, when either is counted in an aggregate,
   and when an action's parameters name one or a record about one: every subject
   involved must consent. Other types, such as wards, need no consent. The gateway logs the types covered at boot, and refuses to start if a
-  configured type is not declared by a loaded pack. This is an in-platform two-step flow (record consent →
-  then admit).
+  configured type is not declared by a loaded pack. `RegisterPatient` records the
+  answer that it is given: `consent: true` or `consent: false`. If it is left out, the
+  patient is undecided, and the answer has to be recorded before the admission.
 
 - **Link-derived ReBAC tuples are now emitted by the pipeline.** On a `createLink`
   / `deleteLink` effect, the action executor writes/deletes the matching OpenFGA

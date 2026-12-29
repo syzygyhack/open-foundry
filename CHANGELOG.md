@@ -24,6 +24,13 @@ are called out under **Breaking changes**.
   empty a field, send `null`. Check clients that send `null` for whatever was not
   filled in: they empty those fields, as before. If nothing remains to be changed,
   no new version is written. No shipped action has such an optional parameter.
+- **`RegisterPatient` records only what the patient said about consent.** With
+  `consent: true` it records a grant and with `consent: false` a refusal, which it did
+  not record before. Left out, nothing is recorded; that used to count as a grant.
+  Clients that relied on it must ask, and send the answer. A patient without one can
+  only be seen or admitted by staff to whom the care exemption applies
+  (`CONSENT_DIRECT_CARE_EXEMPTION`), or once an answer is recorded with
+  `POST /api/v1/consent`.
 - **An action refuses the ID of an object that does not exist,** with
   `INVALID_PARAM`. For an optional parameter it counted as left out, so admitting a
   patient to a bed that is not there admitted them without a bed. In a list of

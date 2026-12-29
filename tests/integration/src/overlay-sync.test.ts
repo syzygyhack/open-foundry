@@ -41,6 +41,7 @@ async function registerPatient(nhsNumber: string, name: string): Promise<string>
     nhsNumber,
     name,
     dateOfBirth: '1990-01-01',
+    consent: true,
   });
   expect(res.data.success).toBe(true);
   return res.data.affectedObjects[0]!.id;
