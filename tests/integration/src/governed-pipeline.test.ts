@@ -68,6 +68,7 @@ describeWithDocker('governed pipeline (live stack)', () => {
       given: 'Pipeline Adaeze',
       family: 'Test',
       dateOfBirth: '1990-05-15',
+      consent: true,
       presentingComplaint: 'chest pain',
     });
 

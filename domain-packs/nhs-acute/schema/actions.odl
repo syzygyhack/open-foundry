@@ -33,8 +33,8 @@ type CleanBed @actionType {
 }
 
 # Governed patient registration (ED arrival). Creates a Patient in DISCHARGED
-# (awaiting-bed) state and, by default, records DIRECT_CARE consent (opt out
-# with consent: false). No object @param → role-gated by CEL (receptionist /
+# (awaiting-bed) state. `consent` is what the patient said about DIRECT_CARE; leave it
+# out if nobody asked. No object @param → role-gated by CEL (receptionist /
 # clinician / nurse_in_charge), not ReBAC (nothing exists to authorize against
 # pre-creation).
 type RegisterPatient @actionType {

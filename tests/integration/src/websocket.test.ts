@@ -126,7 +126,7 @@ describe.skipIf(!dockerAvailable)('WebSocket Subscriptions', () => {
     // Register a fresh patient (self-contained; admit omits the optional bed).
     const reg = await graphql<{ registerPatient: { success: boolean; affectedObjects: { typeName: string; id: string }[] } }>(
       REGISTER_PATIENT,
-      { input: { name: 'WS Sub Patient', dateOfBirth: '1990-01-01', nhsNumber: makeNhsNumber((Date.now() % 1_000_000_000) + 7) } },
+      { input: { name: 'WS Sub Patient', dateOfBirth: '1990-01-01', consent: true, nhsNumber: makeNhsNumber((Date.now() % 1_000_000_000) + 7) } },
     );
     expect(reg.errors).toBeUndefined();
     expect(reg.data?.registerPatient.success).toBe(true);

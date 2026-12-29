@@ -472,7 +472,7 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
   });
 
   describe('register-patient.yaml', () => {
-    it('parses; role-gated; creates a DISCHARGED patient then records consent', () => {
+    it('parses; role-gated; creates a DISCHARGED patient, then records what the patient said about consent', () => {
       const result = parseActionManifest(readAction('register-patient.yaml'));
       expect(result.errors).toEqual([]);
       const m = result.manifest!;
@@ -483,21 +483,18 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
 
       // createObject Patient (DISCHARGED) then recordConsent.
       const types = m.effects.map(e => e.type);
-      expect(types).toEqual(['createObject', 'recordConsent']);
+      expect(types).toEqual(['createObject', 'recordConsent', 'recordConsent']);
 
       const create = m.effects[0]!;
       if (create.type === 'createObject') {
         expect(create.objectType).toBe('Patient');
         expect(create.properties).toMatchObject({ status: 'DISCHARGED' });
       }
-      const consent = m.effects[1]!;
-      if (consent.type === 'recordConsent') {
-        expect(consent.subject).toBe('patient');
-        expect(consent.purpose).toBe('DIRECT_CARE');
-        expect(consent.decision).toBe('GRANT');
-        // Opt-out: recorded by default, skipped only when consent == false.
-        expect(consent.condition).toContain('params.consent');
-      }
+      // One effect for a yes, one for a no, and none if nobody asked.
+      expect(m.effects.slice(1)).toMatchObject([
+        { subject: 'patient', purpose: 'DIRECT_CARE', decision: 'GRANT', condition: 'params.consent == true' },
+        { subject: 'patient', purpose: 'DIRECT_CARE', decision: 'DENY', condition: 'params.consent == false' },
+      ]);
     });
   });
 });

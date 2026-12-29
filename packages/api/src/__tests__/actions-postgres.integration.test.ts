@@ -17,7 +17,7 @@
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ActionExecutor, packRules } from '@openfoundry/actions';
-import { compileRules } from '@openfoundry/cel-evaluator';
+import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import { ConsentService, AuditWriter } from '@openfoundry/security';
 import type { AuthorizationService } from '@openfoundry/security';
 import { PostgresAuditStore, PostgresConsentStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
@@ -45,12 +45,17 @@ async function environment(packNames: string[], maxPoolSize: number) {
   const audit = new AuditWriter(new PostgresAuditStore(storage.pool));
   const ran = new Set<string>();
   let failConsentAfterWrite = false;
-  // The links that rules name are read; every rule holds.
-  const paths = compileRules(packRules(packs.schema, packs.schema.actionTypes.map((a) => packs.manifests.get(a.name)!)));
+  // Every precondition holds. Conditions are evaluated, since they decide what is written.
+  const evaluator = await RuleEvaluator.start(
+    packRules(packs.schema, packs.schema.actionTypes.map((a) => packs.manifests.get(a.name)!)), { limits: { threads: 1 } },
+  );
   const executor = new ActionExecutor({
     storage,
     security: { checkPermission: async () => ({ allowed: true }) },
-    rules: { pathsOf: (id) => paths.get(id)!, evaluate: async () => true },
+    rules: {
+      pathsOf: (id) => evaluator.pathsOf(id),
+      evaluate: async (id, values, question) => !id.includes('condition of effect') || evaluator.evaluate(id, values, question),
+    },
     auditWriter: { write: async (r) => { await audit.write(r); } },
     consentManager: new Proxy(consent, {
       get(target, key) {
@@ -76,6 +81,7 @@ async function environment(packNames: string[], maxPoolSize: number) {
       return result;
     },
     async close() {
+      await evaluator.close();
       try {
         await storage.pool.query(`DROP SCHEMA "${dataSchema}" CASCADE`);
         await storage.pool.query(`DELETE FROM "consent"."consent_records" WHERE "tenant_id" = $1`, [ctx.tenantId]);
@@ -111,8 +117,8 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       }
     };
 
-    const registered = async (nhsNumber: string) => {
-      const result = await nhs.run('RegisterPatient', { name: 'P', dateOfBirth: '1950-01-01', nhsNumber });
+    const registered = async (nhsNumber: string, consent: boolean | null = true) => {
+      const result = await nhs.run('RegisterPatient', { name: 'P', dateOfBirth: '1950-01-01', nhsNumber, consent });
       expect(result.errors).toEqual([]);
       return result.affectedObjects[0]!.id;
     };
@@ -202,7 +208,11 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
 
     it('commits a consent record with the action, and rolls it back with it', async () => {
       const kept = await registered('1000000002');
-      expect(await nhs.consent.getConsentRecord(kept, ctx.tenantId)).toMatchObject([{ decision: 'GRANT' }]);
+      expect(await nhs.consent.getConsentRecord(kept, ctx.tenantId)).toMatchObject([{ decision: 'GRANT', evidence: 'Recorded at registration' }]);
+
+      // What nobody asked is not recorded, and a refusal is one.
+      expect(await nhs.consent.getConsentRecord(await registered('1000000004', null), ctx.tenantId)).toEqual([]);
+      expect(await nhs.consent.getConsentRecord(await registered('1000000005', false), ctx.tenantId)).toMatchObject([{ decision: 'DENY' }]);
 
       const count = async () => Number((await nhs.storage.pool.query(
         `SELECT count(*) AS n FROM "consent"."consent_records" WHERE "tenant_id" = $1`, [ctx.tenantId],
@@ -210,7 +220,7 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       const before = await count();
       nhs.failConsentAfterWrite(true);
       try {
-        const result = await nhs.run('RegisterPatient', { name: 'P', dateOfBirth: '1950-01-01', nhsNumber: '1000000003' });
+        const result = await nhs.run('RegisterPatient', { name: 'P', dateOfBirth: '1950-01-01', nhsNumber: '1000000003', consent: true });
         expect(result.success).toBe(false);
       } finally {
         nhs.failConsentAfterWrite(false);
