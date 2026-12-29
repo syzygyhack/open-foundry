@@ -135,7 +135,9 @@ func pathsIn(root ast.Expr, variables []string) [][]string {
 	path = func(e ast.Expr, bound map[string]bool) []string {
 		switch e.Kind() {
 		case ast.IdentKind:
-			if name := e.AsIdent(); declared[name] && !bound[name] {
+			// `.patient` is the variable of the rule, also where a macro has one of that name.
+			name, global := strings.CutPrefix(e.AsIdent(), ".")
+			if declared[name] && (global || !bound[name]) {
 				return []string{name}
 			}
 		case ast.SelectKind:

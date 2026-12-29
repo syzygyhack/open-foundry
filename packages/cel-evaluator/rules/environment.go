@@ -55,9 +55,17 @@ func (m orderedMaker) Exec(frame *interpreter.ExecutionFrame) ref.Val {
 	if !ok {
 		return made
 	}
+	numbers := map[string]bool{}
 	for it := fields.Iterator(); it.HasNext() == types.True; {
 		switch key := it.Next().(type) {
-		case types.String, types.Int, types.Uint, types.Bool:
+		case types.String, types.Bool:
+		case types.Int, types.Uint:
+			// For CEL 1 and 1u are the same key, but its library keeps both.
+			number := fmt.Sprint(key.Value())
+			if numbers[number] {
+				return asError("a map has the key %s twice", number)
+			}
+			numbers[number] = true
 		default:
 			// As CEL specifies. Its library takes anything, and lists or objects have no order.
 			return asError("a map cannot have a key of type %s", key.Type().TypeName())
@@ -170,11 +178,20 @@ func (costs) CallCost(function, _ string, args []ref.Val, _ ref.Val) *uint64 {
 		operators.Less, operators.LessEquals, operators.Greater, operators.GreaterEquals:
 		cost += compared(function, args[0], args[1])
 	case operators.Add:
-		// CEL joins lists without copying them, and counts one step however long they are.
-		if _, ok := args[0].(traits.Lister); !ok {
+		// CEL joins lists without copying them, and counts one step for any two values
+		// whose type it does not know beforehand. A tenth of a step for a character is its own measure.
+		switch left := args[0].(type) {
+		case traits.Lister:
+			cost += sizeOf(left) + sizeOf(args[1])
+		case types.String:
+			right, _ := args[1].(types.String)
+			cost += uint64(len(left)+len(right)) / 10
+		case types.Bytes:
+			right, _ := args[1].(types.Bytes)
+			cost += uint64(len(left)+len(right)) / 10
+		default:
 			return nil
 		}
-		cost += sizeOf(args[0]) + sizeOf(args[1])
 	default:
 		return nil
 	}

@@ -139,7 +139,7 @@ export class RuleEvaluator {
     const evaluator = new RuleEvaluator(rules, { ...DEFAULT_LIMITS, ...options.limits }, options.log ?? (() => {}));
     try {
       const [compiled] = await Promise.all(Array.from({ length: evaluator.limits.threads }, () => evaluator.startThread()));
-      evaluator.paths = pathsOf(rules, compiled!);
+      evaluator.paths = pathsOf(evaluator.rules, compiled!);
       return evaluator;
     } catch (err) {
       await evaluator.close();

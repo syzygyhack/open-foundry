@@ -153,12 +153,14 @@ func TestNotKnown(t *testing.T) {
 		"{'a': patient.wards}.size() == 1":                  wards,
 		"type(patient.wards) == list":                       wards,
 		// Without the name in the text.
-		"patient[field] == null || yes":        wards,
-		"yes || patient['wa' + 'rds'] == null": "", // not read
-		"patient['wa' + 'rds'] == null || yes": wards,
-		"field in patient || yes":              wards,
-		"true || 'wards' in patient":           wards,
-		"false && 'pumps' in patient.bed":      pumps,
+		"patient[field] == null || yes":                       wards,
+		"yes || patient['wa' + 'rds'] == null":                "", // not read
+		"patient['wa' + 'rds'] == null || yes":                wards,
+		"field in patient || yes":                             wards,
+		"true || 'wards' in patient":                          wards,
+		"true || .patient.wards == null":                      wards,
+		"true || [0].exists(patient, .patient.wards == null)": wards,
+		"false && 'pumps' in patient.bed":                     pumps,
 		// Further down, with a difference elsewhere, or of another size.
 		"patient == {'id': 'p'} || yes":                                                               wards,
 		"patient.outer == {'id': 'x', 'bed': {'id': 'b'}, 'a': 1, 'c': 2} || yes":                     hall,
@@ -320,6 +322,8 @@ func TestTooManySteps(t *testing.T) {
 	roles := strings.TrimSuffix(strings.Repeat(`"x",`, 20000), ",")
 	const steps = "too many steps"
 	for _, c := range []struct{ expression, facts string }{
+		{"size(text + text) == 600000", `{"values": {"text": "` + strings.Repeat("x", 300000) + `"}}`},
+		{"size(bytes(text) + bytes(text)) == 600000", `{"values": {"text": "` + strings.Repeat("x", 300000) + `"}}`},
 		{"list.all(a, list.all(b, list.all(c, list.all(d, a + b + c + d > 0))))", `{"values": {"list": [` + numbers + `]}}`},
 		{"list.all(a, !actor.hasRole('nurse'))", `{"values": {"list": [` + numbers + `], "actor": {"roles": [` + roles + `]}}}`},
 		// Lists that double each time.
@@ -396,6 +400,8 @@ func TestKeysOfMaps(t *testing.T) {
 		"{patient.weight: 1}.size() == 1":                                      "a key of type double",
 		"{none: 1}.size() == 1":                                                "a key of type null_type",
 		"{type(1): 1}.size() == 1":                                             "a key of type type",
+		"{1: true, 1u: true} == {1: true, 2u: true}":                           "the key 1 twice",
+		"{list[0]: true, uint(list[0]): true}.size() == 2":                     "the key 1 twice",
 		"{1: 'a', 2u: 'b', 'c': 'c', true: 'd'}.size() == 4 && {}.size() == 0": "yes",
 	} {
 		if got := ask(t, expression, facts); !strings.Contains(got, want) {

@@ -54,6 +54,13 @@ describe('compiling', () => {
     expect((await start([paths])).pathsOf('p')).toEqual(expected);
   });
 
+  it('judges the rules it was given, not what the caller makes of them meanwhile', async () => {
+    const rules = [rule('same', 'v == true'), rule('same', 'v == v')];
+    const started = RuleEvaluator.start(rules);
+    rules.pop();
+    await expect(started).rejects.toThrow('another rule has the same ID');
+  });
+
   it('takes no rules at all', async () => {
     expect((await start([])).ready).toBe(true);
   });
@@ -114,7 +121,7 @@ describe('when something goes wrong', () => {
   });
 
   it('survives a thread that ends by itself', async () => {
-    const evaluator = await start([YES], { ruleMs: 60_000, questionBytes: 16 << 20 });
+    const evaluator = await start([YES], { ruleMs: 60_000, waitMs: 60_000, questionBytes: 16 << 20 });
     // Millions of objects need more memory than there is. The usual limit is far below that.
     const lost = outcome(evaluator.evaluate('yes', { v: Array(4_000_000).fill({}) }));
     const others = Promise.all(Array.from({ length: 20 }, () => evaluator.evaluate('yes', { v: true })));
