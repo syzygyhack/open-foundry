@@ -12,6 +12,7 @@ import { inspect } from 'node:util';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
+import { parseOdl } from '@openfoundry/odl';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type {
   OntologyObject,
@@ -428,8 +429,7 @@ rollback:
   onSideEffectFailure: ROLLBACK_ALL
 `;
 
-// Minimal action exercising the recordConsent effect with an opt-out CEL
-// condition (consent-on-register is default-on unless the caller opts out).
+// Records what the caller said, and nothing if nobody asked.
 const RECORD_CONSENT_YAML = `
 action: RecordConsentProbe
 version: 1
@@ -440,7 +440,14 @@ effects:
     subject: "patient"
     purpose: "DIRECT_CARE"
     decision: "GRANT"
-    condition: "!(has(params.consent) && params.consent == false)"
+    evidence: "'Asked at the desk'"
+    condition: "params.consent == true"
+  - type: recordConsent
+    subject: "patient"
+    purpose: "DIRECT_CARE"
+    decision: "DENY"
+    evidence: "patient.name"
+    condition: "params.consent == false"
 `;
 
 // ---------------------------------------------------------------------------
@@ -1130,18 +1137,27 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
         expect(seen[1]![1]['this']).not.toHaveProperty('_type');
       });
 
-      it('refuses a rule that reads a list of links, whichever way it asks', async () => {
-        for (const rule of [
-          'size(patient.wards) < 5', '!has(patient.wards)', '!has(patient . wards)', "patient['wards'] == null", 'true || patient.wards == null',
-          "patient.exists(name, name == 'wards') || true",
-        ]) await refused(WITH_LINKS, rule);
+      // One test each: every rule starts an evaluator.
+      it.each([
+        'size(patient.wards) < 5', '!has(patient.wards)', '!has(patient . wards)', "patient['wards'] == null", 'true || patient.wards == null',
+        "patient.exists(name, name == 'wards') || true",
+      ])('refuses a rule that reads a list of links: %s', async (rule) => {
+        await refused(WITH_LINKS, rule);
+      });
+
+      it('refuses a constraint that asks for a link', async () => {
         await refused(constrained(WITH_LINKS, '!has(this.ward) || size(this.name) > 0'));
       });
 
       it('refuses a rule about a link whose object cannot be read', async () => {
         const getObject = storage.getObject.bind(storage);
-        vi.spyOn(storage, 'getObject').mockImplementation(async (ctx, type, id) => (type === 'Ward' ? null : getObject(ctx, type, id)));
-        for (const rule of ['patient.ward == null', '!has(patient.ward)']) await refused(WITH_LINKS, rule);
+        // The first ward that is read is the parameter, the next the one that the link leads to.
+        let wards = 0;
+        vi.spyOn(storage, 'getObject').mockImplementation(async (ctx, type, id) => (type === 'Ward' && wards++ > 0 ? null : getObject(ctx, type, id)));
+        for (const rule of ['patient.ward == null', '!has(patient.ward)']) {
+          wards = 0;
+          await refused(WITH_LINKS, rule);
+        }
       });
 
       it('keeps what a rule looked at out of the audit record', async () => {
@@ -1735,76 +1751,55 @@ effects:
   });
 
   // -------------------------------------------------------------------------
-  // recordConsent effect — opt-out condition
+  // recordConsent effect — only what was said
   // -------------------------------------------------------------------------
 
-  describe('recordConsent opt-out condition', () => {
-    function createRecordingConsentManager(): import('@openfoundry/spi').ConsentManager & {
-      calls: Array<{ subject: string; purpose: string; decision: string }>;
-    } {
-      const calls: Array<{ subject: string; purpose: string; decision: string }> = [];
-      return {
-        calls,
-        async checkConsent() { return { allowed: true }; },
-        async checkConsentBatch() { return new Map(); },
-        async recordConsent(subject: string, purpose: string, decision: string) {
-          calls.push({ subject, purpose, decision });
-        },
-        async revokeConsent() { return {}; },
-        async getConsentRecord() { return []; },
-      } as unknown as import('@openfoundry/spi').ConsentManager & {
-        calls: Array<{ subject: string; purpose: string; decision: string }>;
+  describe('recordConsent with a condition', () => {
+    it.each([
+      ['patient.ward.name', { linked: true }, 'Ward A'],
+      ['patient.ward.name', { linked: false }, undefined],
+      ['params.note', {}, undefined],
+      ["'Signed form'", {}, 'Signed form'],
+    ])('takes evidence from %s, with %j', async (evidence, { linked }: { linked?: boolean }, expected) => {
+      const recorded: unknown[] = [];
+      const consentManager = {
+        checkConsent: async () => ({ allowed: true }),
+        recordConsent: async (...args: unknown[]) => { recorded.push(args[3]); },
+      } as unknown as import('@openfoundry/spi').ConsentManager;
+      if (linked) await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
+      const { objectTypes } = parseOdl('type Patient @objectType { id: ID! @primary  ward: Ward @link(type: "AdmittedTo", direction: OUTBOUND) }');
+      const schema = {
+        ...NHS_SCHEMA,
+        objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient' ? { ...o, fields: [...o.fields, objectTypes[0]!.fields[1]!] } : o)),
+        actionTypes: parseOdl('type Probe @actionType { patient: Patient! @param  note: String @param }').actionTypes,
       };
-    }
-
-    it('records consent for the subject when not opted out (default-on)', async () => {
-      const consentManager = createRecordingConsentManager();
-      const consentExecutor = executorWith({
-        storage,
-        security: createAllowAllSecurity(),
-        auditWriter,
-        consentManager,
-      });
-
-      const { manifest } = parseActionManifest(RECORD_CONSENT_YAML);
-      const result = await consentExecutor.execute(
-        manifest!,
-        { patient: patient._id }, // consent param omitted → default-on
-        ACTOR,
-        ACTION_CTX,
-        NHS_SCHEMA,
-      );
-
-      expect(result.success).toBe(true);
-      expect(consentManager.calls).toHaveLength(1);
-      expect(consentManager.calls[0]).toEqual({
-        subject: patient._id,
-        purpose: 'DIRECT_CARE',
-        decision: 'GRANT',
-      });
+      const yaml = `action: Probe\nversion: 1\neffects:\n  - {type: recordConsent, subject: patient, purpose: DIRECT_CARE, decision: GRANT, evidence: "${evidence}"}\n`;
+      const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager })
+        .execute(parseActionManifest(yaml).manifest!, { patient: patient._id }, ACTOR, ACTION_CTX, schema);
+      expect(result.errors).toEqual([]);
+      expect(recorded).toEqual([expected === 'Ward A' ? ward['name'] : expected]);
     });
 
-    it('skips recording when the caller opts out (condition false)', async () => {
-      const consentManager = createRecordingConsentManager();
-      const consentExecutor = executorWith({
-        storage,
-        security: createAllowAllSecurity(),
-        auditWriter,
-        consentManager,
-      });
-
-      const { manifest } = parseActionManifest(RECORD_CONSENT_YAML);
-      const result = await consentExecutor.execute(
-        manifest!,
-        { patient: patient._id, consent: false }, // explicit opt-out
-        ACTOR,
-        ACTION_CTX,
-        NHS_SCHEMA,
-      );
-
-      expect(result.success).toBe(true);
-      // The condition is false → recordConsent not called.
-      expect(consentManager.calls).toHaveLength(0);
+    it.each([
+      [{}, []],
+      [{ consent: null }, []],
+      [{ consent: true }, [['GRANT', 'Asked at the desk']]],
+      [{ consent: false }, [['DENY', 'name of the patient']]],
+    ])('with %j, records %j', async (params, expected) => {
+      const recorded: unknown[][] = [];
+      const consentManager = {
+        checkConsent: async () => ({ allowed: true }),
+        recordConsent: async (...args: unknown[]) => { recorded.push(args.slice(0, 4)); },
+      } as unknown as import('@openfoundry/spi').ConsentManager;
+      const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager })
+        .execute(parseActionManifest(RECORD_CONSENT_YAML).manifest!, { patient: patient._id, ...params }, ACTOR, ACTION_CTX, {
+          ...NHS_SCHEMA,
+          actionTypes: parseOdl('type RecordConsentProbe @actionType { patient: Patient! @param  consent: Boolean @param }').actionTypes,
+        });
+      expect(result.errors).toEqual([]);
+      expect(recorded).toEqual(expected.map(([decision, evidence]) => (
+        [patient._id, 'DIRECT_CARE', decision, evidence === 'name of the patient' ? patient['name'] : evidence]
+      )));
     });
   });
 
@@ -1903,6 +1898,7 @@ effects:
     subject: "patient"
     purpose: "DIRECT_CARE"
     decision: "GRANT"
+    condition: "params.consent == true"
 `;
 
     function makeConsentExecutor() {
@@ -1924,8 +1920,9 @@ effects:
       const { exec, calls } = makeConsentExecutor();
       const result = await exec.execute(
         parseActionManifest(REGISTER_YAML).manifest!,
-        { name: 'Jane Doe' },
-        ACTOR, ACTION_CTX, NHS_SCHEMA,
+        { name: 'Jane Doe', consent: true },
+        ACTOR, ACTION_CTX,
+        { ...NHS_SCHEMA, actionTypes: parseOdl('type RegisterPatient @actionType { name: String! @param  consent: Boolean @param }').actionTypes },
       );
       expect(result.success).toBe(true);
       expect(calls).toHaveLength(1);
