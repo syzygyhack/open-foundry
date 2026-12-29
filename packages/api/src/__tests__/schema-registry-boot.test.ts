@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { InMemorySchemaRegistry } from '@openfoundry/odl';
+import { InMemorySchemaRegistry, diff, parseOdl } from '@openfoundry/odl';
 import type { ParsedSchema } from '@openfoundry/odl';
 import { recordSchemaVersion } from '../schema-registry-boot.js';
 
@@ -22,6 +22,14 @@ function field(name: string, typeName: string, nonNull = false): ParsedSchema['o
 const v1 = (): ParsedSchema => ({ ...emptySchema(), objectTypes: [objectType('Patient', [field('id', 'ID', true), field('name', 'String', true)])] });
 const v2additive = (): ParsedSchema => ({ ...emptySchema(), objectTypes: [objectType('Patient', [field('id', 'ID', true), field('name', 'String', true), field('notes', 'String')])] });
 const v2breaking = (): ParsedSchema => ({ ...emptySchema(), objectTypes: [objectType('Patient', [field('id', 'ID', true)])] });
+
+/** As a `jsonb` column gives it back: shorter keys first, and nothing that is undefined. */
+function asJsonb(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(asJsonb);
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1)).map(([k, v]) => [k, asJsonb(v)]));
+}
 
 describe('recordSchemaVersion (boot wiring)', () => {
   it('records version 1 on an empty registry', async () => {
@@ -53,6 +61,31 @@ describe('recordSchemaVersion (boot wiring)', () => {
     expect(r.recorded).toBe(true);
     expect(r.version).toBe(2);
     expect(r.breaking).toBe(true);
+  });
+
+  it('is a no-op when PostgreSQL gives the keys back in its own order', async () => {
+    const reg = new InMemorySchemaRegistry();
+    const schema = parseOdl(`type Visit @objectType {
+      id: ID! @primary
+      days: Int! @constraint(expr: "value > 0")
+      others: [Visit!]! @link(type: "After", direction: INBOUND)
+    }
+    type After @linkType(from: "Visit", to: "Visit", cardinality: MANY_TO_ONE) { id: ID! @primary }`);
+    await recordSchemaVersion(reg, schema);
+    const stored = asJsonb(await reg.getSchema()) as ParsedSchema;
+    expect(JSON.stringify(stored)).not.toBe(JSON.stringify(schema));
+    reg.getSchema = async () => stored;
+    expect(await recordSchemaVersion(reg, schema)).toEqual({ version: 1, recorded: false, breaking: false });
+    expect(diff(stored, schema)).toEqual({ additions: [], removals: [], modifications: [] });
+  });
+
+  it('is a no-op for a schema that v0.4.5 recorded, with the interfaces that no type had', async () => {
+    const reg = new InMemorySchemaRegistry();
+    const schema = parseOdl('type Visit @objectType { id: ID! @primary }');
+    const recorded = { ...schema, scalars: [], interfaces: [], objectTypes: schema.objectTypes.map((type) => ({ ...type, interfaces: [] })) };
+    await recordSchemaVersion(reg, recorded);
+    reg.getSchema = async () => recorded;
+    expect(await recordSchemaVersion(reg, schema)).toEqual({ version: 1, recorded: false, breaking: false });
   });
 
   it('treats type reordering as unchanged (no spurious version from pack discovery order)', async () => {

@@ -10,6 +10,7 @@ export { parseOdl } from './parser/index.js';
 export { pluralOf } from './plural.js';
 export { validateSchema } from './validator/index.js';
 export { generateGraphQLSchema } from './codegen/index.js';
+export { canonicalJson } from './canonical.js';
 export { diff, classify, reverseDiff } from './diff/index.js';
 export { InMemorySchemaRegistry } from './registry/index.js';
 export {

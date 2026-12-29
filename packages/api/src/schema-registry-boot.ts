@@ -11,7 +11,7 @@
  * concern (a future schema-management API), not a boot gate.
  */
 
-import { classify, diff } from '@openfoundry/odl';
+import { canonicalJson, classify, diff } from '@openfoundry/odl';
 import type { ParsedSchema, SchemaRegistry } from '@openfoundry/odl';
 
 /**
@@ -20,11 +20,12 @@ import type { ParsedSchema, SchemaRegistry } from '@openfoundry/odl';
  * JSON.stringify would flag spurious changes. We sort the top-level type
  * arrays by name before serialising — two schemas with the same types in a
  * different order are logically identical and must not mint a new version.
+ * Up to v0.4.5 every type also had a list of interfaces, which had no effect.
  */
 function canonicalKey(schema: ParsedSchema): string {
   const byName = <T extends { name: string }>(arr: readonly T[]): T[] =>
-    [...arr].sort((a, b) => a.name.localeCompare(b.name));
-  return JSON.stringify({
+    arr.map((type) => ({ ...type, interfaces: undefined })).sort((a, b) => a.name.localeCompare(b.name));
+  return canonicalJson({
     objectTypes: byName(schema.objectTypes),
     linkTypes: byName(schema.linkTypes),
     actionTypes: byName(schema.actionTypes),

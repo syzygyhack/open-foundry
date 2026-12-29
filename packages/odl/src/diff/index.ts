@@ -4,6 +4,7 @@
  * Per Open Foundry spec Section 2.5.
  */
 
+import { canonicalJson } from '../canonical.js';
 import type {
   ParsedSchema,
   FieldDefinition,
@@ -332,9 +333,7 @@ function fieldTypeRefsEqual(a: FieldTypeRef, b: FieldTypeRef): boolean {
 
 function directiveArraysEqual(a: FieldDirective[], b: FieldDirective[]): boolean {
   if (a.length !== b.length) return false;
-  // Simple structural comparison via JSON serialization.
-  // Directives are small objects; this is sufficient.
-  return JSON.stringify(a) === JSON.stringify(b);
+  return canonicalJson(a) === canonicalJson(b);
 }
 
 // ─── Classification helpers ───

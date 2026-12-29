@@ -181,6 +181,9 @@ are called out under **Breaking changes**.
   failed, and the update with it.
 - **Links keep lists in `JSON` fields.** An empty list became `{}`, and others were
   refused.
+- **A restart no longer records a new schema version.** PostgreSQL returns the recorded
+  schema with its keys in another order, which counted as a change, so every start
+  added a version equal to the last. The extra versions do no harm.
 - **A FHIR Encounter starts when the patient was admitted.** `period.start` was the
   time the admission was recorded, which differs if it was entered later or
   imported.
