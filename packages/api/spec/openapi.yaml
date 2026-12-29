@@ -5554,6 +5554,12 @@ paths:
               properties:
                 name:
                   type: string
+                family:
+                  type: string
+                  nullable: true
+                given:
+                  type: string
+                  nullable: true
                 dateOfBirth:
                   type: string
                   format: date

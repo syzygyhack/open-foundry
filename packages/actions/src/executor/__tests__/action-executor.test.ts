@@ -305,7 +305,6 @@ effects:
     objectType: "DischargeRecord"
     properties:
       patient: "patient"
-      ward: "params.ward"
       destination: "params.destination"
       dischargeDate: "now"
       notes: "params.notes"
@@ -861,7 +860,6 @@ describe('ActionExecutor', () => {
           patient: patient._id,
           destination: 'HOME',
           notes: 'Recovery complete',
-          ward: 'Ward A',
         },
         ACTOR,
         ACTION_CTX,

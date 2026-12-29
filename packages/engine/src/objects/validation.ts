@@ -182,6 +182,22 @@ export function validateLinkProperties(
 }
 
 /**
+ * Validates the values given for the parameters of an action: types and enum
+ * values. Parameters without a value are left out; whether one is required is for
+ * the caller to say, and so is whether the ID of an object exists.
+ */
+export function validateParameterValues(
+  schema: ParsedSchema,
+  parameters: readonly FieldDefinition[],
+  values: Record<string, unknown>,
+): ValidationFailure[] {
+  const enumMap = new Map(schema.enums.map((e) => [e.name, new Set(e.values.map((v) => v.name))]));
+  const given = parameters.filter((p) => values[p.name] !== undefined && values[p.name] !== null);
+  return validateSchema(given, values, enumMap)
+    .map((f) => ({ ...f, message: f.message.replace(/^Field /, 'Parameter ').replace(/ for field '/, " for parameter '") }));
+}
+
+/**
  * Step 1: Schema validation.
  * Checks field types, required fields, and enum values; with `patchKeys`, of
  * those fields only.

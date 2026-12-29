@@ -159,7 +159,7 @@ describe('Section 7.4: Audit', () => {
     const ctx = createActionContext(reqCtx);
     const result = await executor.execute(
       dischargeManifest,
-      { patient: patientId, destination: 'HOME', ward: wardAId },
+      { patient: patientId, destination: 'HOME' },
       actor,
       ctx,
       NHS_SCHEMA,
@@ -216,7 +216,7 @@ describe('Section 7.4: Audit', () => {
     // Discharge
     await executor.execute(
       dischargeManifest,
-      { patient: patientId, destination: 'HOME', ward: wardAId },
+      { patient: patientId, destination: 'HOME' },
       actor,
       createActionContext(reqCtx),
       NHS_SCHEMA,

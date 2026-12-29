@@ -1884,6 +1884,8 @@ type CleanBedResult {
 
 input RegisterPatientInput {
   name: String!
+  family: String
+  given: String
   dateOfBirth: Date!
   nhsNumber: String
   triageCategory: TriageCategory

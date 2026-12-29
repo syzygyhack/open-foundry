@@ -35,7 +35,8 @@ type Concerns @linkType(from: "Case", to: "Account", cardinality: MANY_TO_MANY) 
 type OpenCase @actionType {
   caseNumber: String! @param
   priority: String @param
-  amount: Float @param
+  # Any type, so that a wrong one gets as far as the effect.
+  amount: JSON @param
   code: String @param
 }
 

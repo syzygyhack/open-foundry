@@ -294,7 +294,7 @@ describe('Section 7.1: Patient Lifecycle', () => {
       const ctx = createActionContext(reqCtx);
       const result = await executor.execute(
         dischargeManifest,
-        { patient: patientId, destination: 'HOME', notes: 'Recovered well', ward: wardAId },
+        { patient: patientId, destination: 'HOME', notes: 'Recovered well' },
         actor,
         ctx,
         NHS_SCHEMA,

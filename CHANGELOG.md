@@ -24,6 +24,12 @@ are called out under **Breaking changes**.
   computed field is refused.** It was given the first linked object instead of
   the list, so the size was that object's number of fields, and computed fields
   are not filled in yet. No shipped pack does this.
+- **An action refuses parameters of the wrong type, and names it does not have**,
+  with `INVALID_PARAM`. REST passed on whatever JSON it was sent. Clients that send
+  numbers or booleans as text, or extra fields, must stop. GraphQL already
+  refused most of these. If a manifest of yours reads `params.x`, its action type
+  must declare `x`. `RegisterPatient` now declares `family` and `given`, which it
+  read without declaring them.
 
 ### Added
 
@@ -38,6 +44,10 @@ are called out under **Breaking changes**.
 
 ### Security
 
+- **A value of the wrong type can no longer change what a rule decides.** Rules
+  treat values of different types as different, so registering a patient over
+  REST with `"consent": "false"`, as text, recorded consent as given. A misspelled
+  name counted as left out, with the same result.
 - **Rules no longer get an answer to a question that cannot be answered.** The
   gateway does not give rules an object's links or the caller's permissions, so
   `count_links` was always 0, and `has_link` and `actor.hasPermission` always

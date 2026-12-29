@@ -41,6 +41,8 @@ type CleanBed @actionType {
 # pre-creation).
 type RegisterPatient @actionType {
   name: String! @param
+  family: String @param
+  given: String @param
   dateOfBirth: Date! @param
   nhsNumber: String @param
   triageCategory: TriageCategory @param

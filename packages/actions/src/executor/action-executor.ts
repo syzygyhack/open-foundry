@@ -30,7 +30,7 @@ import type {
 import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
-import { validateLinkProperties, validateObjectProperties } from '@openfoundry/engine';
+import { validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
 import type { ValidationFailure } from '@openfoundry/engine';
 import type {
   ActionManifest,
@@ -593,11 +593,19 @@ export class ActionExecutor {
       return [];
     }
 
-    const errors: ActionError[] = [];
-    for (const field of actionTypeDef.fields) {
-      const isParam = field.directives.some((d) => d.kind === 'param');
-      if (!isParam) continue;
-
+    // A rule compares values of different types as different, so `consent: "false"`
+    // sent as text counted as a yes. A misspelled name counted as left out.
+    const parameters = actionTypeDef.fields.filter((f) => f.directives.some((d) => d.kind === 'param'));
+    const known = new Set(parameters.map((f) => f.name));
+    const errors: ActionError[] = [
+      ...Object.keys(params).filter((name) => !known.has(name)).map((name) => (
+        { code: 'INVALID_PARAM', message: `${actionTypeDef.name} has no parameter "${name}"`, path: `params.${name}` }
+      )),
+      ...validateParameterValues(schema, parameters, params).map((f) => (
+        { code: 'INVALID_PARAM', message: f.message, path: `params.${f.field}` }
+      )),
+    ];
+    for (const field of parameters) {
       if (field.type.nonNull && (params[field.name] === undefined || params[field.name] === null)) {
         errors.push({
           code: 'MISSING_REQUIRED_PARAM',
