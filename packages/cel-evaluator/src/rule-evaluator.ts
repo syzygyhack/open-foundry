@@ -184,6 +184,7 @@ export class RuleEvaluator {
       if (err instanceof FactsError) throw new RuleError(`${id}: ${err.message}`);
       throw err;
     }
+    if (this.waitingBytes + facts.length > this.limits.waitingBytes) this.next();
     if (this.waitingBytes + facts.length > this.limits.waitingBytes) {
       throw new RuleError(`${id}: too many rules are waiting`);
     }

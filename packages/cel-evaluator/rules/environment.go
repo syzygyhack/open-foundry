@@ -163,8 +163,9 @@ func rolesOf(actor ref.Val) (traits.Lister, bool) {
 	return roles, ok
 }
 
-// costs counts the work of what CEL would count wrongly: our own functions as one step,
-// and a comparison by asking an object for its size, which counts as reading it.
+// costs counts the work of every call. The library's own way counts one step for a value
+// whose type it does not know beforehand, and asks an object for its size, which counts
+// as reading it.
 type costs struct{}
 
 func (costs) CallCost(function, _ string, args []ref.Val, _ ref.Val) *uint64 {
@@ -177,25 +178,30 @@ func (costs) CallCost(function, _ string, args []ref.Val, _ ref.Val) *uint64 {
 	case operators.Equals, operators.NotEquals, operators.In,
 		operators.Less, operators.LessEquals, operators.Greater, operators.GreaterEquals:
 		cost += compared(function, args[0], args[1])
-	case operators.Add:
-		// CEL joins lists without copying them, and counts one step for any two values
-		// whose type it does not know beforehand. A tenth of a step for a character is its own measure.
-		switch left := args[0].(type) {
-		case traits.Lister:
-			cost += sizeOf(left) + sizeOf(args[1])
-		case types.String:
-			right, _ := args[1].(types.String)
-			cost += uint64(len(left)+len(right)) / 10
-		case types.Bytes:
-			right, _ := args[1].(types.Bytes)
-			cost += uint64(len(left)+len(right)) / 10
-		default:
-			return nil
-		}
+	case overloads.Matches:
+		// Each character of the text is held against the whole pattern.
+		cost += lengthOf(args[0]) / 10 * (1 + lengthOf(args[1])/4)
 	default:
-		return nil
+		for _, arg := range args {
+			cost += lengthOf(arg) / 10
+			// Lists are joined without a copy, so this is what reading the result may cost.
+			if list, ok := arg.(traits.Lister); ok && function == operators.Add {
+				cost += sizeOf(list)
+			}
+		}
 	}
 	return &cost
+}
+
+// lengthOf gives the length of a text or of bytes.
+func lengthOf(value ref.Val) uint64 {
+	switch value := value.(type) {
+	case types.String:
+		return uint64(len(value))
+	case types.Bytes:
+		return uint64(len(value))
+	}
+	return 0
 }
 
 // exactInFloat is how far a floating point number can count without gaps.
@@ -245,10 +251,8 @@ func (c *comparison) pair(a, b ref.Val) {
 		for left, right := a.Iterator(), b.Iterator(); left.HasNext() == types.True && c.count <= MaxSteps; {
 			c.pair(left.Next(), right.Next())
 		}
-	case types.String:
-		if b, ok := b.(types.String); ok {
-			c.count += uint64(min(len(a), len(b)) / 100)
-		}
+	case types.String, types.Bytes:
+		c.count += min(lengthOf(a), lengthOf(b)) / 100
 	default:
 		if (isLargeWhole(a) && isLargeFloat(b)) || (isLargeFloat(a) && isLargeWhole(b)) {
 			panic(inexact)

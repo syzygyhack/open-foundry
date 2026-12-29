@@ -201,6 +201,8 @@ func TestNotKnown(t *testing.T) {
 	}
 	// What is known beside it.
 	for _, expression := range []string{
+		// Calls that an object is not made for are errors, and do not read it.
+		"[patient, 'abc'].exists(x, x.contains('a'))", "patient.contains('a') || true", "patient.matches('^a') || true", "'a'.startsWith(patient) || true", "'a' + patient == 'ab' || true", "patient + 1 == 2 || true",
 		"patient != null", "patient.bed != null", "patient.bed == null || patient.bed.status == 'FREE'", "patient.status in ['ACTIVE']",
 		"'status' in patient", "patient.visits.size() == 2", "patient.visits[0].ward == 'w'", "patient.visits.exists(v, v.id == 'v2')",
 		"[patient].all(p, p.status == 'ACTIVE' && has(p.bed))", "type(patient) == map", "[patient, null].exists(p, p == null)",
@@ -323,6 +325,8 @@ func TestTooManySteps(t *testing.T) {
 	const steps = "too many steps"
 	for _, c := range []struct{ expression, facts string }{
 		{"size(text + text) == 600000", `{"values": {"text": "` + strings.Repeat("x", 300000) + `"}}`},
+		{"[text].map(x, bytes(x)).exists(x, size(x) == 0) || [1, 2].all(n, string(bytes(text)) != '')", `{"values": {"text": "` + strings.Repeat("x", 300000) + `"}}`},
+		{"[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].all(n, text.matches('^(x|y)*$'))", `{"values": {"text": "` + strings.Repeat("x", 30000) + `"}}`},
 		{"size(bytes(text) + bytes(text)) == 600000", `{"values": {"text": "` + strings.Repeat("x", 300000) + `"}}`},
 		{"list.all(a, list.all(b, list.all(c, list.all(d, a + b + c + d > 0))))", `{"values": {"list": [` + numbers + `]}}`},
 		{"list.all(a, !actor.hasRole('nurse'))", `{"values": {"list": [` + numbers + `], "actor": {"roles": [` + roles + `]}}}`},
