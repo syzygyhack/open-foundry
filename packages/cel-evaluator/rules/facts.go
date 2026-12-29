@@ -85,7 +85,7 @@ func (f *Facts) hide(path []string) error {
 			at = holder.fields[step]
 		case traits.Lister:
 			n, err := strconv.Atoi(step)
-			if err != nil || n < 0 || types.Int(n) >= holder.Size().(types.Int) {
+			if err != nil || strconv.Itoa(n) != step || n < 0 || types.Int(n) >= holder.Size().(types.Int) {
 				return lost
 			}
 			at = holder.Get(types.Int(n))

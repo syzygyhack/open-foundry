@@ -270,7 +270,7 @@ func TestNumbers(t *testing.T) {
 	}
 	for _, bad := range []string{`{"values": {"n": 9223372036854775808}}`, `{"values": {"n": 1e999}}`, `{"values": {"n": `, `[]`,
 		`{"values": {"a": 1}, "unknown": [["a", "b"]]}`, `{"values": {"a": {}}, "unknown": [["a", "b", "c"]]}`, `{"values": {}, "unknown": [["a"]]}`,
-		`{"values": {"a": []}, "unknown": [["a", "0", "c"]]}`, `{"values": {"a": [{}]}, "unknown": [["a", "x", "c"]]}`} {
+		`{"values": {"a": []}, "unknown": [["a", "0", "c"]]}`, `{"values": {"a": [{}]}, "unknown": [["a", "x", "c"]]}`, `{"values": {"a": [{}, {}]}, "unknown": [["a", "01", "c"]]}`} {
 		if _, err := ReadFacts([]byte(bad)); err == nil {
 			t.Errorf("read %s", bad)
 		}
@@ -297,7 +297,7 @@ func TestInexactComparisons(t *testing.T) {
 	for _, expression := range []string{
 		"n > d", "n >= d", "n < d", "n <= d", "n == d", "n != d", "d < n", "d == n", "minus < low", "low == minus", "n > 9007199254740992.0",
 		"n in [d]", "d in [n]", "[n] == [d]", "{'a': [n]} == {'a': [d]}", "object.n == d", "object == {'n': d}", "[n, 1].exists(x, x == d)",
-		"[1, n] == [1, d]", "{'a': 1, 'b': d} == {'a': 1, 'b': n}", "n in {d: 1}", "n == d || true", "true && n != d", "uint(n) == d",
+		"[1, n] == [1, d]", "{'a': 1, 'b': d} == {'a': 1, 'b': n}", "d in {n: 1}", "n == d || true", "true && n != d", "uint(n) == d",
 	} {
 		if got := answer(expression); got != inexact {
 			t.Errorf("%s\n\tgave %s", expression, got)
@@ -362,6 +362,21 @@ func TestSharedValues(t *testing.T) {
 	}
 	if took := time.Since(started); took > time.Second {
 		t.Errorf("took %s", took)
+	}
+}
+
+func TestKeysOfMaps(t *testing.T) {
+	for expression, want := range map[string]string{
+		"{patient: 1, ward: 2}.map(k, k.id)[0] == 'p'":                         "a key of type map",
+		"{[1]: 1, [2]: 2}.map(k, k)[0][0] == 1":                                "a key of type list",
+		"{patient.weight: 1}.size() == 1":                                      "a key of type double",
+		"{none: 1}.size() == 1":                                                "a key of type null_type",
+		"{type(1): 1}.size() == 1":                                             "a key of type type",
+		"{1: 'a', 2u: 'b', 'c': 'c', true: 'd'}.size() == 4 && {}.size() == 0": "yes",
+	} {
+		if got := ask(t, expression, facts); !strings.Contains(got, want) {
+			t.Errorf("%s\n\tgave %s\n\twant %s", expression, got, want)
+		}
 	}
 }
 

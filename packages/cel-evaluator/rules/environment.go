@@ -51,10 +51,19 @@ type orderedMaker struct {
 
 func (m orderedMaker) Exec(frame *interpreter.ExecutionFrame) ref.Val {
 	made := m.InterpretableConstructor.Exec(frame)
-	if fields, ok := made.(traits.Mapper); ok {
-		return orderedMap{fields}
+	fields, ok := made.(traits.Mapper)
+	if !ok {
+		return made
 	}
-	return made
+	for it := fields.Iterator(); it.HasNext() == types.True; {
+		switch key := it.Next().(type) {
+		case types.String, types.Int, types.Uint, types.Bool:
+		default:
+			// As CEL specifies. Its library takes anything, and lists or objects have no order.
+			return asError("a map cannot have a key of type %s", key.Type().TypeName())
+		}
+	}
+	return orderedMap{fields}
 }
 
 func (m orderedMaker) Eval(activation interpreter.Activation) ref.Val {
