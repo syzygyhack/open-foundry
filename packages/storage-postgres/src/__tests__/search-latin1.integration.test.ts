@@ -54,7 +54,8 @@ describeWithPg('named search on a LATIN1 database (PostgreSQL integration)', () 
     }
     await provider.createObject(ctx, 'L1Ward', { name: 'North' });
     await provider.pool.query(`UPDATE l1_ward SET "${SHORT}" = 'other', "${LONG}" = 'needle'`);
-  });
+    // To make a database, the server first writes out all that earlier tests left behind.
+  }, 60_000);
 
   afterAll(async () => {
     await provider?.close();
