@@ -73,7 +73,7 @@ import { loadDomainPacks } from './schema-loader.js';
 import { generateOpenFGASchema, mergeOpenFGAOverrides, InMemorySchemaRegistry } from '@openfoundry/odl';
 import type { SchemaRegistry } from '@openfoundry/odl';
 import { recordSchemaVersion } from './schema-registry-boot.js';
-import { applySeeds } from './seeds.js';
+import { applySeeds, findLink } from './seeds.js';
 import type { SeededLink } from './seeds.js';
 import { SlidingWindowRateLimiter, RedisRateLimiter, monitorRedisRateLimiterConnection, QueryComplexityAnalyzer } from './governance/index.js';
 import { createOperationGuard } from './subscriptions/operation-guard.js';
@@ -484,6 +484,8 @@ async function main(): Promise<void> {
     const m = linkTupleMap?.get(l.type);
     if (!m) continue;
     try {
+      // Another gateway, or a later seed, may have made it meanwhile.
+      if (await findLink(storage, seedCtx, l) === 'there') continue;
       await authorizationService.deleteRelationship(`${m.toType}:${l.toId}`, m.relation, `${m.fromType}:${l.fromId}`);
       logger.warn(`Seed: removed the ReBAC tuple of a seeded link that does not exist (${l.type} ${l.fromId}→${l.toId})`);
     } catch (err) {

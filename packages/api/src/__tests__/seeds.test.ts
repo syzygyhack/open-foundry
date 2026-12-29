@@ -6,7 +6,7 @@ import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { toOntologySchema } from '../schema-loader.js';
 import type { SeedManifest } from '../schema-loader.js';
-import { applySeeds } from '../seeds.js';
+import { applySeeds, findLink } from '../seeds.js';
 
 const ctx = { tenantId: 't', actorId: 'boot' };
 const schema = parseOdl(`
@@ -106,6 +106,37 @@ describe('seeds', () => {
     expect(first).toMatchObject({ objects: 4, links: 2 });
     expect(new Set(first.existing.map((l) => l.fromId)).size).toBe(2);
     expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 4, existing: first.existing });
+  });
+
+  it('gives several gateways that start at once the same links, and none as gone', async () => {
+    const seeds = seed([{ from: 'p', to: 'a' }]);
+    seeds[0]!.objects[2]!.fields = { name: 'P', number: '1' } as never;
+    seeds[0]!.objects.splice(0, 2);
+    const ward = await storage.createObject(ctx, 'Ward', { name: 'A', capacity: 4 });
+    seeds[0]!.links[0]!.to = ward._id;
+    // The other gateway is always a step ahead: whatever this one makes is there already.
+    let other: { fromId: string } | undefined;
+    const createObject = storage.createObject.bind(storage);
+    vi.spyOn(storage, 'createObject').mockImplementationOnce(async (...args) => {
+      const made = await createObject(...args);
+      await storage.createLink(ctx, 'AdmittedTo', made._id, ward._id, {});
+      other = { fromId: made._id };
+      throw new Error('a value that must be unique is already in use');
+    });
+    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 1, existing: [other], gone: [] });
+  });
+
+  it('does not take a link that is made while it looks for one that was removed', async () => {
+    const { existing: [link] } = await start(seed([{ from: 'p', to: 'a' }]));
+    const [made] = (await storage.getLinks(ctx, link!.fromId, 'AdmittedTo', 'outbound')).items;
+    await storage.deleteLink(ctx, 'AdmittedTo', made!._id);
+    const getLinks = storage.getLinks.bind(storage);
+    vi.spyOn(storage, 'getLinks').mockImplementationOnce(async (...args) => {
+      const page = await getLinks(...args);
+      await storage.createLink(ctx, 'AdmittedTo', link!.fromId, link!.toId, {});
+      return page;
+    });
+    expect(await findLink(storage, ctx, link!)).toBe('there');
   });
 
   it('refuses an object that breaks a constraint, and with it the links to it', async () => {

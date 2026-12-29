@@ -310,7 +310,7 @@ function validateSchema(
  * Step 2: Constraints. With `changed`, those of these fields only, and always those of
  * the type. `value` is the field and `this` the whole, in which a field left out is
  * null, as it will be once stored. Not known are the ID of an object still to be made,
- * and links and computed fields, whatever the caller gives for them. A field that is
+ * links and computed fields, whatever the caller gives for them. A field that is
  * empty has nothing to constrain, and one that is wrong already is not asked about.
  * Whatever has no clear yes is a failure.
  */
@@ -324,12 +324,14 @@ async function checkConstraints(
   existingId?: string,
 ): Promise<ValidationFailure[]> {
   const constraints = constraintsOf(schema, type.name);
-  const derived = new Set(type.fields.filter((f) => isComputedField(f) || isLinkField(f)).map((f) => f.name));
+  const stored = type.fields.filter((f) => !isSystemField(f) && !isComputedField(f) && !isLinkField(f)).map((f) => f.name);
+  const notStored = new Set(type.fields.map((f) => f.name).filter((name) => !stored.includes(name)));
   const whole: Record<string, unknown> = {
-    ...Object.fromEntries(type.fields.filter((f) => !derived.has(f.name)).map((f) => [f.name, isSystemField(f) ? existingId : null])),
-    ...Object.fromEntries(Object.entries(properties).filter(([name, value]) => value !== undefined && !derived.has(name))),
+    ...Object.fromEntries(stored.map((name) => [name, null])),
+    ...Object.fromEntries(Object.entries(properties).filter(([name, value]) => value !== undefined && !notStored.has(name))),
   };
-  for (const [name, value] of Object.entries(whole)) if (value === undefined) delete whole[name];
+  const id = type.fields.find(isSystemField);
+  if (id && existingId !== undefined) whole[id.name] = existingId;
   const failures: ValidationFailure[] = [];
 
   const check = async (rule: Rule, values: Record<string, unknown>, field?: string): Promise<void> => {
@@ -452,6 +454,18 @@ function isComputedField(field: FieldDefinition): boolean {
 /** Check if a field is a link reference. */
 function isLinkField(field: FieldDefinition): boolean {
   return field.directives.some((d) => d.kind === 'link');
+}
+
+/** Refuses a write that expects another version than the one it is validated against. */
+export function assertVersion(what: string, version: number, expected: number | undefined): void {
+  if (expected === undefined || expected === version) return;
+  const error: PlatformError = {
+    code: 'VERSION_CONFLICT',
+    category: 'conflict',
+    message: `Version conflict on ${what}: expected ${expected}, found ${version}`,
+    retryable: true,
+  };
+  throw error;
 }
 
 /**

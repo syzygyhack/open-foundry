@@ -35,6 +35,24 @@ interface Log {
 /** The engine throws plain objects with a message as well as errors. */
 const reasonOf = (err: unknown): string => String((err as { message?: unknown } | null)?.message ?? err);
 
+/**
+ * Whether the link is there, or was. A link to an object that was deleted is not there.
+ * What was is looked up first, so that a link made meanwhile is not taken for a removed one.
+ */
+export async function findLink(storage: StorageProvider, ctx: RequestContext, { type, fromId, toId }: SeededLink): Promise<'there' | 'removed' | undefined> {
+  const exists = async (includeDeleted: boolean): Promise<boolean> => {
+    let after: string | undefined;
+    do {
+      const page = await storage.getLinks(ctx, fromId, type, 'outbound', { limit: 1000, includeDeleted, ...(after ? { after } : {}) });
+      if (page.items.some((link) => link._toId === toId)) return true;
+      after = page.hasNextPage && page.items.length > 0 ? page.cursor : undefined;
+    } while (after);
+    return false;
+  };
+  if (!await exists(true)) return undefined;
+  return await exists(false) ? 'there' : 'removed';
+}
+
 export async function applySeeds(
   seeds: readonly SeedManifest[],
   { schema, storage, objectManager, linkManager, ctx, logger }: {
@@ -61,36 +79,24 @@ export async function applySeeds(
     return undefined;
   };
 
-  /**
-   * Whether the link is there, or was: one that has been removed since is not made
-   * again. A link to an object that was deleted is not there.
-   */
-  const findLink = async ({ type, fromId, toId }: SeededLink): Promise<'there' | 'removed' | undefined> => {
-    for (const includeDeleted of [false, true]) {
-      let after: string | undefined;
-      do {
-        const page = await storage.getLinks(ctx, fromId, type, 'outbound', { limit: 1000, includeDeleted, ...(after ? { after } : {}) });
-        if (page.items.some((link) => link._toId === toId)) return includeDeleted ? 'removed' : 'there';
-        after = page.hasNextPage && page.items.length > 0 ? page.cursor : undefined;
-      } while (after);
-    }
-    return undefined;
-  };
-
   for (const seed of seeds) {
     for (const { type, ref, fields } of seed.objects) {
-      try {
+      const skip = async (): Promise<boolean> => {
         const earlier = await findObject(type, fields);
-        if (earlier) {
-          if (ref) ids.set(ref, earlier);
-          result.skippedObjects++;
-          continue;
-        }
+        if (!earlier) return false;
+        if (ref) ids.set(ref, earlier);
+        result.skippedObjects++;
+        return true;
+      };
+      try {
+        if (await skip()) continue;
         const { _id: id } = await objectManager.create(type, fields, ctx);
         if (ref) ids.set(ref, id);
         logger.info(`Seed: created ${type} '${id}' (ref: ${ref ?? 'none'}) from pack '${seed.packName}'`);
         result.objects++;
       } catch (err) {
+        // Another gateway that starts at the same time may have made it.
+        if (await skip().catch(() => false)) continue;
         logger.warn(`Seed: failed to create ${type} from pack '${seed.packName}': ${reasonOf(err)}`);
       }
     }
@@ -98,7 +104,7 @@ export async function applySeeds(
     for (const { type, from, to, fields } of seed.links) {
       const link = { type, fromId: ids.get(from) ?? from, toId: ids.get(to) ?? to };
       try {
-        let state = await findLink(link);
+        let state = await findLink(storage, ctx, link);
         if (state) {
           logger.info(`Seed: link ${type} ${link.fromId}→${link.toId} ${state === 'there' ? 'already exists' : 'has been removed since'}, skipping`);
         } else {
@@ -109,7 +115,7 @@ export async function applySeeds(
           } catch (err) {
             logger.warn(`Seed: failed to create link ${type} from pack '${seed.packName}': ${reasonOf(err)}`);
             // Another gateway that starts at the same time may have made it.
-            state = await findLink(link);
+            state = await findLink(storage, ctx, link);
           }
         }
         (state === 'there' ? result.existing : result.gone).push(link);

@@ -21,6 +21,7 @@ import type {
 import type { ParsedSchema } from '@openfoundry/odl';
 import { getTracer, withSpan, SpanAttributes } from '@openfoundry/observability';
 import {
+  assertVersion,
   validateObjectProperties,
   validationError,
   type ValidationResult,
@@ -187,6 +188,8 @@ export class ObjectManager {
         throw error;
       }
 
+      assertVersion(`${type}/${id}`, existing._version, expectedVersion);
+
       // Merge existing properties with updates for validation
       // (so required field checks work on partial updates)
       const merged = this.mergeProperties(existing, properties);
@@ -200,7 +203,7 @@ export class ObjectManager {
       }
 
       // Only if it is still the object that was validated
-      const updated = await this.storage.updateObject(ctx, type, id, properties, expectedVersion ?? existing._version);
+      const updated = await this.storage.updateObject(ctx, type, id, properties, existing._version);
 
       // Compute change set
       const changes = this.computeChanges(existing, properties);

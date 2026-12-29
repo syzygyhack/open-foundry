@@ -19,7 +19,7 @@ import type {
 } from '@openfoundry/spi';
 import type { ParsedSchema, LinkType, Cardinality } from '@openfoundry/odl';
 import { getTracer, withSpan, SpanAttributes } from '@openfoundry/observability';
-import { validateLinkProperties, validationError } from '../objects/validation.js';
+import { assertVersion, validateLinkProperties, validationError } from '../objects/validation.js';
 import type { Rules } from '../rules/index.js';
 import { EngineEventEmitter, type ChangeSet, type EventCause } from '../events/event-emitter.js';
 import { generateUUIDv7 } from './uuidv7.js';
@@ -174,11 +174,13 @@ export class LinkManager {
         throw error;
       }
 
+      assertVersion(`${type}/${linkId}`, existing._version, expectedVersion);
+
       const stored = Object.fromEntries(Object.entries(existing).filter(([name]) => !name.startsWith('_')));
       await this.assertValid(type, { ...stored, ...properties }, new Set(Object.keys(properties)), linkId);
 
       // Only if it is still the link that was validated
-      const updated = await this.storage.updateLink(ctx, type, linkId, properties, expectedVersion ?? existing._version);
+      const updated = await this.storage.updateLink(ctx, type, linkId, properties, existing._version);
 
       // Compute changes
       const changes = this.computeChanges(existing, properties);

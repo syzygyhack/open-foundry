@@ -84,7 +84,9 @@ describe('constraints', () => {
 
   it('refuses to guess the ID of an object that is still to be made', async () => {
     expect(await messages('Badge', { code: 'x' })).toEqual(["Constraint on 'Badge' cannot be checked: this.id != this.code"]);
-    // On an update it is known.
+    expect(await messages('Badge', { id: 'y', code: 'x' })).toHaveLength(1);
+    // On an update it is known, and not for the caller to say.
+    expect(await messages('Badge', { id: 'y', code: 'id' }, ['id', 'code'])).toHaveLength(1);
     expect(await messages('Badge', { code: 'x' }, ['code'])).toEqual([]);
     expect(await messages('Badge', { code: 'id' }, ['code'])).toEqual(["Constraint violated on 'Badge': this.id != this.code"]);
   });
@@ -144,7 +146,8 @@ describe('links written by the engine', () => {
     expect(store.updateLink).not.toHaveBeenCalled();
     await links.updateLink('AdmittedTo', 'l', { note: 'x' }, ctx);
     expect(store.updateLink).toHaveBeenCalledOnce();
-    // Refused if the link has changed since it was validated.
+    // Refused if the link has changed since it was validated, or was not the one expected.
+    await expect(links.updateLink('AdmittedTo', 'l', { note: 'y' }, ctx, undefined, 2)).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
     expect(store.updateLink).toHaveBeenCalledWith(ctx, 'AdmittedTo', 'l', { note: 'x' }, 1);
   });
 });
