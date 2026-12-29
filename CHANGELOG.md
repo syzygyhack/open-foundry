@@ -72,6 +72,9 @@ are called out under **Breaking changes**.
 - **A `JSON` field does not take a bare text.** PostgreSQL read it as JSON, so `"5"`
   became the number 5, and `"abc"` was refused. Send the object or list itself, not
   its text.
+- **`deleteLink` fails if an end of its filter leads nowhere,** such as an optional
+  parameter that was left out. That end was ignored, so with `expect: ALL` the links
+  of every other object went too. No shipped pack has such a filter.
 - **`@readonly` has an effect:** an action that sets such a field is refused. Seeds
   can set it. No shipped pack uses it on a type.
 - **The core pack has no types any more.** Its interfaces never appeared in the API,
@@ -181,6 +184,10 @@ are called out under **Breaking changes**.
   failed, and the update with it.
 - **Links keep lists in `JSON` fields.** An empty list became `{}`, and others were
   refused.
+- **An action keeps a `JSON` value whole.** One with the keys `_id` and `_type` was
+  taken for an object of the platform, and only its `_id` was stored. In a manifest
+  that uses a `JSON` parameter as the target of an effect, the caller could name any
+  object that way. No shipped pack does.
 - **A restart no longer records a new schema version.** PostgreSQL returns the recorded
   schema with its keys in another order, which counted as a change, so every start
   added a version equal to the last. The extra versions do no harm.

@@ -18,11 +18,23 @@ type Case @objectType {
   rank: Int! @default(value: 5)
   source: String @readonly
   origin: String! @readonly @default(value: "manual")
+  data: JSON
+  parent: Case @link(type: "ChildOf", direction: OUTBOUND)
+}
+type ChildOf @linkType(from: "Case", to: "Case", cardinality: MANY_TO_ONE) {
+  id: ID! @primary
 }
 type RelatedTo @linkType(from: "Case", to: "Case", cardinality: MANY_TO_MANY) {
   id: ID! @primary
   weight: Int! @default(value: 1)
   by: String @readonly
+}
+type Note @objectType {
+  id: ID! @primary
+  text: String
+}
+type NoteOn @linkType(from: "Note", to: "Case", cardinality: MANY_TO_MANY) {
+  id: ID! @primary
 }
 type FollowsFrom @linkType(from: "Case", to: "Case", cardinality: MANY_TO_MANY) {
   id: ID! @primary
@@ -34,12 +46,25 @@ type Do @actionType {
   urgent: Boolean @param
   rank: Int @param
   case: Case @param
+  other: Case @param
+  data: JSON @param
 }`);
 const ctx = { tenantId: 't1', actorId: 'u1' };
 
 describe('fields with @default and @readonly', () => {
   let storage: MemoryStorageProvider;
-  beforeEach(() => { storage = new MemoryStorageProvider(); });
+  beforeEach(async () => {
+    storage = new MemoryStorageProvider();
+    // The storage has to know which types a link joins, to say what it leads to.
+    await storage.applySchema(ctx, {
+      version: 1,
+      objectTypes: schema.objectTypes.map(({ name, fields }) => ({
+        name,
+        properties: fields.filter((f) => !f.directives.some((d) => d.kind === 'primary' || d.kind === 'link')).map((f) => ({ name: f.name, type: f.type.name })),
+      })),
+      linkTypes: schema.linkTypes.map(({ name, from, to, cardinality }) => ({ name, fromType: from, toType: to, cardinality })),
+    });
+  });
 
   const run = async (effects: string, params: Record<string, unknown> = {}) => {
     const { manifest, errors } = parseActionManifest(`action: Do\nversion: 1\neffects:\n${effects}`);
@@ -56,6 +81,48 @@ describe('fields with @default and @readonly', () => {
     const { success, errors } = await run(create('title: params.title, days: params.days'), { title: 'B', days: null });
     expect(success).toBe(false);
     expect(JSON.stringify(errors)).toMatch(/days.*missing/);
+  });
+
+  describe('JSON that looks like an object of the platform', () => {
+    const data = { _id: '123', _type: 'Case', note: 'important' };
+
+    it.each(['params.data', 'data'])('is kept whole from the parameter, as %s', async (path) => {
+      expect(await run(create(`title: params.title, data: ${path}`), { title: 'A', data })).toMatchObject({ success: true });
+      expect((await cases())[0]!['data']).toEqual(data);
+    });
+
+    it('is kept whole when it is copied from an object', async () => {
+      const { _id: id } = await storage.createObject(ctx, 'Case', { title: 'B', status: 'OPEN', days: 1, urgent: false, origin: 'x', data });
+      expect(await run(create('title: params.title, data: case.data'), { title: 'A', case: id })).toMatchObject({ success: true });
+      expect((await cases()).map((c) => c['data'])).toEqual([data, data]);
+    });
+
+    it.each(['data.parent', 'case.data.parent'])('leads to no other object, as %s', async (target) => {
+      const make = (title: string, more = {}) => storage.createObject(ctx, 'Case', { title, status: 'OPEN', days: 1, urgent: false, origin: 'x', ...more });
+      const [child, parent] = [await make('child'), await make('parent')];
+      await storage.createLink(ctx, 'ChildOf', child._id, parent._id, {});
+      const posing = { _id: child._id, _type: 'Case' };
+      const holder = await make('holder', { data: posing });
+      const effect = `  - type: updateObject\n    target: ${target}\n    set: { title: params.title }\n`;
+      expect((await run(effect, { title: 'changed', data: posing, case: holder._id })).success).toBe(false);
+      expect((await cases()).map((c) => c['title'])).not.toContain('changed');
+      const real = '  - type: updateObject\n    target: case.parent\n    set: { title: params.title }\n';
+      expect((await run(real, { title: 'changed', case: child._id })).success).toBe(true);
+      expect((await storage.getObject(ctx, 'Case', parent._id))!['title']).toBe('changed');
+    });
+
+    it('is not taken for the object to change', async () => {
+      const { _id: id } = await storage.createObject(ctx, 'Case', { title: 'B', status: 'OPEN', days: 1, urgent: false, origin: 'x' });
+      const effect = '  - type: updateObject\n    target: data\n    set: { title: params.title }\n';
+      expect((await run(effect, { title: 'changed', data: { ...data, _id: id } })).success).toBe(false);
+      expect((await cases())[0]).toMatchObject({ title: 'B' });
+    });
+  });
+
+  it('refuses a text as JSON, which PostgreSQL would read', async () => {
+    const { success, errors } = await run(create('title: params.title, data: params.title'), { title: '5' });
+    expect(success).toBe(false);
+    expect(JSON.stringify(errors)).toMatch(/data/);
   });
 
   it('fills in what was left out, also by the caller', async () => {
@@ -106,6 +173,33 @@ describe('fields with @default and @readonly', () => {
       expect(JSON.stringify(errors), effect).toMatch(/no field '(case_source|id|TITLE|bY)'/);
     }
     expect(await cases()).toHaveLength(1);
+  });
+
+  it('deletes no link if an end of the filter leads nowhere', async () => {
+    const make = (title: string) => storage.createObject(ctx, 'Case', { title, status: 'OPEN', days: 1, urgent: false, origin: 'x' });
+    const [a, b, parent] = [await make('a'), await make('b'), await make('parent')];
+    for (const child of [a, b]) await storage.createLink(ctx, 'ChildOf', child._id, parent._id, {});
+    const remove = (from: string, to = 'other') => `  - type: deleteLink\n    linkType: ChildOf\n    filter: { from: ${from}, to: ${to} }\n    expect: ALL\n`;
+    const left = async () => (await storage.getLinks(ctx, parent._id, 'ChildOf', 'inbound')).items.length;
+    for (const [from, params] of [['case', {}], ['data', { data: { _id: a._id, _type: 'Case' } }]] as const) {
+      const { success, errors } = await run(remove(from), { other: parent._id, ...params });
+      expect(success).toBe(false);
+      expect(JSON.stringify(errors)).toMatch(/leads nowhere/);
+      expect(await left()).toBe(2);
+    }
+    expect((await run(remove('case', 'other'), { case: a._id })).success).toBe(false);
+    expect(await left()).toBe(2);
+    expect((await run(remove('case'), { other: parent._id, case: a._id })).success).toBe(true);
+    expect(await left()).toBe(1);
+  });
+
+  it('links an object that the same action made, and stores its ID', async () => {
+    const { _id: parent } = await storage.createObject(ctx, 'Case', { title: 'parent', status: 'OPEN', days: 1, urgent: false, origin: 'x' });
+    const effects = `  - type: createObject\n    objectType: Note\n    properties: { text: params.title }\n  - type: createLink\n    linkType: NoteOn\n    from: note\n    to: other\n${create('title: note')}`;
+    const { success, errors } = await run(effects, { title: 'A', other: parent });
+    expect({ success, errors }).toMatchObject({ success: true });
+    const link = (await storage.getLinks(ctx, parent, 'NoteOn', 'inbound')).items[0]!;
+    expect((await cases()).map((c) => c['title'])).toContain(link._fromId);
   });
 
   it('refuses a link without a field that it must have', async () => {

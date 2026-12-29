@@ -125,11 +125,19 @@ export async function readLinkPages(
   throw new Error(`${what} did not reach its last page after ${maxPages} pages`);
 }
 
+/** The objects that storage gave to actions. JSON from a caller can have the same keys. */
+const fromStorage = new WeakSet<object>();
+
+function isObject(value: unknown): value is OntologyObject {
+  return typeof value === 'object' && value !== null && fromStorage.has(value);
+}
+
 /**
- * Add an `id` alias for `_id` on an OntologyObject so CEL expressions can
- * reference `object.id` (the ODL @primary name) as well as `object._id`.
+ * Take an object from storage into the context of an action. It gets `id` as an alias
+ * for `_id`, so that rules can use the ODL @primary name.
  */
-function addIdAlias(obj: OntologyObject): OntologyObject {
+function takeObject(obj: OntologyObject): OntologyObject {
+  fromStorage.add(obj);
   if (!('id' in obj)) {
     (obj as Record<string, unknown>)['id'] = obj._id;
   }
@@ -640,7 +648,7 @@ export class ActionExecutor {
           field.type.name,
           paramValue,
         );
-        resolved[field.name] = obj ? addIdAlias(obj) : null;
+        resolved[field.name] = obj ? takeObject(obj) : null;
       } else {
         // Scalar param — pass through
         resolved[field.name] = paramValue;
@@ -944,6 +952,7 @@ export class ActionExecutor {
     //   "CorpusEntry" → "corpusEntry", "Instance" → "instance"
     const contextKey = createdName(effect.objectType);
     if (!(contextKey in context)) {
+      fromStorage.add(created);
       context[contextKey] = created;
     }
 
@@ -964,22 +973,19 @@ export class ActionExecutor {
     reader: Reader,
     schema?: ParsedSchema,
   ): Promise<OntologyLink[]> {
-    // Resolve "from" and "to" filter references to object IDs
+    // An end that is given has to lead to an object: without it the filter would match
+    // the links of every other object as well.
     let fromId: string | undefined;
     let toId: string | undefined;
 
     if (effect.filter.from) {
-      const fromObj = await this.resolveTarget(effect.filter.from, context, schema, reader);
-      if (fromObj) {
-        fromId = fromObj._id;
-      }
+      fromId = (await this.resolveTarget(effect.filter.from, context, schema, reader))?._id;
+      if (!fromId) throw effectError(`deleteLink ${effect.linkType}: "from: ${effect.filter.from}" leads nowhere`);
     }
 
     if (effect.filter.to) {
-      const toObj = await this.resolveTarget(effect.filter.to, context, schema, reader);
-      if (toObj) {
-        toId = toObj._id;
-      }
+      toId = (await this.resolveTarget(effect.filter.to, context, schema, reader))?._id;
+      if (!toId) throw effectError(`deleteLink ${effect.linkType}: "to: ${effect.filter.to}" leads nowhere`);
     }
 
     // Query links from SPI, every page: getLinks returns one page (100 links
@@ -1204,17 +1210,8 @@ export class ActionExecutor {
       }
     }
 
-    // If the resolved value is an OntologyObject, return its _id
-    // (used when setting properties like "patient" on a DischargeRecord)
-    if (
-      current !== null &&
-      current !== undefined &&
-      typeof current === 'object' &&
-      '_id' in (current as Record<string, unknown>) &&
-      '_type' in (current as Record<string, unknown>)
-    ) {
-      return (current as OntologyObject)._id;
-    }
+    // An object stands for its ID, as "patient" on a DischargeRecord does.
+    if (isObject(current)) return current._id;
 
     return current ?? null;
   }
@@ -1253,7 +1250,7 @@ export class ActionExecutor {
       // Property not found directly. If current is an OntologyObject,
       // check if 'part' is a @link field and follow the link.
       const obj = current as Record<string, unknown>;
-      if (schema && reader && obj['_type'] && obj['_id']) {
+      if (schema && reader && isObject(obj)) {
         const objTypeDef = schema.objectTypes.find((ot) => ot.name === obj['_type']);
         if (objTypeDef) {
           const linkField = objTypeDef.fields.find((f) => f.name === part);
@@ -1276,7 +1273,7 @@ export class ActionExecutor {
               const targetType = direction === 'outbound' ? link._toType : link._fromType;
               const resolved = await reader.getObject(targetType, targetId);
               if (resolved) {
-                addIdAlias(resolved);
+                takeObject(resolved);
                 // Cache in context so subsequent references don't re-query
                 (current as Record<string, unknown>)[part] = resolved;
                 current = resolved;
@@ -1295,16 +1292,6 @@ export class ActionExecutor {
       return null;
     }
 
-    if (
-      current !== null &&
-      current !== undefined &&
-      typeof current === 'object' &&
-      '_id' in (current as Record<string, unknown>) &&
-      '_type' in (current as Record<string, unknown>)
-    ) {
-      return current as OntologyObject;
-    }
-
-    return null;
+    return isObject(current) ? current : null;
   }
 }
