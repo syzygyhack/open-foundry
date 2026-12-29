@@ -109,7 +109,7 @@ function isKept(text: string): boolean {
   return digits(String(Number(text))) === digits(text);
 }
 
-function isDay(text: string): boolean {
+export function isDay(text: string): boolean {
   if (!/^\d{4}-\d\d-\d\d$/.test(text) || text.startsWith('0000')) return false;
   const day = new Date(`${text}T00:00:00Z`);
   // JavaScript makes the 2nd of March of the 30th of February.

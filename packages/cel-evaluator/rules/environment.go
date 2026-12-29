@@ -19,19 +19,23 @@ import (
 	"github.com/google/cel-go/interpreter"
 )
 
-// The standard library of CEL with three things of our own: `has(x)`, which is also
-// false for null, `duration`, which reads ISO 8601, and `actor.hasRole`.
+// The standard library of CEL with four things of our own: `has(x)`, which is also
+// false for null, `duration`, which reads ISO 8601, `timestamp`, which has milliseconds,
+// and `actor.hasRole`.
 func newEnvironment() (*cel.Env, error) {
 	return cel.NewCustomEnv(
 		cel.StdLib(cel.StdLibSubset(&env.LibrarySubset{
 			ExcludeMacros:    []string{"has"},
-			ExcludeFunctions: []*env.Function{env.NewFunction("duration")},
+			ExcludeFunctions: []*env.Function{env.NewFunction("duration"), env.NewFunction("timestamp")},
 		})),
 		// `unitCost > 0`: a Float and a whole number.
 		cel.CrossTypeNumericComparisons(true),
 		cel.ASTValidators(cel.ValidateRegexLiterals(), cel.ValidateTimestampLiterals()),
 		cel.Macros(cel.GlobalMacro("has", 1, expandHas)),
 		cel.Function("duration", cel.Overload("string_to_duration", []*cel.Type{cel.StringType}, cel.DurationType, cel.UnaryBinding(durationOf))),
+		cel.Function("timestamp",
+			cel.Overload("string_to_timestamp", []*cel.Type{cel.StringType}, cel.TimestampType, cel.UnaryBinding(timestampOf)),
+			cel.Overload("timestamp_to_timestamp", []*cel.Type{cel.TimestampType}, cel.TimestampType, cel.UnaryBinding(func(t ref.Val) ref.Val { return t }))),
 		cel.Function("hasRole", cel.MemberOverload("dyn_hasRole_string", []*cel.Type{cel.DynType, cel.StringType}, cel.BoolType, cel.BinaryBinding(hasRole))),
 	)
 }
@@ -321,14 +325,23 @@ func sizeOf(value ref.Val) uint64 {
 	return 0
 }
 
-// durationOf reads P[n]DT[n]H[n]M[n]S, and what Go calls a duration, such as 2h30m.
+// timestampOf reads a time to the millisecond. The gateway reads stored times no further,
+// so the same time would come after itself.
+func timestampOf(text ref.Val) ref.Val {
+	value := text.(types.String).ConvertToType(types.TimestampType)
+	if t, ok := value.(types.Timestamp); ok {
+		return types.Timestamp{Time: t.Truncate(time.Millisecond)}
+	}
+	return value
+}
+
+// durationOf reads P[n]DT[n]H[n]M[n]S. What Go calls a duration, such as 1us, is finer
+// than the times that it is compared with.
 func durationOf(text ref.Val) ref.Val {
 	written := string(text.(types.String))
 	d, err := parseDuration(written)
 	if err != nil {
-		if d, err = time.ParseDuration(written); err != nil {
-			return asError("not a duration: %q", written)
-		}
+		return asError("not a duration: %q", written)
 	}
 	return types.Duration{Duration: d}
 }

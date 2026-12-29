@@ -19,9 +19,11 @@ export {
   shapeOfType,
   isReference,
   ruleFacts,
+  ruleType,
   type Rule,
   type Rules,
   type RuleShape,
+  type RuleType,
 } from './rules/index.js';
 
 // Links

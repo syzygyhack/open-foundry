@@ -4,9 +4,23 @@
 import { randomFillSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
+/** A part of a rule. `kind` says which of the fields there are; see ../rules/tree.go. */
+export interface Tree {
+  kind: 'name' | 'field' | 'has' | 'call' | 'list' | 'loop' | 'text' | 'whole' | 'float' | 'boolean' | 'null' | 'other';
+  /** Of a name, a field or a function; the text itself; a whole number. */
+  name?: string;
+  /** What a field is of, and what a member function is called on. */
+  of?: Tree;
+  /** The arguments or the elements. */
+  parts?: Tree[];
+  /** What a macro such as `all` becomes: a value that is `kept`, and made anew by each step. */
+  loop?: { over: Tree; names: string[]; kept: string; start: Tree; while: Tree; step: Tree; gives: Tree };
+}
+
 export interface CompiledRule {
   /** Paths that the rule names, such as ['patient', 'ward', 'id']. */
   paths?: string[][];
+  tree?: Tree;
   error?: string;
 }
 
@@ -38,7 +52,7 @@ export class RulesModule {
     this.exports._initialize();
   }
 
-  compile(rules: readonly { expression: string; variables: readonly string[] }[]): CompiledRule[] {
+  compile(rules: readonly { expression: string; variables: readonly string[]; tree?: boolean }[]): CompiledRule[] {
     const reply = this.call(new TextEncoder().encode(JSON.stringify(rules)), () => this.exports.compile());
     if (!Array.isArray(reply)) throw new Error((reply as Answer).error);
     return reply as CompiledRule[];

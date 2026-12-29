@@ -1301,7 +1301,7 @@ Each action manifest declares a `version` (integer). Versioning rules:
 
 ### 5.2 Expression Language
 
-> **Partly built.** Preconditions, conditions and constraints are CEL. Values in effects are a literal or a path such as `patient.currentWard`. The gateway does not start with a rule that has a syntax error, an unknown variable or function, or a result that cannot be yes or no. Fields are not checked when a pack loads.
+> **Partly built.** Preconditions, conditions and constraints are CEL. Values in effects are a literal or a path such as `patient.currentWard`. The gateway does not start with a rule that cannot work (Section 5.2.3).
 
 Preconditions and effect expressions use **CEL (Common Expression Language)**, Google's open-source expression language designed for exactly this use case: evaluating security policies and business rules in a safe, sandboxed, performant manner.
 
@@ -1309,7 +1309,7 @@ CEL is chosen because it is well-specified with a formal grammar, type-checked a
 
 #### 5.2.1 CEL Environment
 
-> **Partly built.** The gateway does not start with a rule that uses `has_link`, `count_links` or `actor.hasPermission`, because it does not supply links or permissions. A rule that reads a list of links or a computed field is refused when it runs. `now` is text, so date arithmetic on it fails.
+> **Partly built.** The gateway does not start with a rule that uses `has_link`, `count_links` or `actor.hasPermission`, because it does not supply links or permissions. `now` is text: write `timestamp(now)` to compare or add to it.
 
 Actions execute CEL expressions within a defined environment. The following variables and functions are available.
 
@@ -1321,7 +1321,9 @@ Actions execute CEL expressions within a defined environment. The following vari
 | `actor` | Actor | The user or system executing the action |
 | `now` | `google.protobuf.Timestamp` | Current UTC timestamp. This is a variable, not a function — use `now`, not `now()`. |
 
-**Parameter variables:** each `@param` field on the ActionType is also available as a top-level variable. For example, `patient` refers to the fully-resolved `Patient` object passed as a parameter, not just the ID. These variables are immutable snapshots resolved at action start.
+**Parameter variables:** each `@param` field whose type is an ObjectType is a top-level variable. For example, `patient` refers to the fully-resolved `Patient` object passed as a parameter, not just the ID. These variables are immutable snapshots resolved at action start. Every other parameter is only in `params`, as `params.reason`. No parameter can be called `actor`, `now` or `params`.
+
+**References and links:** a field that refers to an object, such as `transfer.toWard`, is that object, but only its `id` is known: `transfer.toWard.id == ward.id`. A link that leads to one object, such as `patient.currentWard`, is followed from a parameter, any number of times, and all fields of the object can be read.
 
 **Functions:**
 
@@ -1346,7 +1348,7 @@ expectedArrival: "now() + 2h"    # INVALID — now is a variable, not a function
 
 #### 5.2.2 Null Propagation
 
-> **Partly built.** A missing link, or a field left out, is `null`, and `has()` is false for null. An optional parameter left out is `null`, under its own name and as `params.x`. A rule that fails to evaluate refuses the action. There are no warnings when a pack loads.
+> **Partly built.** A missing link, or a field left out, is `null`, and `has()` is false for null. An optional parameter left out is `null`, under its own name and as `params.x`. A rule that fails to evaluate refuses the action.
 
 CEL uses explicit null checking. Accessing a property on a null value is a runtime error, not null propagation. Action authors MUST guard against nulls explicitly:
 
@@ -1361,11 +1363,27 @@ CEL uses explicit null checking. Accessing a property on a null value is a runti
 - expr: "has(patient.currentWard) && patient.currentWard.name == 'Ward A'"
 ```
 
-The ODL compiler validates CEL expressions at schema compilation time and warns about potential null-access paths based on the schema's optionality declarations.
+The compiler does not warn about such paths yet.
 
 #### 5.2.3 Type System
 
-> **Partly built.** `Int` is `int` and every other number a `double`, by the declared type. Dates and times are text. Types are not checked when a pack loads: a rule that mixes them is refused when it runs.
+> **Partly built.** `Int` is `int` and every other number a `double`, by the declared type. Dates, times and durations are text.
+
+When a pack loads, the types in every precondition, condition and constraint are checked. The gateway does not start with a rule that:
+
+1. names a field that the type does not have, or a parameter that the action does not have;
+2. reads a list of links or a computed field, or a link where none is followed: in a constraint, or of an object in a list or one that the action creates;
+3. reads anything but `id` of a reference;
+4. compares two values with `==`, `!=` or `in` that can never be equal: of different types, or an enum with a text that is not one of its values. `null` can be compared with anything, `JSON` with anything but an object, and a text with `ID`, `URI` and, if it is a day such as `2026-01-31`, with `Date`;
+5. compares objects; their `id` can be compared;
+6. compares a `DateTime` or `Duration` without `timestamp()` or `duration()` around both sides, as the same time can be written in several ways, or asks for the order of enum values;
+7. gives a function or operator what it cannot take: a whole number and a `Float` are not added or multiplied without `double()`, and numbers in `JSON` are Floats;
+8. reads a place that depends on a value, such as `ward[params.which]`, or has a condition whose two results are of different types;
+9. is not yes or no, or uses something else where yes or no is needed.
+
+A rule can use the operators of CEL, its macros, `size`, `contains`, `startsWith`, `endsWith`, `matches`, `int`, `double`, `string`, `timestamp`, `duration`, the `get` functions of times, and `actor.hasRole`. Texts, numbers, `true`, `false`, `null` and lists can be written in it.
+
+Rules see a `Date`, a `DateTime` and a `Duration` as ISO 8601 text, a `Date` as `2026-01-31`. `timestamp()` reads times to the millisecond. `duration()` reads days, hours, minutes and whole seconds, such as `P1DT2H`. Years and months have no fixed length, so a rule that is given one is refused when it runs.
 
 CEL expressions are type-checked against the ODL schema. The compiler maps ODL types to CEL types:
 

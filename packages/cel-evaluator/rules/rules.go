@@ -26,6 +26,8 @@ const MaxSteps = 50_000
 type Source struct {
 	Expression string   `json:"expression"`
 	Variables  []string `json:"variables"`
+	// Whether to give its Tree.
+	Tree bool `json:"tree"`
 }
 
 // Rule is a rule that can be evaluated.
@@ -33,6 +35,8 @@ type Rule struct {
 	program cel.Program
 	// Paths that the text names, such as ["patient", "currentWard", "id"], each once.
 	Paths [][]string
+	// The rule itself, if it was asked for.
+	Tree *Node
 }
 
 // Compiler compiles rules. The environments are kept, since most rules share theirs.
@@ -83,11 +87,18 @@ func (c *Compiler) Compile(source Source) (*Rule, error) {
 	if hasMessages(checked.NativeRep().Expr()) {
 		return nil, errors.New("a rule cannot make a message; use a map, such as {'id': patient.id}")
 	}
+	if err := wrongConstant(checked.NativeRep().Expr()); err != nil {
+		return nil, err
+	}
 	program, err := env.Program(checked, cel.CostLimit(MaxSteps), cel.CostTracking(costs{}), cel.CustomDecoratorV2(orderMaps))
 	if err != nil {
 		return nil, err
 	}
-	return &Rule{program: program, Paths: pathsIn(checked.NativeRep().Expr(), names)}, nil
+	rule := &Rule{program: program, Paths: pathsIn(checked.NativeRep().Expr(), names)}
+	if source.Tree {
+		rule.Tree = treeOf(checked.NativeRep().Expr())
+	}
+	return rule, nil
 }
 
 // Evaluate answers the rule for these facts.

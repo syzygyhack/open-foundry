@@ -17,11 +17,14 @@
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ActionExecutor, packRules } from '@openfoundry/actions';
+import type { ActionManifest } from '@openfoundry/actions';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import { ConsentService, AuditWriter } from '@openfoundry/security';
 import type { AuthorizationService } from '@openfoundry/security';
 import { PostgresAuditStore, PostgresConsentStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
 import { parsePostgresUrl } from '../config.js';
+import { ruleFacts } from '@openfoundry/engine';
+import { parseOdl } from '@openfoundry/odl';
 import { compilePacks, findPacks } from '@openfoundry/packs';
 import { toOntologySchema } from '../storage-schema.js';
 
@@ -75,6 +78,17 @@ async function environment(packNames: string[], maxPoolSize: number) {
     notRun: () => packs.schema.actionTypes.map((a) => a.name).filter((name) => !ran.has(name)),
     create: async (type: string, properties: Record<string, unknown>) =>
       (await storage.createObject(ctx, type, properties))._id,
+    manifest: (name: string) => packs.manifests.get(name)!,
+    /** Runs a manifest of the test's own, whose preconditions are evaluated. */
+    async check(manifest: ActionManifest, params: Record<string, unknown>) {
+      const rules = await RuleEvaluator.start(packRules(packs.schema, [manifest]), { limits: { threads: 1 } });
+      try {
+        return await new ActionExecutor({ storage, security: { checkPermission: async () => ({ allowed: true }) }, rules })
+          .execute(manifest, params, actor, { requestContext: ctx }, packs.schema);
+      } finally {
+        await rules.close();
+      }
+    },
     async run(name: string, params: Record<string, unknown>) {
       const result = await executor.execute(packs.manifests.get(name)!, params, actor, { requestContext: ctx }, packs.schema);
       if (result.success) ran.add(name);
@@ -206,6 +220,18 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       expect((await open()).errors).toMatchObject([{ code: 'VALIDATION_ERROR' }]);
     }, 60_000);
 
+    it('gives rules a day, a reference and an ID as the specification says', async () => {
+      const patient = await registered('1000000006');
+      const manifest = {
+        ...nhs.manifest('DischargePatient'), effects: [],
+        preconditions: ["patient.dateOfBirth == '1950-01-01'", "patient.dateOfBirth < '1950-01-02'", 'patient.currentWard == null'].map((expr) => ({ expr, error: expr })),
+      };
+      expect((await nhs.check(manifest, { patient, destination: 'HOME' })).errors).toEqual([]);
+      const order = await supply.create('PurchaseOrder', { orderNumber: 'R1', status: 'DRAFT', supplier: 'S1', product: 'P1', quantity: 1, unitCost: 1, currency: 'GBP', requestedDeliveryDate: '2026-05-01T01:00:00+01:00' });
+      const rules = { ...supply.manifest('CancelOrder'), effects: [], preconditions: ["order.supplier.id == 'S1'", 'order.product != null', "timestamp(order.requestedDeliveryDate) == timestamp('2026-05-01T00:00:00Z')"].map((expr) => ({ expr, error: expr })) };
+      expect((await supply.check(rules, { order, reason: 'r' })).errors).toEqual([]);
+    }, 60_000);
+
     it('commits a consent record with the action, and rolls it back with it', async () => {
       const kept = await registered('1000000002');
       expect(await nhs.consent.getConsentRecord(kept, ctx.tenantId)).toMatchObject([{ decision: 'GRANT', evidence: 'Recorded at registration' }]);
@@ -228,6 +254,26 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       expect(await count()).toBe(before);
     }, 60_000);
   });
+
+  it('gives rules the text of what PostgreSQL stores as an interval, a day or a time', async () => {
+    const schema = parseOdl('type Stay @objectType { id: ID! @primary  day: Date  from: DateTime  length: Duration }');
+    const dataSchema = `actions_pg_${process.pid}_times`;
+    const storage = new PostgresStorageProvider({ ...parsePostgresUrl(PG_TEST_URL!), maxPoolSize: 1, dataSchema });
+    try {
+      await storage.pool.query(`CREATE SCHEMA "${dataSchema}"`);
+      await storage.applySchema(ctx, toOntologySchema(schema));
+      const seen = async (length: string) => {
+        const { _id } = await storage.createObject(ctx, 'Stay', { day: '1990-07-31', from: '2026-07-01T10:00:00.123456+01:00', length });
+        const { stay } = ruleFacts(schema, { stay: { name: 'Stay', isList: false } }, { stay: await storage.getObject(ctx, 'Stay', _id) }).values;
+        return stay as Record<string, unknown>;
+      };
+      expect(await seen('P1DT2H')).toMatchObject({ day: '1990-07-31', from: '2026-07-01T09:00:00.123Z', length: 'P1DT2H' });
+      for (const [length, text] of [['PT60M', 'PT1H'], ['PT0S', 'PT0S'], ['P400D', 'P400D'], ['PT100H', 'PT100H'], ['PT1M30S', 'PT1M30S']] as const) expect((await seen(length))['length']).toBe(text);
+    } finally {
+      await storage.pool.query(`DROP SCHEMA IF EXISTS "${dataSchema}" CASCADE`);
+      await storage.close();
+    }
+  }, 60_000);
 
   it('completes four times as many actions at once as there are connections', async () => {
     const aml = await environment(['aml'], 10);

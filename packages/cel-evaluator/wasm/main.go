@@ -36,8 +36,9 @@ func input(length int32) int32 {
 }
 
 type compileResult struct {
-	Paths [][]string `json:"paths,omitempty"`
-	Error string     `json:"error,omitempty"`
+	Paths [][]string  `json:"paths,omitempty"`
+	Tree  *rules.Node `json:"tree,omitempty"`
+	Error string      `json:"error,omitempty"`
 }
 
 //go:wasmexport compile
@@ -58,7 +59,7 @@ func compile() int64 {
 			results[i].Error = err.Error()
 			continue
 		}
-		compiled[i], results[i].Paths = rule, rule.Paths
+		compiled[i], results[i].Paths, results[i].Tree = rule, rule.Paths, rule.Tree
 	}
 	return send(results)
 }

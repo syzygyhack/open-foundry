@@ -116,6 +116,20 @@ are called out under **Breaking changes**.
   chart, `celEvaluator` and `celEvaluatorService` from your settings; they do
   nothing. The `cel-evaluator` image is no longer published. Building from source
   needs Go 1.21 or later.
+- **Rules are checked against the types when a pack loads.** `patient.status != 'ACTVE'`
+  was true for every patient, so a typing error switched a precondition off. The gateway
+  now refuses a rule that names a field or enum value that does not exist, or compares
+  what can never be equal. In your own packs:
+  - Write a parameter that is no object as `params.reason`, not `reason`.
+  - A field that refers to an object is that object in rules, as a link is. Write
+    `shipment.order.id == order.id`; `shipment.order == order.id` was the way before.
+    Only its `id` can be read. Objects themselves cannot be compared.
+  - Write `timestamp()` or `duration()` around both sides to compare times and
+    durations. As texts, 10:00+01:00 came after 09:30Z, and `PT60M` was not `PT1H`.
+  - Write `double()` around a whole number to add it to a `Float` or multiply it. Such a
+    rule always failed.
+  - `duration()` reads ISO 8601 only: `PT2H30M`, not `2h30m`.
+  - No parameter can be called `actor`, `now` or `params`.
 - **The gateway does not start with a rule that cannot work.** It lists every rule
   with a syntax error, an unknown variable or function, or a result that is not
   true or false. `has_link`, `count_links`, `actor.hasPermission` and
@@ -214,6 +228,9 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **Rules see a `Date` as a day,** such as `2026-01-31`, and a `Duration` as `PT2H`. With
+  PostgreSQL they were given a time and an object, so `patient.dateOfBirth ==
+  '1990-01-31'` never held. No shipped rule reads one.
 - **`evidence` in `recordConsent` is a value like any other.** Its quotes were stored
   with it: `'Recorded at registration'`.
 - **Events of an action can name the ID of an object that it created.** `patient.id` was

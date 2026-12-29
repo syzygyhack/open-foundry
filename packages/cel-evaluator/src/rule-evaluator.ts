@@ -9,7 +9,7 @@ import type { MessagePort } from 'node:worker_threads';
 import { FactsError, writeFacts } from './facts.js';
 import type { Shape } from './facts.js';
 import { readModule, RulesModule } from './module.js';
-import type { CompiledRule } from './module.js';
+import type { CompiledRule, Tree } from './module.js';
 import type { FromThread, ThreadData, ToThread } from './worker.js';
 
 export interface Rule {
@@ -78,6 +78,13 @@ type Paths = ReadonlyMap<string, readonly (readonly string[])[]>;
 /** Compiles rules without keeping them, and gives the paths that each names. */
 export function compileRules(rules: readonly Rule[]): Paths {
   return pathsOf(rules, new RulesModule(readModule()).compile(sources(rules)));
+}
+
+/** Compiles rules as well, and gives each as a tree, for the caller to check against types that CEL does not know. */
+export function readRules(rules: readonly Rule[]): ReadonlyMap<string, Tree> {
+  const compiled = new RulesModule(readModule()).compile(sources(rules).map((source) => ({ ...source, tree: true })));
+  pathsOf(rules, compiled);
+  return new Map(rules.map(({ id }, i) => [id, compiled[i]!.tree!]));
 }
 
 function sources(rules: readonly Rule[]): ThreadData['rules'] {

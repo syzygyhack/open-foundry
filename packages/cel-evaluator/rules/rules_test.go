@@ -92,7 +92,7 @@ func TestRules(t *testing.T) {
 		{"none.hasRole('nurse')", "the roles of the actor were not given"},
 		{"timestamp(now) + duration('PT2H') == timestamp('2026-06-01T14:00:00Z')", "yes"},
 		{"timestamp(now) - duration('P1DT1H30M5S') == timestamp('2026-05-31T10:29:55Z')", "yes"},
-		{"duration('90m') == duration('PT1H30M')", "yes"},
+		{"duration('PT90M') == duration('PT1H30M')", "yes"},
 		{"timestamp(now).getHours('Europe/London') == 13", "yes"},
 		{"patient.status", "a rule answers yes or no, and this gave a string"},
 		{"patient.status.matches('^A')", "yes"},
@@ -476,13 +476,13 @@ func TestSameStepsEachTime(t *testing.T) {
 
 func TestDurations(t *testing.T) {
 	for text, want := range map[string]string{
-		"P1D": "24h0m0s", "PT2H": "2h0m0s", "PT30M": "30m0s", "PT45S": "45s", "P1DT2H30M": "26h30m0s", "2h30m": "2h30m0s", "PT0S": "0s", "-1h": "-1h0m0s",
+		"P1D": "24h0m0s", "PT2H": "2h0m0s", "PT30M": "30m0s", "PT45S": "45s", "P1DT2H30M": "26h30m0s", "PT0S": "0s",
 	} {
 		if got, ok := durationOf(str(text)).Value().(interface{ String() string }); !ok || got.String() != want {
 			t.Errorf("%s gave %v", text, got)
 		}
 	}
-	for _, text := range []string{"", "P", "PT", "P1DT", "1D", "PT1D", "P1H", "PTH", "P1", "PT1.5H", "P1D1D", "PT1M1H", "P1DT1HT1M", "P106752D", "PT99999999999999999999H", "P1W", "P1M", "P1Y", "soon"} {
+	for _, text := range []string{"", "P", "PT", "P1DT", "1D", "PT1D", "P1H", "PTH", "P1", "PT1.5H", "P1D1D", "PT1M1H", "P1DT1HT1M", "P106752D", "PT99999999999999999999H", "P1W", "P1M", "P1Y", "2h30m", "-1h", "1us", "soon"} {
 		if got := durationOf(str(text)); got.Type().TypeName() != "error" {
 			t.Errorf("%q gave %v", text, got.Value())
 		}

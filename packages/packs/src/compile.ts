@@ -10,7 +10,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { packRules, parseActionManifest } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
-import { InvalidRulesError, compileRules } from '@openfoundry/cel-evaluator';
+import { InvalidRulesError, readRules } from '@openfoundry/cel-evaluator';
+import type { Tree } from '@openfoundry/cel-evaluator';
 import { AccessRuleError, accessTypeName, parseAccessRules, parseOdl, validateSchema } from '@openfoundry/odl';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type { PackSource } from './find.js';
@@ -22,6 +23,7 @@ import type { RuleType } from './permissions.js';
 import { PackError } from './problems.js';
 import type { Problem } from './problems.js';
 import { readYaml } from './read.js';
+import { checkRule } from './rule-types.js';
 import type { Content, Kind } from './read.js';
 import type { CompiledPack, CompiledPacks, FieldPermissions, PackYaml, SeedLink, SeedObject } from './types.js';
 
@@ -428,15 +430,17 @@ function checkRules(
   packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, manifests: ReadonlyMap<string, ActionManifest>, schema: ParsedSchema, problems: Problem[],
 ): CompiledPacks['rules'] {
   const rules = packRules(schema, manifests.values());
+  const say = (id: string, message: string): void => {
+    const { file, line } = placeOf(id, packs, owners);
+    report(problems, file, line, `${id}: ${message}`);
+  };
   try {
     // Starting the compiler takes longer than all the rest.
-    if (rules.length > 0) compileRules(rules);
+    const trees = rules.length > 0 ? readRules(rules) : new Map<string, Tree>();
+    for (const rule of rules) for (const message of checkRule(schema, rule, trees.get(rule.id)!)) say(rule.id, message);
   } catch (err) {
     if (!(err instanceof InvalidRulesError)) throw err;
-    for (const { id, error } of err.problems) {
-      const { file, line } = placeOf(id, packs, owners);
-      report(problems, file, line, `${id}: ${error}`);
-    }
+    for (const { id, error } of err.problems) say(id, error);
   }
   return rules;
 }
