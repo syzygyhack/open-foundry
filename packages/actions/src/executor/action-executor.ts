@@ -144,6 +144,16 @@ function takeObject(obj: OntologyObject): OntologyObject {
   return obj;
 }
 
+/** In the context of an action: its parameters that the caller left out. To rules and paths they are null. */
+const LEFT_OUT = Symbol('left out');
+type Context = Record<string, unknown> & { [LEFT_OUT]?: ReadonlySet<string> };
+
+/** Whether a value is just a parameter that the caller left out: `params.x`, or `x`. */
+function isLeftOut(expr: string, context: Context): boolean {
+  const [, name] = /^(?:params\.)?(\w+)$/.exec(expr) ?? [];
+  return name !== undefined && (context[LEFT_OUT]?.has(name) ?? false);
+}
+
 /** System field prefixes that storage manages internally. */
 const SYSTEM_FIELD_PREFIXES = new Set([
   '_id', '_tenantId', '_version', '_createdAt', '_updatedAt', '_deletedAt',
@@ -267,6 +277,8 @@ export class ActionExecutor {
     // does with its object meanwhile. It has no prototype, so that a parameter named
     // `constructor` is not there unless it was given.
     params = Object.assign(Object.create(null) as Record<string, unknown>, structuredClone(params));
+    // Without its declaration nobody can tell what was left out, or which are objects.
+    if (!actionTypeDef) return failResult(actionId, [{ code: 'UNKNOWN_ACTION', message: `There is no action type "${actionType}"` }]);
     const validationErrors = this.validateParams(actionTypeDef, params, schema);
     if (validationErrors.length > 0) {
       return failResult(actionId, validationErrors);
@@ -326,12 +338,17 @@ export class ActionExecutor {
     // Step 4: PRECONDITIONS — resolve @param objects, evaluate CEL
     // ------------------------------------------------------------------
     // Resolve object params from SPI before CEL evaluation
-    const resolvedVariables = await this.resolveParamObjects(
+    const { resolved: resolvedVariables, missing } = await this.resolveParamObjects(
       actionTypeDef,
       params,
       schema,
       reqCtx,
     );
+    if (missing.length > 0) {
+      return failResult(actionId, missing.map((name) => (
+        { code: 'INVALID_PARAM', message: `Parameter "${name}" names an object that does not exist`, path: `params.${name}` }
+      )));
+    }
 
     // Add standard variables
     resolvedVariables['actor'] = { id: actor.id, roles: actor.roles, type: actor.type };
@@ -366,7 +383,7 @@ export class ActionExecutor {
     // Capture effect context from resolved variables (spec Section 5.3).
     // Created objects are injected back into this context so subsequent
     // effects (e.g. createLink) can reference them by camelCase type name.
-    const effectContext: Record<string, unknown> = { ...resolvedVariables };
+    const effectContext: Context = { ...resolvedVariables };
     const affectedObjects: AffectedObject[] = [];
     const beforeStates: Map<string, Record<string, unknown>> = new Map();
     const afterStates: Map<string, Record<string, unknown>> = new Map();
@@ -575,15 +592,10 @@ export class ActionExecutor {
   // ─── Step 1: Param validation ───
 
   private validateParams(
-    actionTypeDef: ActionType | undefined,
+    actionTypeDef: ActionType,
     params: Record<string, unknown>,
     schema: ParsedSchema,
   ): ActionError[] {
-    if (!actionTypeDef) {
-      // If no schema definition, skip validation (structural-only mode)
-      return [];
-    }
-
     // A rule compares values of different types as different, so `consent: "false"`
     // sent as text counted as a yes. A misspelled name counted as left out. And an
     // object in place of an ID would decide what the preconditions see and which
@@ -606,6 +618,10 @@ export class ActionExecutor {
           path: `params.${field.name}`,
         });
       }
+      const value = params[field.name];
+      if (Array.isArray(value) && value.includes(null) && schema.objectTypes.some((o) => o.name === field.type.name)) {
+        errors.push({ code: 'INVALID_PARAM', message: `Parameter "${field.name}" is a list of objects, and none of them can be null`, path: `params.${field.name}` });
+      }
     }
     return errors;
   }
@@ -613,18 +629,15 @@ export class ActionExecutor {
   // ─── Step 4: Resolve param objects from SPI ───
 
   private async resolveParamObjects(
-    actionTypeDef: ActionType | undefined,
+    actionTypeDef: ActionType,
     params: Record<string, unknown>,
     schema: ParsedSchema,
     reqCtx: RequestContext,
-  ): Promise<Record<string, unknown>> {
-    const resolved: Record<string, unknown> = {};
-
-    if (!actionTypeDef) {
-      // No schema; pass params through as-is
-      Object.assign(resolved, params);
-      return resolved;
-    }
+  ): Promise<{ resolved: Context; missing: string[] }> {
+    const leftOut = new Set<string>();
+    const resolved: Context = { [LEFT_OUT]: leftOut };
+    // An ID that leads nowhere is not the same as none: `bed == null` would hold.
+    const missing: string[] = [];
 
     for (const field of actionTypeDef.fields) {
       const isParam = field.directives.some((d) => d.kind === 'param');
@@ -632,6 +645,7 @@ export class ActionExecutor {
 
       const paramValue = params[field.name];
       if (paramValue === undefined || paramValue === null) {
+        if (paramValue === undefined) leftOut.add(field.name);
         resolved[field.name] = null;
         continue;
       }
@@ -641,21 +655,21 @@ export class ActionExecutor {
         (ot) => ot.name === field.type.name,
       );
 
-      if (isObjectType && typeof paramValue === 'string') {
-        // Resolve the object from storage by ID
-        const obj = await this.config.storage.getObject(
-          reqCtx,
-          field.type.name,
-          paramValue,
-        );
-        resolved[field.name] = obj ? takeObject(obj) : null;
+      if (isObjectType) {
+        const objects: OntologyObject[] = [];
+        for (const id of [paramValue].flat() as string[]) {
+          const obj = await this.config.storage.getObject(reqCtx, field.type.name, id);
+          if (obj) objects.push(takeObject(obj));
+          else if (!missing.includes(field.name)) missing.push(field.name);
+        }
+        resolved[field.name] = field.type.isList ? objects : objects[0] ?? null;
       } else {
         // Scalar param — pass through
         resolved[field.name] = paramValue;
       }
     }
 
-    return resolved;
+    return { resolved, missing };
   }
 
   // ─── Step 4b: Pre-resolve link paths ───
@@ -696,6 +710,9 @@ export class ActionExecutor {
             paths.add(expr);
           }
         }
+      }
+      if (effect.type === 'recordConsent' && effect.evidence?.includes('.') && !effect.evidence.startsWith("'")) {
+        paths.add(effect.evidence);
       }
       if (effect.type === 'createObject') {
         for (const expr of Object.values(effect.properties)) {
@@ -795,11 +812,12 @@ export class ActionExecutor {
     }
     const purpose = (effect.purpose ?? 'DIRECT_CARE') as DataPurpose;
     const decision = (effect.decision ?? 'GRANT') === 'DENY' ? 'DENY' : 'GRANT';
+    const evidence = effect.evidence === undefined ? null : this.resolveExpression(effect.evidence, context);
     await this.config.consentManager.recordConsent(
       subjectId,
       purpose,
       decision,
-      effect.evidence,
+      evidence === null ? undefined : String(evidence),
       reqCtx.tenantId,
       txn,
     );
@@ -823,11 +841,12 @@ export class ActionExecutor {
 
     if (schema) assertWritable(schema, target._type, effect.set);
 
-    // Resolve property values from CEL context
+    // Null empties a field. A parameter that was left out says nothing about it.
     const properties: Record<string, unknown> = {};
     for (const [key, expr] of Object.entries(effect.set)) {
-      properties[key] = this.resolveExpression(expr, context);
+      if (!isLeftOut(expr, context)) properties[key] = this.resolveExpression(expr, context);
     }
+    if (Object.keys(properties).length === 0) return;
 
     // Capture before state
     const beforeKey = `${target._type}:${target._id}`;
@@ -951,10 +970,7 @@ export class ActionExecutor {
     // can reference it. Key is the camelCase form of the objectType name:
     //   "CorpusEntry" → "corpusEntry", "Instance" → "instance"
     const contextKey = createdName(effect.objectType);
-    if (!(contextKey in context)) {
-      fromStorage.add(created);
-      context[contextKey] = created;
-    }
+    if (!(contextKey in context)) context[contextKey] = takeObject({ ...created });
 
     const objKey = `${effect.objectType}:${created._id}`;
     afterStates.set(objKey, { ...created });
@@ -1149,6 +1165,8 @@ export class ActionExecutor {
   /** Yes or no. Throws if there is no clear answer. */
   private evaluateRule(rule: Rule, context: Record<string, unknown>, schema: ParsedSchema): Promise<boolean> {
     const values = Object.fromEntries(Object.keys(rule.variables).filter((name) => Object.hasOwn(context, name)).map((name) => [name, context[name]]));
+    const leftOut = (context as Context)[LEFT_OUT] ?? [];
+    values['params'] = { ...values['params'] as Record<string, unknown>, ...Object.fromEntries([...leftOut].map((name) => [name, null])) };
     return this.config.rules.evaluate(rule.id, values, { unknown: unknownPaths(schema, values) });
   }
 
@@ -1166,12 +1184,9 @@ export class ActionExecutor {
   private newProperties(
     schema: ParsedSchema, typeName: string, expressions: Record<string, string> | undefined, context: Record<string, unknown>,
   ): Record<string, unknown> {
-    const params = context['params'] as Record<string, unknown> | undefined;
     const given: Record<string, unknown> = {};
     for (const [field, expr] of Object.entries(expressions ?? {})) {
-      const [, parameter] = /^params\.(\w+)$/.exec(expr) ?? [];
-      const leftOut = parameter !== undefined && params?.[parameter] === undefined;
-      given[field] = leftOut ? undefined : this.resolveExpression(expr, context);
+      given[field] = isLeftOut(expr, context) ? undefined : this.resolveExpression(expr, context);
     }
     const properties = withDefaults(schema, typeName, given);
     for (const field of Object.keys(given)) properties[field] ??= null;
@@ -1212,6 +1227,7 @@ export class ActionExecutor {
 
     // An object stands for its ID, as "patient" on a DischargeRecord does.
     if (isObject(current)) return current._id;
+    if (Array.isArray(current)) return current.map((item: unknown) => (isObject(item) ? item._id : item));
 
     return current ?? null;
   }

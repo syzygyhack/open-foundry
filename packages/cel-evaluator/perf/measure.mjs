@@ -17,7 +17,7 @@ const EXPRESSIONS = [
   "patient.status == 'ACTIVE'",
   "actor.hasRole('receptionist') || actor.hasRole('clinician') || actor.hasRole('nurse_in_charge')",
   '!has(patient.currentWard) || patient.currentWard.id != ward.id',
-  '!(has(params.consent) && params.consent == false)',
+  'params.consent == true',
   "ward.capacity > 0 && patient.age >= 0 && ward.status in ['OPEN', 'BUSY']",
 ];
 const text = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(12);

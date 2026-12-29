@@ -16,10 +16,18 @@ are called out under **Breaking changes**.
   `condition` failed to evaluate was skipped while the rest was applied, and a
   `@constraint` that failed was only logged. Both now fail the action, as a
   precondition always did, and so does an answer other than true or false. The
-  shipped packs need no change. In your own packs, look for conditions that read
-  an optional parameter as `params.x`: write `x != null` or `has(params.x)`. A
-  link the object does not have, and a field left out, are now `null` to rules,
+  shipped packs need no change. A link the object does not have, a field left out
+  and an optional parameter left out are now `null` to rules, also as `params.x`,
   and `has()` is false for anything null.
+- **An action that changes an object leaves a field alone if its parameter was left
+  out.** It used to empty the field, so leaving out `notes` erased the notes. To
+  empty a field, send `null`. Check clients that send `null` for whatever was not
+  filled in: they empty those fields, as before. If nothing remains to be changed,
+  no new version is written. No shipped action has such an optional parameter.
+- **An action refuses the ID of an object that does not exist,** with
+  `INVALID_PARAM`. For an optional parameter it counted as left out, so admitting a
+  patient to a bed that is not there admitted them without a bed. In a list of
+  objects, `null` is refused too.
 - **A rule that reads a list of links, such as `size(ward.patients)`, or a
   computed field is refused.** It was given the first linked object instead of
   the list, so the size was that object's number of fields, and computed fields
@@ -199,6 +207,10 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **`evidence` in `recordConsent` is a value like any other.** Its quotes were stored
+  with it: `'Recorded at registration'`.
+- **Events of an action can name the ID of an object that it created.** `patient.id` was
+  empty in the event that `RegisterPatient` sends.
 - **`_redactedFields` no longer names fields that follow links,** such as `currentWard`.
   They were listed as withheld for every type with field permissions, though GraphQL
   gives what they lead to. REST, which does not, sent `"currentWard": null` even for a

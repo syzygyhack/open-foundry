@@ -153,6 +153,8 @@ adds an `s` today and will use these names before v0.5 is released.
 
 **Fields.** `@default(value: ...)` gives a new object or link a constant where a field
 was left out; an explicit `null` stays. No action can set a `@readonly` field; seeds can.
+When an action changes an object, a parameter that the caller left out leaves its field as
+it is, and an explicit `null` empties it.
 A field with `@link` is a list if there can be several; one that is not a list cannot be
 required. A stored field cannot be a list: use `JSON` for values, a link type for
 objects. Interfaces and own scalars do not exist. The

@@ -43,10 +43,8 @@ export interface CreateObjectEffect {
 /**
  * Record a consent decision for a subject (governed, audited). `subject` is an
  * expression resolving to the consent subject id (e.g. "patient"). `purpose`
- * defaults to DIRECT_CARE, `decision` to GRANT. `condition` (CEL) gates whether
- * the consent is recorded — used for opt-out (e.g. consent-on-register unless
- * `params.consent == false`). Consent is recorded via the ConsentManager, which
- * is outside the SPI transaction — place it as the terminal effect.
+ * defaults to DIRECT_CARE, `decision` to GRANT. For what a caller says, use one effect
+ * per answer: GRANT if `params.consent == true`, DENY if `params.consent == false`.
  */
 export interface RecordConsentEffect {
   type: 'recordConsent';

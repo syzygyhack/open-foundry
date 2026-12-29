@@ -1346,7 +1346,7 @@ expectedArrival: "now() + 2h"    # INVALID — now is a variable, not a function
 
 #### 5.2.2 Null Propagation
 
-> **Partly built.** A missing link, or a field left out, is `null`, and `has()` is false for null. An optional parameter left out is `null` under its own name, but `params.x` then fails: use `has(params.x)`. A rule that fails to evaluate refuses the action. There are no warnings when a pack loads.
+> **Partly built.** A missing link, or a field left out, is `null`, and `has()` is false for null. An optional parameter left out is `null`, under its own name and as `params.x`. A rule that fails to evaluate refuses the action. There are no warnings when a pack loads.
 
 CEL uses explicit null checking. Accessing a property on a null value is a runtime error, not null propagation. Action authors MUST guard against nulls explicitly:
 
@@ -1442,6 +1442,14 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
 2. CEL expressions inside effects are evaluated against the immutable action context (`params`, resolved parameter variables, `actor`, `now`) captured before the first effect.
 3. Effects do not implicitly re-bind parameter variables to post-effect database state.
 4. If any effect fails, the transaction is rolled back and no effects are committed.
+
+**Parameters that were left out:** An optional parameter that the caller leaves out is not the same as one that is `null`.
+
+1. On `updateObject`, a field whose value is a parameter that was left out stays as it is. An explicit `null` empties the field, and is refused for a required one. `false`, `0` and an empty text are values.
+2. On `createObject` and `createLink`, such a field gets its `@default`, if it has one (Section 2.3.4).
+3. In rules and in the data of events, both are `null`.
+4. An `updateObject` of which nothing remains writes nothing: no version, no history and no object event. Its target must exist all the same. The action is audited, and its side effects run.
+5. The ID of an object that does not exist, or is deleted, is refused with `INVALID_PARAM`. It does not count as left out.
 
 **`deleteLink` filter resolution:** When an effect specifies `type: deleteLink` with a `filter` (rather than a direct link ID), the Action Executor resolves the filter to concrete link IDs before issuing the SPI `deleteLink(type, linkId)` call. Resolution steps:
 

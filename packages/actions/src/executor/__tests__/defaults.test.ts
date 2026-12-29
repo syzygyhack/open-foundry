@@ -155,7 +155,9 @@ describe('fields with @default and @readonly', () => {
     expect(await run(update('title: params.title'), { title: 'C', case: id })).toMatchObject({ success: true });
     expect((await cases())[0]).toMatchObject({ title: 'C', days: 1 });
     expect((await cases())[0]!['score'] ?? null).toBeNull();
-    const { success, errors } = await run(update('days: params.days'), { case: id });
+    expect(await run(update('days: params.days'), { case: id })).toMatchObject({ success: true });
+    expect((await cases())[0]).toMatchObject({ days: 1 });
+    const { success, errors } = await run(update('days: params.days'), { case: id, days: null });
     expect(success).toBe(false);
     expect(JSON.stringify(errors)).toMatch(/days.*missing/);
   });
