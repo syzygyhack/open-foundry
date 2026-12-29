@@ -207,7 +207,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD/packages/cel-evaluator:/app" -w /app \
             "golang:$(sed -n 's/^toolchain go//p' packages/cel-evaluator/go.mod)-alpine" \
-            go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan module
+            go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -C rules -scan module
 
       - name: Push images
         id: images

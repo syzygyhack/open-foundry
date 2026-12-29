@@ -84,12 +84,17 @@ describe('constraints', () => {
 
   it('refuses to guess the ID of an object that is still to be made', async () => {
     expect(await messages('Badge', { code: 'x' })).toEqual(["Constraint on 'Badge' cannot be checked: this.id != this.code"]);
+    // On an update it is known.
+    expect(await messages('Badge', { code: 'x' }, ['code'])).toEqual([]);
+    expect(await messages('Badge', { code: 'id' }, ['code'])).toEqual(["Constraint violated on 'Badge': this.id != this.code"]);
   });
 
   it('refuses what is not known, and everything when there is no evaluator', async () => {
     expect(await messages('Office', { desk: 'D1' })).toEqual([
       "Constraint on 'Office' cannot be checked: this.desk == null || size(this.people) > 0",
     ]);
+    // Nor does it take the caller's word for a link.
+    expect(await messages('Office', { desk: 'D1', people: ['x'] })).toHaveLength(1);
     const without = (type: string, properties: Record<string, unknown>) => validateObjectProperties(schema, type, properties, ctx, storage, undefined);
     expect((await without('Ward', { capacity: 4 })).failures.map((f) => f.message)).toEqual([
       "Constraint on field 'capacity' cannot be checked: value > 0",
@@ -139,6 +144,8 @@ describe('links written by the engine', () => {
     expect(store.updateLink).not.toHaveBeenCalled();
     await links.updateLink('AdmittedTo', 'l', { note: 'x' }, ctx);
     expect(store.updateLink).toHaveBeenCalledOnce();
+    // Refused if the link has changed since it was validated.
+    expect(store.updateLink).toHaveBeenCalledWith(ctx, 'AdmittedTo', 'l', { note: 'x' }, 1);
   });
 });
 

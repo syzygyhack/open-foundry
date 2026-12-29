@@ -296,9 +296,11 @@ async function main(): Promise<void> {
   // Idempotent: skips what an earlier start has made. The ReBAC tuples of the links are
   // minted below, once the authorization layer and linkTupleMap are there.
   let seededLinks: SeededLink[] = [];
+  let goneLinks: SeededLink[] = [];
   if (seedManifests.length > 0) {
-    const seeded = await applySeeds(seedManifests, { storage, objectManager, linkManager, ctx: seedCtx, logger });
+    const seeded = await applySeeds(seedManifests, { schema, storage, objectManager, linkManager, ctx: seedCtx, logger });
     seededLinks = seeded.existing;
+    goneLinks = seeded.gone;
     if (seeded.objects > 0 || seeded.links > 0 || seeded.skippedObjects > 0) {
       // Always name the tenant: seeds written under the isolating 'system'
       // default are invisible to API reads in another tenant, which otherwise
@@ -476,6 +478,18 @@ async function main(): Promise<void> {
       }
     }
     if (minted > 0) logger.info(`Seed: minted ${minted} ReBAC tuple(s) for seeded links`);
+  }
+  // Gateways up to 0.4.5 minted them for seeded links that were refused or removed too.
+  for (const l of goneLinks) {
+    const m = linkTupleMap?.get(l.type);
+    if (!m) continue;
+    try {
+      await authorizationService.deleteRelationship(`${m.toType}:${l.toId}`, m.relation, `${m.fromType}:${l.fromId}`);
+      logger.warn(`Seed: removed the ReBAC tuple of a seeded link that does not exist (${l.type} ${l.fromId}→${l.toId})`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'unknown';
+      if (!message.includes('does not exist')) logger.warn({ err: message, linkType: l.type }, 'Seed: failed to remove ReBAC tuple');
+    }
   }
 
   // ── Security Layer (for action pipeline) ──

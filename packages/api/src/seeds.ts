@@ -4,6 +4,7 @@
  * check of permission or consent, and no audit record.
  */
 import type { LinkManager, ObjectManager } from '@openfoundry/engine';
+import type { ParsedSchema } from '@openfoundry/odl';
 import type { RequestContext, StorageProvider } from '@openfoundry/spi';
 import type { SeedManifest } from './schema-loader.js';
 
@@ -17,12 +18,13 @@ export interface SeedResult {
   objects: number;
   links: number;
   skippedObjects: number;
-  /**
-   * The seeded links that exist, new or from an earlier start. Their permissions still
-   * have to be written, since only actions do that by themselves. A link that was refused,
-   * or that has been removed since, must not give anyone access.
-   */
+  /** The seeded links that exist. Their permissions still have to be written: only actions do that by themselves. */
   existing: SeededLink[];
+  /**
+   * Those that were refused, or removed since. They must not give anyone access, and
+   * gateways up to 0.4.5 wrote their permissions all the same.
+   */
+  gone: SeededLink[];
 }
 
 interface Log {
@@ -35,48 +37,55 @@ const reasonOf = (err: unknown): string => String((err as { message?: unknown } 
 
 export async function applySeeds(
   seeds: readonly SeedManifest[],
-  { storage, objectManager, linkManager, ctx, logger }: {
-    storage: StorageProvider; objectManager: ObjectManager; linkManager: LinkManager; ctx: RequestContext; logger: Log;
+  { schema, storage, objectManager, linkManager, ctx, logger }: {
+    schema: ParsedSchema; storage: StorageProvider; objectManager: ObjectManager; linkManager: LinkManager; ctx: RequestContext; logger: Log;
   },
 ): Promise<SeedResult> {
-  const result: SeedResult = { objects: 0, links: 0, skippedObjects: 0, existing: [] };
+  const result: SeedResult = { objects: 0, links: 0, skippedObjects: 0, existing: [], gone: [] };
   // `ref` to the ID made for it, for all packs, which may refer to each other's objects.
   const ids = new Map<string, string>();
 
-  /** Whether the link is there, or was: one that has been removed since is not made again. */
-  const find = async ({ type, fromId, toId }: SeededLink): Promise<'there' | 'removed' | undefined> => {
-    let found: 'removed' | undefined;
-    let after: string | undefined;
-    do {
-      const page = await storage.getLinks(ctx, fromId, type, 'outbound', { limit: 1000, includeDeleted: true, ...(after ? { after } : {}) });
-      for (const link of page.items) {
-        if (link._toId !== toId) continue;
-        if (!link._deletedAt) return 'there';
-        found = 'removed';
-      }
-      after = page.hasNextPage && page.items.length > 0 ? page.cursor : undefined;
-    } while (after);
-    return found;
+  /**
+   * The object that an earlier start made: the one with the same unique value, or where
+   * the type has none, with the same name or title. Two people can have one name.
+   * Without any of these there is no telling, and the object is made again.
+   */
+  const findObject = async (type: string, fields: Record<string, unknown>): Promise<string | undefined> => {
+    const declared = schema.objectTypes.find((o) => o.name === type)?.fields.filter((f) => fields[f.name] !== undefined && fields[f.name] !== null) ?? [];
+    const unique = declared.filter((f) => f.directives.some((d) => d.kind === 'unique'));
+    const keys = unique.length > 0 ? unique : declared.filter((f) => f.name === 'name' || f.name === 'title').slice(0, 1);
+    for (const { name } of keys) {
+      const { items } = await storage.queryObjects(ctx, type, { field: name, operator: 'eq', value: fields[name] }, { limit: 1 });
+      if (items.length > 0) return items[0]!._id;
+    }
+    return undefined;
+  };
+
+  /**
+   * Whether the link is there, or was: one that has been removed since is not made
+   * again. A link to an object that was deleted is not there.
+   */
+  const findLink = async ({ type, fromId, toId }: SeededLink): Promise<'there' | 'removed' | undefined> => {
+    for (const includeDeleted of [false, true]) {
+      let after: string | undefined;
+      do {
+        const page = await storage.getLinks(ctx, fromId, type, 'outbound', { limit: 1000, includeDeleted, ...(after ? { after } : {}) });
+        if (page.items.some((link) => link._toId === toId)) return includeDeleted ? 'removed' : 'there';
+        after = page.hasNextPage && page.items.length > 0 ? page.cursor : undefined;
+      } while (after);
+    }
+    return undefined;
   };
 
   for (const seed of seeds) {
     for (const { type, ref, fields } of seed.objects) {
-      // An object with the same name is taken for the one of an earlier start. Objects
-      // without a name are made again, unless a unique field refuses them.
-      const name = fields['name'] ?? fields['title'];
-      if (name && typeof name === 'string') {
-        try {
-          const found = await storage.queryObjects(ctx, type, { field: 'name', operator: 'eq', value: name }, { limit: 1 });
-          if (found.items.length > 0) {
-            if (ref) ids.set(ref, found.items[0]!._id);
-            result.skippedObjects++;
-            continue;
-          }
-        } catch {
-          // The type has no such field.
-        }
-      }
       try {
+        const earlier = await findObject(type, fields);
+        if (earlier) {
+          if (ref) ids.set(ref, earlier);
+          result.skippedObjects++;
+          continue;
+        }
         const { _id: id } = await objectManager.create(type, fields, ctx);
         if (ref) ids.set(ref, id);
         logger.info(`Seed: created ${type} '${id}' (ref: ${ref ?? 'none'}) from pack '${seed.packName}'`);
@@ -89,16 +98,23 @@ export async function applySeeds(
     for (const { type, from, to, fields } of seed.links) {
       const link = { type, fromId: ids.get(from) ?? from, toId: ids.get(to) ?? to };
       try {
-        const earlier = await find(link);
-        if (!earlier) {
-          await linkManager.createLink(type, link.fromId, link.toId, fields, ctx);
-          result.links++;
+        let state = await findLink(link);
+        if (state) {
+          logger.info(`Seed: link ${type} ${link.fromId}→${link.toId} ${state === 'there' ? 'already exists' : 'has been removed since'}, skipping`);
         } else {
-          logger.info(`Seed: link ${type} ${link.fromId}→${link.toId} ${earlier === 'there' ? 'already exists' : 'has been removed since'}, skipping`);
+          try {
+            await linkManager.createLink(type, link.fromId, link.toId, fields, ctx);
+            result.links++;
+            state = 'there';
+          } catch (err) {
+            logger.warn(`Seed: failed to create link ${type} from pack '${seed.packName}': ${reasonOf(err)}`);
+            // Another gateway that starts at the same time may have made it.
+            state = await findLink(link);
+          }
         }
-        if (earlier !== 'removed') result.existing.push(link);
+        (state === 'there' ? result.existing : result.gone).push(link);
       } catch (err) {
-        logger.warn(`Seed: failed to create link ${type} from pack '${seed.packName}': ${reasonOf(err)}`);
+        logger.warn(`Seed: cannot look for link ${type} from pack '${seed.packName}': ${reasonOf(err)}`);
       }
     }
   }

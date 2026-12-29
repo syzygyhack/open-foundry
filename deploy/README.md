@@ -231,8 +231,9 @@ helm install openfoundry \
 - An OpenTelemetry collector (`observability.otlp.endpoint`, OTLP/HTTP on
   4318) is optional.
 
-The chart's `version` and `appVersion` always match the platform release it
-deploys, and image tags are pinned to that exact version rather than a floating
+Install the chart of a release. The one on `main` belongs to the next release, but
+still names the images of the last. The chart's `version` and `appVersion` always
+match the platform release it deploys, and image tags are pinned to that exact version rather than a floating
 minor. For immutable deployments, pin a service to its digest: every release
 attaches `image-digests.txt` listing the digest for each image. Add the digest
 to the install command, for example

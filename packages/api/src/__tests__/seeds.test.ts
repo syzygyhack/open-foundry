@@ -5,6 +5,7 @@ import { EngineEventEmitter, InMemoryEventBus, LinkManager, ObjectManager } from
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { toOntologySchema } from '../schema-loader.js';
+import type { SeedManifest } from '../schema-loader.js';
 import { applySeeds } from '../seeds.js';
 
 const ctx = { tenantId: 't', actorId: 'boot' };
@@ -17,6 +18,11 @@ type Ward @objectType {
 type Patient @objectType {
   id: ID! @primary
   name: String!
+  number: String @unique
+}
+type Book @objectType {
+  id: ID! @primary
+  title: String!
 }
 type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE) {
   priority: Int @constraint(expr: "value <= 5")
@@ -43,9 +49,9 @@ describe('seeds', () => {
     storage = new MemoryStorageProvider();
     await storage.applySchema(ctx, toOntologySchema(schema));
   });
-  const start = (seeds: ReturnType<typeof seed>) => {
+  const start = (seeds: SeedManifest[]) => {
     const config = { storage, schema, rules, eventEmitter: new EngineEventEmitter(new InMemoryEventBus()) };
-    return applySeeds(seeds, { storage, objectManager: new ObjectManager(config), linkManager: new LinkManager(config), ctx, logger });
+    return applySeeds(seeds, { schema, storage, objectManager: new ObjectManager(config), linkManager: new LinkManager(config), ctx, logger });
   };
   const idOf = async (type: string, name: string) =>
     (await storage.queryObjects(ctx, type, { field: 'name', operator: 'eq', value: name })).items[0]?._id;
@@ -55,12 +61,12 @@ describe('seeds', () => {
     expect(first).toMatchObject({ objects: 3, links: 1, skippedObjects: 0 });
     expect(first.existing).toEqual([{ type: 'AdmittedTo', fromId: await idOf('Patient', 'P'), toId: await idOf('Ward', 'A') }]);
     const second = await start(seed([{ from: 'p', to: 'a' }]));
-    expect(second).toEqual({ objects: 0, links: 0, skippedObjects: 3, existing: first.existing });
+    expect(second).toEqual({ objects: 0, links: 0, skippedObjects: 3, existing: first.existing, gone: [] });
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('gives no permission for a link that a constraint refuses, and says why', async () => {
-    expect(await start(seed([{ from: 'p', to: 'a', fields: { priority: 6 } }]))).toMatchObject({ links: 0, existing: [] });
+    expect(await start(seed([{ from: 'p', to: 'a', fields: { priority: 6 } }]))).toMatchObject({ links: 0, existing: [], gone: [{ type: 'AdmittedTo' }] });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Constraint violated on field 'priority': value <= 5"));
   });
 
@@ -69,7 +75,7 @@ describe('seeds', () => {
     const { existing: [link] } = await start(links);
     const now = async () => (await storage.getLinks(ctx, link!.fromId, 'AdmittedTo', 'outbound')).items;
     await storage.deleteLink(ctx, 'AdmittedTo', (await now())[0]!._id);
-    expect(await start(links)).toMatchObject({ links: 0, existing: [] });
+    expect(await start(links)).toMatchObject({ links: 0, existing: [], gone: [link] });
     expect(await now()).toEqual([]);
     const elsewhere = await storage.createLink(ctx, 'AdmittedTo', link!.fromId, (await idOf('Ward', 'B'))!, {});
     expect(await start(links)).toMatchObject({ links: 0, existing: [] });
@@ -77,6 +83,29 @@ describe('seeds', () => {
     await storage.deleteLink(ctx, 'AdmittedTo', elsewhere._id);
     await storage.createLink(ctx, 'AdmittedTo', link!.fromId, link!.toId, {});
     expect(await start(links)).toMatchObject({ links: 0, existing: [link] });
+  });
+
+  it('gives none for a ward that has been deleted, though the link was not', async () => {
+    const { existing: [link] } = await start(seed([{ from: 'p', to: 'a' }]));
+    await storage.deleteObject(ctx, 'Ward', link!.toId, 'soft');
+    const byId = [{ packName: 'test', objects: [], links: [{ type: 'AdmittedTo', from: link!.fromId, to: link!.toId, fields: {} }] }];
+    expect(await start(byId)).toMatchObject({ links: 0, existing: [], gone: [link] });
+  });
+
+  it('tells apart two people with one name, and finds each again by what is unique', async () => {
+    const seeds = [{
+      packName: 'test',
+      objects: [
+        { type: 'Ward', ref: 'a', fields: { name: 'A', capacity: 4 } },
+        ...['1', '2'].map((number) => ({ type: 'Patient', ref: `p${number}`, fields: { name: 'John Smith', number } })),
+        { type: 'Book', ref: 'b', fields: { title: 'T' } },
+      ],
+      links: ['p1', 'p2'].map((from) => ({ type: 'AdmittedTo', from, to: 'a', fields: {} })),
+    }];
+    const first = await start(seeds);
+    expect(first).toMatchObject({ objects: 4, links: 2 });
+    expect(new Set(first.existing.map((l) => l.fromId)).size).toBe(2);
+    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 4, existing: first.existing });
   });
 
   it('refuses an object that breaks a constraint, and with it the links to it', async () => {

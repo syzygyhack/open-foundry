@@ -49,7 +49,7 @@ jobs:
         working-directory: packages/cel-evaluator
         run: |
           docker run --rm -v "$PWD:/app" -w /app "golang:$(sed -n 's/^toolchain go//p' go.mod)-alpine" sh -c \
-            'go test ./... && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan module'
+            'go test ./... && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -C rules -scan module'
 
   postgres-integration:
     name: Postgres integration (AGE)

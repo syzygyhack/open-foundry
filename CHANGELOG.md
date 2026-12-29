@@ -40,6 +40,10 @@ are called out under **Breaking changes**.
   true or false. `has_link`, `count_links`, `actor.hasPermission` and
   `validateJsonSchema` are refused in the same way, since they never had an
   answer, and so are names with a dot in front and Protobuf messages.
+- **A manifest is refused if part of an effect would be ignored:** a `condition`
+  that is not a text, or on `createObject` and `deleteLink`; and in
+  `recordConsent` a `decision` other than `GRANT` or `DENY`, or a `purpose` or
+  `evidence` that is not a text.
 - **Whole numbers are whole numbers in rules.** A field or parameter declared
   `Int` was a decimal number to a rule. Now `5 / 2` is 2 for such fields, and
   arithmetic with a `Float` needs `double(x)`. Comparing the two kinds works. The
@@ -67,9 +71,18 @@ are called out under **Breaking changes**.
   start the gateway made the links in a pack's seed data again and wrote their
   permissions. A seeded patient who had been discharged was admitted again, and
   one who had been moved became visible to the first ward again. A link that was
-  removed now stays removed. What earlier starts wrote stays until you remove it:
-  if your packs seed links, check those links and their permissions. No shipped
-  pack does.
+  removed now stays removed, and the gateway takes back the permission of a
+  seeded link that does not exist. A link that an earlier version made again
+  looks like any other: if your packs seed links, check them. No shipped pack
+  does.
+- **Two seeded objects with the same name are no longer taken for one.** Where a
+  type has a `@unique` field, that decides which object an earlier start made.
+  Before, the second of two patients with one name was not made, and its links
+  went to the first.
+- **A condition that is not a rule no longer counts as none.** With
+  `condition: false`, without quotes, or an empty one, an effect was always
+  applied: a `recordConsent` recorded consent. So was `decision: DENIED`, which
+  recorded a grant. The gateway now refuses to load such a manifest.
 - **A value of the wrong type can no longer change what a rule decides.** Rules
   treat values of different types as different, so registering a patient over
   REST with `"consent": "false"`, as text, recorded consent as given. A misspelled

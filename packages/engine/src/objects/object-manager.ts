@@ -199,8 +199,8 @@ export class ObjectManager {
         throw validationError(validation.failures);
       }
 
-      // Update via SPI
-      const updated = await this.storage.updateObject(ctx, type, id, properties, expectedVersion);
+      // Only if it is still the object that was validated
+      const updated = await this.storage.updateObject(ctx, type, id, properties, expectedVersion ?? existing._version);
 
       // Compute change set
       const changes = this.computeChanges(existing, properties);

@@ -59,8 +59,8 @@ export class LinkManager {
     this.rules = config.rules;
   }
 
-  private async assertValid(type: string, properties: Record<string, unknown>, changed?: Set<string>): Promise<void> {
-    const { valid, failures } = await validateLinkProperties(this.schema, type, properties, this.rules, changed);
+  private async assertValid(type: string, properties: Record<string, unknown>, changed?: Set<string>, linkId?: string): Promise<void> {
+    const { valid, failures } = await validateLinkProperties(this.schema, type, properties, this.rules, changed, linkId);
     if (!valid) throw validationError(failures);
   }
 
@@ -175,10 +175,10 @@ export class LinkManager {
       }
 
       const stored = Object.fromEntries(Object.entries(existing).filter(([name]) => !name.startsWith('_')));
-      await this.assertValid(type, { ...stored, ...properties }, new Set(Object.keys(properties)));
+      await this.assertValid(type, { ...stored, ...properties }, new Set(Object.keys(properties)), linkId);
 
-      // Update via SPI
-      const updated = await this.storage.updateLink(ctx, type, linkId, properties, expectedVersion);
+      // Only if it is still the link that was validated
+      const updated = await this.storage.updateLink(ctx, type, linkId, properties, expectedVersion ?? existing._version);
 
       // Compute changes
       const changes = this.computeChanges(existing, properties);
