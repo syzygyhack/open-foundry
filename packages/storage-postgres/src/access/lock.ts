@@ -15,7 +15,11 @@ import type { AccessSqlOptions } from './index.js';
 
 export type AccessLockMode = 'shared' | 'exclusive';
 
-/** A change that a write makes. Types, links and fields are named as in the schema. */
+/**
+ * A change that a write makes. Types, links and fields are named as in the schema.
+ * What identifies a row never changes in place: to move a link, a grant or a decision
+ * is to end it and to make another, which are two changes. A purge is a deletion.
+ */
 export type AccessChange =
   | { kind: 'grant' }
   | { kind: 'revoke' }
@@ -30,7 +34,7 @@ export type AccessChange =
 
 type LockRules = Pick<AccessSqlOptions, 'schema' | 'sources' | 'consent'>;
 
-/** Which lock a write needs that makes these changes. Throws on a name that is not in the schema. */
+/** Behind `lockFor` of `createAccessSql`, which has checked these rules and wrote its queries from them. */
 export function accessLockFor(changes: readonly AccessChange[], rules: LockRules): AccessLockMode {
   // Every change is looked at, so that a wrong name never passes.
   return changes.map((change) => takesAccessAway(change, rules)).includes(true) ? 'exclusive' : 'shared';
@@ -70,7 +74,9 @@ function takesAccessAway(change: AccessChange, { schema, sources, consent }: Loc
     case 'decision':
       return change.decision !== 'granted';
     case 'optOut':
-      return change.optedOut;
+      return change.optedOut !== false;
+    default:
+      throw new Error(`Access lock: not a known change: ${JSON.stringify(change satisfies never)}`);
   }
 }
 

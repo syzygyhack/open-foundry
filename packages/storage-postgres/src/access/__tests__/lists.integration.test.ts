@@ -72,7 +72,7 @@ describe.skipIf(!PG_TEST_URL)('lists of what a user may see', () => {
     await db?.end();
   });
 
-  const question = (user: string, purpose?: string): VisibleQuestion => ({ type: 'patient', permission: 'viewer', tenant: 't1', user, ...(purpose ? { purpose } : {}) });
+  const question = (user: string, purpose?: string): VisibleQuestion => ({ type: 'patient', permission: 'viewer', tenant: 't1', user, ...(purpose ? { purpose } : { permissionOnly: true }) });
   const position = (n: number) => ({ at: String((Date.UTC(2026, 0, 1) + n * 1000) * 1000), id: `p${n}` });
   /** Worked out from the numbers alone. */
   const expected = (user: string, purpose: string | undefined, after: number, limit: number): string[] => {
@@ -96,9 +96,9 @@ describe.skipIf(!PG_TEST_URL)('lists of what a user may see', () => {
   ])('%s, after number %i, by way of %j', async (user, after, way) => {
     for (const purpose of [undefined, CARE]) {
       ways = [];
-      const { rows, next } = await readPage<{ _id: string }>(watched, sql, question(user, purpose), 51, after ? position(after) : undefined);
-      expect(rows.map((row) => row._id)).toEqual(expected(user, purpose, after, 51));
-      expect(next?.id).toBe(rows.length === 51 ? rows[50]!._id : undefined);
+      const { rows, next } = await readPage<{ _id: string }>(watched, sql, question(user, purpose), 50, after ? position(after) : undefined);
+      expect(rows.map((row) => row._id)).toEqual(expected(user, purpose, after, 50));
+      expect(next?.id).toBe(expected(user, purpose, after, 51).length > 50 ? rows[49]!._id : undefined);
       expect(ways).toEqual(way);
     }
   });
@@ -148,7 +148,7 @@ describe.skipIf(!PG_TEST_URL)('lists of what a user may see', () => {
     await db.query(`INSERT INTO ${facts.table('Patient')} ("_tenant_id", "_id", "_type", "_created_at")
       SELECT 't1', 'burst' || n, 'Patient', timestamptz '2025-06-01 12:00:00.123456Z' + (n / 2) * interval '1 microsecond' FROM generate_series(0, 6) n`);
     for (const id of ids) await facts.link('AdmittedTo', id, 'burst');
-    for (const limit of [1, 2, 3]) {
+    for (const limit of [1, 2, 3, 7]) {
       const seen: string[] = [];
       let next: Place | undefined;
       for (let pages = 0; pages < 10; pages++) {
@@ -156,6 +156,8 @@ describe.skipIf(!PG_TEST_URL)('lists of what a user may see', () => {
         seen.push(...page.rows.map((row) => row._id));
         expect(Object.keys(page.rows[0] ?? {})).not.toContain('_place');
         next = page.next;
+        // Never an empty page at the end.
+        expect(page.rows.length).toBeGreaterThan(0);
         if (!next) break;
       }
       expect(seen, `${limit} at a time`).toEqual(ids);
@@ -179,6 +181,15 @@ describe.skipIf(!PG_TEST_URL)('lists of what a user may see', () => {
     }, sql, question('last'), 51, position(LAST_SCAN));
     expect(rows.map((row) => row._id)).toEqual([`p${ALL}`]);
     expect(scans, 'the scan alone did not find it').toBe(2);
+  });
+
+  it('does not take a forgotten purpose for a question without one', async () => {
+    const { permissionOnly: _, ...forgotten } = question('few');
+    for (const asked of [forgotten, { ...forgotten, purpose: undefined }, { ...forgotten, permissionOnly: false }] as unknown as VisibleQuestion[]) {
+      await expect(readPage(direct, sql, asked, 10)).rejects.toThrow(/without a purpose/);
+      await expect(countVisible(direct, sql, asked, 10)).rejects.toThrow(/without a purpose/);
+    }
+    expect((await readPage(direct, sql, { ...forgotten, purpose: null } as VisibleQuestion, 10)).rows).toEqual([]);
   });
 
   it('refuses a number of rows that makes no sense', async () => {
@@ -215,7 +226,7 @@ it.skipIf(!PG_TEST_URL)('stays quick when everything belongs to everything', { t
             define above_3: above_2 from part_of
             define above_4: above_3 from part_of`),
     });
-    const question = { type: 'team', permission: 'above_4', tenant: 't1', user: 'ann' };
+    const question: VisibleQuestion = { type: 'team', permission: 'above_4', tenant: 't1', user: 'ann', permissionOnly: true };
     const ask: AccessDatabase = { query: (text, values) => db.query(text, values) as never };
     expect((await readPage<{ _id: string }>(ask, sql, question, 200)).rows).toHaveLength(100);
     expect(await countVisible(ask, sql, question, 200)).toBe(100);

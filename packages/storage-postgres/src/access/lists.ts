@@ -12,14 +12,17 @@ export interface AccessDatabase {
   query<R extends object>(sql: string, values: unknown[]): Promise<{ rows: R[] }>;
 }
 
-export interface VisibleQuestion {
+export type VisibleQuestion = {
   type: string;
   permission: string;
   tenant: string;
   user: string;
-  /** With a purpose, only what everyone concerned allows for it. */
-  purpose?: string | null;
-}
+} & (
+  /** Only what everyone concerned allows for this purpose. `null`, a request that names none, shows nothing. */
+  | { purpose: string | null; permissionOnly?: never }
+  /** Without asking anyone's consent. */
+  | { permissionOnly: true; purpose?: never }
+);
 
 /** Up to here, finding and sorting everything that was granted takes a few tens of milliseconds. */
 const SMALL = 12_000;
@@ -33,8 +36,11 @@ const LARGE = 60_000;
 /** As a LIMIT: none. */
 const EVERYTHING = null;
 
-function ask(sql: AccessSql, { tenant, user, purpose }: VisibleQuestion): { queries: AccessQueries; values: unknown[] } {
-  return purpose === undefined ? { queries: sql, values: [tenant, user] } : { queries: sql.withConsent, values: [tenant, user, purpose] };
+function ask(sql: AccessSql, { tenant, user, purpose, permissionOnly }: VisibleQuestion): { queries: AccessQueries; values: unknown[] } {
+  if (purpose !== undefined) return { queries: sql.withConsent, values: [tenant, user, purpose] };
+  // Forgotten is not the same as not wanted.
+  if (permissionOnly !== true) throw new TypeError('A question without a purpose: use null if the request names none');
+  return { queries: sql.permissionOnly, values: [tenant, user] };
 }
 
 /** Where a page ended, exactly. */
@@ -45,7 +51,7 @@ export interface Place {
 
 export interface VisiblePage<R> {
   rows: R[];
-  /** Where to go on, if the page is full. */
+  /** The last of these rows, if more come after it. */
   next?: Place;
 }
 
@@ -60,11 +66,11 @@ export async function readPage<R extends { _id: string }>(
     (await db.query<{ size: number }>(sql.size(type, permission), [tenant, user, more + 1])).rows[0]!.size > more;
   const page = async (from: ReadFrom, ...scan: (number | null)[]): Promise<VisiblePage<R>> => {
     const { rows } = await db.query<R & { _place: string }>(
-      queries.page(type, permission, from, after !== undefined), [...values, limit, ...(after ? [after.at, after.id] : []), ...scan],
+      queries.page(type, permission, from, after !== undefined), [...values, limit + 1, ...(after ? [after.at, after.id] : []), ...scan],
     );
-    const last = rows.length === limit ? rows.at(-1) : undefined;
+    const last = rows.length > limit ? rows[limit - 1] : undefined;
     return {
-      rows: rows.map(({ _place, ...row }) => row as unknown as R),
+      rows: rows.slice(0, limit).map(({ _place, ...row }) => row as unknown as R),
       ...(last ? { next: { at: last._place, id: last._id } } : {}),
     };
   };

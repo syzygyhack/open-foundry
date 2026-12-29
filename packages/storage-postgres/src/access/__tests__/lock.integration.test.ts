@@ -8,16 +8,19 @@
  *
  * Set PG_TEST_URL.
  */
+import { parseAccessRules } from '@openfoundry/odl';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AccessChange, AccessLockMode } from '../lock.js';
-import { ACCESS_LOCK_KEY, accessLockFor, withAccessLock } from '../lock.js';
+import { createAccessSql } from '../index.js';
+import { ACCESS_LOCK_KEY, withAccessLock } from '../lock.js';
 import { Facts, readSchema } from './fixture.js';
-import { CARE, accessSql, consent, schema, sources } from './hospital.js';
+import { CARE, accessSql, consent, rules, schema, sources } from './hospital.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
 
-const lockFor = (...changes: AccessChange[]): AccessLockMode => accessLockFor(changes, { schema, sources, consent });
+const hospital = createAccessSql({ rules, schema, sources, consent });
+const lockFor = (...changes: AccessChange[]): AccessLockMode => hospital.lockFor(changes);
 
 describe('which lock a change needs', () => {
   it.each<[AccessLockMode, AccessChange]>([
@@ -36,6 +39,7 @@ describe('which lock a change needs', () => {
     ['exclusive', { kind: 'endLink', link: 'AdmittedTo' }],
     ['exclusive', { kind: 'endLink', link: 'ReportAbout' }],
     ['exclusive', { kind: 'endLink', link: 'PumpAtBed' }],
+    ['exclusive', { kind: 'endLink', link: 'LetterTo' }],
     ['exclusive', { kind: 'setField', type: 'Bed', field: 'ward' }],
     ['exclusive', { kind: 'setField', type: 'Transfer', field: 'patient' }],
     ['shared', { kind: 'setField', type: 'Patient', field: 'name' }],
@@ -51,8 +55,9 @@ describe('which lock a change needs', () => {
 
   it('is exclusive when a link says for both of its ends whom they are about', () => {
     const relatives = readSchema('type Patient @objectType { id: ID! @primary name: String } type RelatedTo @linkType(from: "Patient", to: "Patient", cardinality: MANY_TO_MANY) { id: ID! @primary }');
-    const both = { subjects: { patient: (['from', 'to'] as const).map((objectIs) => ({ kind: 'link' as const, link: 'RelatedTo', objectIs, required: false })) } };
-    const mode = (newEnd?: 'from' | 'to' | 'both') => accessLockFor([{ kind: 'createLink', link: 'RelatedTo', ...(newEnd ? { newEnd } : {}) }], { schema: relatives, sources: {}, consent: both });
+    const both = { subjects: { patient: [{ kind: 'self' as const }, ...(['from', 'to'] as const).map((objectIs) => ({ kind: 'link' as const, link: 'RelatedTo', objectIs, required: false }))] } };
+    const sql = createAccessSql({ schema: relatives, sources: {}, consent: both, rules: parseAccessRules('type user\ntype patient\n  relations\n    define viewer: [user]') });
+    const mode = (newEnd?: 'from' | 'to' | 'both') => sql.lockFor([{ kind: 'createLink', link: 'RelatedTo', ...(newEnd ? { newEnd } : {}) }]);
     expect([mode(), mode('from'), mode('to'), mode('both')]).toEqual(['exclusive', 'exclusive', 'exclusive', 'shared']);
   });
 
@@ -62,6 +67,23 @@ describe('which lock a change needs', () => {
   ])('refuses a name that is not in the schema: %o', (change) => {
     expect(() => lockFor(change)).toThrow(/is not in the schema/);
     expect(() => lockFor({ kind: 'revoke' }, change)).toThrow(/is not in the schema/);
+  });
+
+  it('refuses a change that it does not know', () => {
+    for (const change of [{ kind: 'moveLink', link: 'AdmittedTo' }, { kind: 'Revoke' }, {}] as unknown as AccessChange[]) {
+      expect(() => lockFor(change)).toThrow(/not a known change/);
+      expect(() => lockFor({ kind: 'revoke' }, change)).toThrow(/not a known change/);
+    }
+    expect(lockFor({ kind: 'optOut' } as unknown as AccessChange)).toBe('exclusive');
+  });
+
+  it('keeps to the rules that the queries were written from', () => {
+    const own = structuredClone({ sources, consent });
+    const sql = createAccessSql({ rules, schema, ...own });
+    delete (own.sources as Record<string, unknown>)['bed.in_ward'];
+    (own.consent.subjects as Record<string, unknown>)['transfer'] = [];
+    expect(sql.lockFor([{ kind: 'setField', type: 'Bed', field: 'ward' }])).toBe('exclusive');
+    expect(sql.lockFor([{ kind: 'setField', type: 'Transfer', field: 'patient' }])).toBe('exclusive');
   });
 
   it('is exclusive if one of several changes needs it', () => {
@@ -130,6 +152,7 @@ describe.skipIf(!PG_TEST_URL)('the access lock', () => {
     await f.object(type, 'r', type === 'Transfer' ? { patient: 'p' } : {});
     await f.grant(type, 'r', 'viewer', 'ann');
     if (type === 'Report') await f.link('ReportAbout', 'r', 'p');
+    if (type === 'Letter') await f.link('LetterTo', 'r', 'p');
   };
   const about = `INSERT INTO $report_about ("_tenant_id", "_id", "_type", "_from_type", "_from_id", "_to_type", "_to_id") VALUES ('t1', 'new', 'ReportAbout', 'Report', 'r', 'Patient', 'q')`;
 
@@ -156,6 +179,7 @@ describe.skipIf(!PG_TEST_URL)('the access lock', () => {
     'the relation of the exemption': { type: 'patient', id: 'p', setup: cared, change: { kind: 'revoke' }, sql: `DELETE FROM $grants WHERE "relation" = 'carer'` },
     'by naming one more person': { type: 'report', id: 'r', setup: record('Report'), change: { kind: 'createLink', link: 'ReportAbout' }, sql: about },
     'by no longer naming a person': { type: 'report', id: 'r', setup: record('Report'), change: { kind: 'endLink', link: 'ReportAbout' }, sql: `UPDATE $report_about SET "_deleted_at" = now()` },
+    'by no longer naming a person, with a link that gives no permission': { type: 'letter', id: 'r', setup: record('Letter'), change: { kind: 'endLink', link: 'LetterTo' }, sql: `UPDATE $letter_to SET "_deleted_at" = now()` },
     'by naming another person': { type: 'transfer', id: 'r', setup: record('Transfer'), change: { kind: 'setField', type: 'Transfer', field: 'patient' }, sql: `UPDATE $transfer SET "patient" = 'q'` },
   };
 

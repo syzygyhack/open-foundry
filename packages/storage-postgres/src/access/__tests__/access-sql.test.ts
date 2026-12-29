@@ -32,7 +32,7 @@ type bed
     define viewer: viewer from in_ward`;
 
 const make = (source?: ObjectRelationSource, rules = RULES, odl = ODL) =>
-  createAccessSql({ rules: parseAccessRules(rules), schema: parseOdl(odl), sources: source ? { 'bed.in_ward': source, 'room.in_ward': source } : {} });
+  createAccessSql({ rules: parseAccessRules(rules), schema: parseOdl(odl), sources: source ? { [rules.includes('type room') ? 'room.in_ward' : 'bed.in_ward']: source } : {} });
 
 describe('SQL for permissions', () => {
   it('accepts a link, from either end, and a reference', () => {
@@ -73,13 +73,30 @@ describe('SQL for permissions', () => {
     expect(() => make({ kind: 'reference', field: 'ward' }, `${RULES}\ntype ghost\n  relations\n    define viewer: [user]`)).toThrow(/line 9.*"ghost"/);
   });
 
+  it('refuses a source for something that is no object relation', () => {
+    const rules = parseAccessRules(RULES);
+    const [schema, inWard] = [parseOdl(ODL), { kind: 'reference', field: 'ward' } as const];
+    // Among them a relation that users are given: the link would look as if it gave access.
+    for (const extra of ['ward.viewer', 'bed.viewer', 'Bed.in_ward', 'bed.in_ward.x', 'ghost.in_ward']) {
+      expect(() => createAccessSql({ rules, schema, sources: { 'bed.in_ward': inWard, [extra]: inWard } }), extra).toThrow(/no object relation is called/);
+    }
+  });
+
+  it.each<[string, unknown]>([
+    ['a kind that does not exist', { kind: 'ref', field: 'ward' }],
+    ['no end', { kind: 'link', link: 'BedInWard' }],
+    ['a wrong end', { kind: 'link', link: 'BedInWard', objectIs: 'FROM' }],
+  ])('refuses a source with %s', (_what, source) => {
+    expect(() => make(source as ObjectRelationSource)).toThrow(/line 7.*is not a link or a reference/);
+  });
+
   it('refuses two types with one name in the rules', () => {
     const both = `${ODL}\n type APIKey @objectType { id: ID! @primary name: String }\n type ApiKey @objectType { id: ID! @primary name: String }`;
     expect(() => make({ kind: 'reference', field: 'ward' }, RULES, both)).toThrow(/APIKey and ApiKey are both "api_key"/);
   });
 
   it('refuses a permission that is not defined, an object relation, and an unsafe alias', () => {
-    const sql = make({ kind: 'reference', field: 'ward' });
+    const { permissionOnly: sql } = make({ kind: 'reference', field: 'ward' });
     expect(() => sql.check('bed', 'nothing')).toThrow(/no permission/);
     expect(() => sql.list('bed', 'in_ward')).toThrow(/no permission/);
     for (const alias of ['X', '_x', 'a b', 'a"', 'a'.repeat(64)]) expect(() => sql.condition('bed', 'viewer', alias), alias).toThrow(/Not an alias/);
@@ -94,11 +111,16 @@ describe('consent settings', () => {
     expect(() => make({})).not.toThrow();
   });
 
-  it('refuses to answer for a type when it is not said whom it is about', () => {
-    const sql = make({}, { subjects: { patient: [{ kind: 'self' }] } }).withConsent;
-    for (const ask of [sql.check, sql.list]) expect(() => ask('transfer', 'viewer')).toThrow(/not said whom "transfer" is about/);
-    expect(() => sql.condition('transfer', 'viewer', 'x')).toThrow(/not said whom/);
-    expect(() => createAccessSql({ rules, schema, sources }).withConsent.check('patient', 'viewer')).toThrow(/not said whom/);
+  it('refuses rules with a type of which it is not said whom it is about', () => {
+    expect(() => make({}, { subjects: { patient: [{ kind: 'self' }] } })).toThrow(/not said whom "\w+" is about/);
+    const { transfer: _, ...others } = consent.subjects;
+    expect(() => make({ subjects: others })).toThrow(/not said whom "transfer" is about/);
+  });
+
+  it('does not answer questions of consent without settings for it', () => {
+    const { withConsent } = createAccessSql({ rules, schema, sources });
+    for (const ask of [withConsent.check, withConsent.list]) expect(() => ask('patient', 'viewer')).toThrow(/not said whom/);
+    expect(() => withConsent.condition('patient', 'viewer', 'x')).toThrow(/not said whom/);
   });
 
   it('does not take an enum for the type of a person', () => {
@@ -130,6 +152,9 @@ describe('consent settings', () => {
     ['a link of another type', withSubject('notice', { kind: 'link', link: 'ReportAbout', objectIs: 'from', required: true })],
     ['a link that leads to no person', withSubject('pump', { kind: 'link', link: 'PumpAtBed', objectIs: 'from', required: false })],
     ['a type that does not exist', withSubject('ghost', { kind: 'self' })],
+    ['a link without an end', withSubject('notice', { kind: 'link', link: 'NamedIn', required: false } as unknown as SubjectSource)],
+    ['a person who may or may not be required', withSubject('transfer', { kind: 'reference', field: 'patient' } as unknown as SubjectSource)],
+    ['a kind of person that does not exist', withSubject('transfer', { kind: 'ref', field: 'patient', required: true } as unknown as SubjectSource)],
     ['an exemption with an unknown relation', () => make({ exemption: { purpose: 'CARE', relations: { patient: 'friend' } } })],
     ['an exemption for something that is no person', () => make({ exemption: { purpose: 'CARE', relations: { ward: 'viewer' } } })],
     ['an exemption without a purpose', () => make({ exemption: { purpose: '', relations: { patient: 'carer' } } })],

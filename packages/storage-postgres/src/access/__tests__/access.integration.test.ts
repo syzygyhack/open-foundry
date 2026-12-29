@@ -34,7 +34,7 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     const { type, table, id, tenant = 't1', user = 'ann', permission = 'viewer', purpose = CARE } = question;
     await facts.clear();
     await setup(facts);
-    const sql = withConsent ? sqlFor(facts).withConsent : sqlFor(facts);
+    const sql = withConsent ? sqlFor(facts).withConsent : sqlFor(facts).permissionOnly;
     const values = withConsent ? [tenant, user, purpose] : [tenant, user];
     const check = (await db.query<{ allowed: boolean }>(sql.check(type, permission), [...values, id])).rows[0]!.allowed;
     const list = (await db.query<{ _id: string }>(sql.list(type, permission), values)).rows.map((row) => row._id);
@@ -47,7 +47,7 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect(list, 'the list, each once').toEqual([...new Set(list)]);
     expect([...condition].sort(), 'the condition and the list').toEqual([...list].sort());
     expect(list.includes(id), 'the list and the check').toBe(check);
-    const pages = await readEveryWay(db, sqlFor(facts), { type, permission, tenant, user, ...(withConsent ? { purpose } : {}) });
+    const pages = await readEveryWay(db, sqlFor(facts), { type, permission, tenant, user, ...(withConsent ? { purpose } : { permissionOnly: true }) });
     expect([...pages].sort(), 'the pages and the list').toEqual([...list].sort());
     return check;
   }
@@ -82,6 +82,8 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     ['through a bed, to a ward', true, PUMP, ward()],
     ['on the ward itself', true, WARD, ward()],
     ['in another tenant where everything is the same', true, { ...PATIENT, tenant: 't2' }, ward({ ward: t2, patient: t2, link: t2, bed: null, pump: null, pumpLink: null, grant: t2 })],
+
+    ['directly, on a ward that the user has nothing to do with', true, PATIENT, ward({ grant: { type: 'Patient', id: 'p', relation: 'clinician' } })],
 
     ['everything is in another tenant', false, PATIENT, ward({ ward: t2, patient: t2, link: t2, bed: t2, pump: t2, pumpLink: t2, grant: t2 })],
     ['the patient is in another tenant', false, PATIENT, ward({ patient: t2 })],

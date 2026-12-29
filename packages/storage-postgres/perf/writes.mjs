@@ -8,8 +8,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { accessLockFor, readPage, withAccessLock } from '../dist/access/index.js';
-import { access, CARE, connection, schema, sources, TENANT } from './hospital.mjs';
+import { readPage, withAccessLock } from '../dist/access/index.js';
+import { access, CARE, connection, TENANT } from './hospital.mjs';
 
 const [name, seconds = '30', work = '5-50'] = process.argv.slice(2);
 const SECONDS = +seconds;
@@ -61,7 +61,7 @@ async function act(exclusive, results) {
   const times = {};
   const pool = { connect: async () => { const client = await writers.connect(); times.connected = performance.now(); return client; } };
   try {
-    const allowed = await withAccessLock(pool, { tenant: TENANT, mode: accessLockFor([change], { schema, sources }) }, async (client) => {
+    const allowed = await withAccessLock(pool, { tenant: TENANT, mode: sql.lockFor([change]) }, async (client) => {
       times.locked = performance.now();
       const until = times.locked + (work === 'queries' ? 0 : 5 + Math.random() * 45);
       await client.query(`SELECT 1 FROM ${s}."patient" WHERE "_tenant_id" = $1 AND "_id" = $2 FOR UPDATE`, [TENANT, id]);
@@ -116,7 +116,7 @@ async function read(results) {
   try {
     const kind = Math.random();
     if (kind < 0.5) await readers.query(check, [TENANT, user, CARE, pick(wards[ward])]);
-    else await readPage(readers, sql, { type: 'patient', permission: 'viewer', tenant: TENANT, user: kind < 0.9 ? user : 'most', purpose: CARE }, 51);
+    else await readPage(readers, sql, { type: 'patient', permission: 'viewer', tenant: TENANT, user: kind < 0.9 ? user : 'most', purpose: CARE }, 50);
   } catch (err) {
     failed = err.code ?? err.message;
   }

@@ -104,7 +104,7 @@ export class Facts {
 /** The IDs on every page and the totals, from both places where a query can start. All must agree. */
 export async function readEveryWay(db: pg.Pool | pg.Client, sql: AccessSql, question: VisibleQuestion): Promise<string[]> {
   const { type, permission, tenant, user, purpose } = question;
-  const queries = purpose === undefined ? sql : sql.withConsent;
+  const queries = purpose === undefined ? sql.permissionOnly : sql.withConsent;
   const values: unknown[] = purpose === undefined ? [tenant, user] : [tenant, user, purpose];
   const ask = <R extends object>(text: string, more: unknown[]): Promise<R[]> => (db as pg.Pool).query<R>(text, [...values, ...more]).then(({ rows }) => rows);
   const answers: string[][] = [];

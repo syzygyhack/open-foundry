@@ -77,7 +77,7 @@ export const access = (dataSchema) => createAccessSql({
   rules, schema, dataSchema, accessSchema: `${dataSchema}_access`,
   sources,
   consent: {
-    subjects: { patient: [{ kind: 'self' }], note: [{ kind: 'reference', field: 'patient', required: true }] },
+    subjects: { ward: [], unit: [], site: [], trust: [], patient: [{ kind: 'self' }], note: [{ kind: 'reference', field: 'patient', required: true }] },
     // Not the permission that is asked for, so it has to be looked up as well.
     exemption: { purpose: CARE, relations: { patient: 'care_team' } },
   },

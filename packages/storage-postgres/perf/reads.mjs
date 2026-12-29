@@ -69,8 +69,8 @@ for (const { user: called, type, permission, pick = () => called } of cases.filt
   const checkSql = sql.withConsent.check(type, permission);
   const results = {
     check: await measure((n) => db.query(checkSql, [...values(n), checked[n]])),
-    first: await measure((n) => readPage(db, sql, question(n), 51)),
-    ...(visible.every((rows) => rows.length > 52) ? { deep: await measure((n) => readPage(db, sql, question(n), 51, places[n])) } : {}),
+    first: await measure((n) => readPage(db, sql, question(n), 50)),
+    ...(visible.every((rows) => rows.length > 52) ? { deep: await measure((n) => readPage(db, sql, question(n), 50, places[n])) } : {}),
     count: await measure((n) => countVisible(db, sql, question(n), COUNT - 1)),
   };
   const user = called;

@@ -14,9 +14,11 @@ export const schema = readSchema(`
   type Referral @objectType { id: ID! @primary patient: Patient }
   type Report @objectType { id: ID! @primary name: String }
   type Notice @objectType { id: ID! @primary name: String }
+  type Letter @objectType { id: ID! @primary name: String }
   type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_MANY) { id: ID! @primary }
   type PumpAtBed @linkType(from: "Pump", to: "Bed", cardinality: MANY_TO_ONE) { id: ID! @primary }
   type ReportAbout @linkType(from: "Report", to: "Patient", cardinality: MANY_TO_MANY) { id: ID! @primary }
+  type LetterTo @linkType(from: "Letter", to: "Patient", cardinality: MANY_TO_ONE) { id: ID! @primary }
   type NamedIn @linkType(from: "Patient", to: "Notice", cardinality: MANY_TO_MANY) { id: ID! @primary }`);
 
 export const rules = parseAccessRules(`
@@ -52,6 +54,9 @@ export const rules = parseAccessRules(`
       define reader: viewer from about
   type notice
     relations
+      define viewer: [user]
+  type letter
+    relations
       define viewer: [user]`);
 
 export const sources: AccessSqlOptions['sources'] = {
@@ -71,6 +76,8 @@ export const consent: NonNullable<AccessSqlOptions['consent']> = {
     referral: [{ kind: 'reference', field: 'patient', required: false }],
     report: [{ kind: 'link', link: 'ReportAbout', objectIs: 'from', required: true }],
     notice: [{ kind: 'link', link: 'NamedIn', objectIs: 'to', required: false }],
+    // No permission comes from this link.
+    letter: [{ kind: 'link', link: 'LetterTo', objectIs: 'from', required: true }],
   },
   // Not the permission that is checked: a carer need not be a viewer.
   exemption: { purpose: CARE, relations: { patient: 'carer' } },

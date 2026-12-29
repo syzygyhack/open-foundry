@@ -17,6 +17,8 @@ import type { AccessPath, AccessRules, ObjectType, ParsedSchema } from '@openfou
 import { AccessRuleError, accessTypeName } from '@openfoundry/odl';
 import { escapeLiteral } from 'pg';
 import { pgIdent, pgType, physicalName, snakeCase } from '../schema/type-mapping.js';
+import type { AccessChange, AccessLockMode } from './lock.js';
+import { accessLockFor } from './lock.js';
 
 /** What stands behind an object relation such as `admitted_to`. */
 export type ObjectRelationSource =
@@ -32,7 +34,7 @@ export type SubjectSource =
   | { kind: 'reference'; field: string; required: boolean };
 
 export interface ConsentRules {
-  /** Whom a record is about, by type. `[]` is nobody; a type that is not listed cannot be asked for. */
+  /** Whom a record is about, for every type in the rules. `[]` is nobody. */
   subjects: Readonly<Record<string, readonly SubjectSource[]>>;
   /**
    * For this purpose, someone with this relation to a person needs no recorded
@@ -74,19 +76,25 @@ export interface AccessQueries {
   count(type: string, permission: string, from: ReadFrom): string;
 }
 
-/** Parameters: tenant, user, and what each query adds to them. */
-export interface AccessSql extends AccessQueries {
+export interface AccessSql {
   /**
-   * `SELECT "size"`: about how many objects the user can reach, to choose where to
-   * start. It may count one twice, and
-   * does not look whether things are deleted. Then: when to stop.
-   */
-  size(type: string, permission: string): string;
-  /**
-   * The same, and everyone whom the record is about allows it for the purpose.
-   * Parameters: tenant, user, purpose, and what each query adds to them.
+   * What the user has the permission for, and everyone whom the record is about allows
+   * for the purpose. Parameters: tenant, user, purpose, and what each query adds to them.
    */
   readonly withConsent: AccessQueries;
+  /**
+   * The same without asking anyone's consent, for the few places that must not: to say
+   * that a record is withheld, for example. Parameters: tenant, user, and what each query adds.
+   */
+  readonly permissionOnly: AccessQueries;
+  /**
+   * `SELECT "size"`: about how many objects the user can reach, to choose where to
+   * start. It may count one twice, and does not look whether things are deleted.
+   * Parameters: tenant, user, and when to stop.
+   */
+  size(type: string, permission: string): string;
+  /** Which lock a write needs that makes all of these changes. Throws on a change or name that is not known. */
+  lockFor(changes: readonly AccessChange[]): AccessLockMode;
 }
 
 const TENANT = '$1';
@@ -131,20 +139,20 @@ export function generateAccessDDL(accessSchema = 'access'): string[] {
 
 /** Prepare the SQL for a set of rules. Throws AccessRuleError if a rule has nothing behind it. */
 export function createAccessSql(options: AccessSqlOptions): AccessSql {
-  const { rules, consent } = options;
-  // Own entries only, as `accessLockFor` reads them.
-  const sources = new Map(Object.entries(options.sources));
+  // A copy, so that the queries and the lock keep to the same rules whatever becomes of the original.
+  const { rules, schema, consent, sources: given } = structuredClone(options);
+  const sources = new Map(Object.entries(given));
   const dataSchema = pgIdent(options.dataSchema ?? 'public');
   const accessSchema = pgIdent(options.accessSchema ?? 'access');
   const grantsTable = `${accessSchema}."grants"`;
   const objectTypes = new Map<string, ObjectType>();
-  for (const type of options.schema.objectTypes) {
+  for (const type of schema.objectTypes) {
     const name = accessTypeName(type.name);
     const other = objectTypes.get(name);
     if (other) throw new Error(`Permission rules: ${other.name} and ${type.name} are both "${name}"; rename one`);
     objectTypes.set(name, type);
   }
-  const linkTypes = new Map(options.schema.linkTypes.map((type) => [type.name, type]));
+  const linkTypes = new Map(schema.linkTypes.map((type) => [type.name, type]));
   const subjectsOf = new Map(Object.entries(consent?.subjects ?? {}));
   const exemptions = new Map(Object.entries(consent?.exemption?.relations ?? {}));
   const isPerson = (type: string): boolean => subjectsOf.get(type)?.some(({ kind }) => kind === 'self') ?? false;
@@ -365,11 +373,14 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
   for (const type of rules.permissions.keys()) {
     if (!objectTypes.has(type)) refuse(type, `there is no object type for "${type}"`);
   }
+  const unused = new Set(sources.keys());
   for (const [type, relations] of rules.objectRelations) {
     for (const [relation, to] of relations) {
       const key = `${type}.${relation}`;
+      unused.delete(key);
       const source = sources.get(key);
       if (!source) return refuse(key, `nothing is named for "${key}"`);
+      if (!isSource(source)) refuse(key, `"${key}" is not a link or a reference: ${JSON.stringify(source)}`);
       const [near, far] = [typeName(type), typeName(to)];
       if (source.kind === 'link') {
         const definition = linkTypes.get(source.link);
@@ -383,12 +394,22 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     }
   }
 
+  if (unused.size > 0) throw new Error(`Permission rules: no object relation is called "${[...unused].join('", "')}"`);
+
   if (consent?.exemption?.purpose === '') throw new Error('Consent: the exemption names no purpose');
   for (const [type, relation] of exemptions) {
     pathsOf(type, relation);
     if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
   }
-  for (const type of subjectsOf.keys()) everyoneAllows(type, '"_o"');
+  for (const [type, subjects] of subjectsOf) {
+    for (const subject of subjects) {
+      if (subject.kind !== 'self' && !(isSource(subject) && typeof subject.required === 'boolean')) {
+        throw new Error(`Consent: not a person whom "${type}" is about: ${JSON.stringify(subject)}`);
+      }
+    }
+    everyoneAllows(type, '"_o"');
+  }
+  if (consent) for (const type of rules.permissions.keys()) everyoneAllows(type, '"_o"');
 
   /** `rest`: the first parameter that a query adds. `allows`: what must hold besides the permission. */
   const queries = (rest: number, allows: (type: string, permission: string, row: string) => string[]): AccessQueries => {
@@ -427,16 +448,22 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
   };
 
   return {
-    ...queries(3, () => []),
-    size: (type, permission) => `SELECT count(*)::int AS "size" FROM (SELECT 1 FROM (${reached(type, permission, true)}) "_r" LIMIT $3) "_n"`,
     withConsent: queries(4, (type, permission, row) => [everyoneAllows(type, row, permission)]),
+    permissionOnly: queries(3, () => []),
+    size: (type, permission) => `SELECT count(*)::int AS "size" FROM (SELECT 1 FROM (${reached(type, permission, true)}) "_r" LIMIT $3) "_n"`,
+    lockFor: (changes) => accessLockFor(changes, { schema, sources: given, consent }),
   };
 }
 
 export { countVisible, readPage } from './lists.js';
 export type { AccessDatabase, Place, VisiblePage, VisibleQuestion } from './lists.js';
-export { accessLockFor, withAccessLock } from './lock.js';
+export { withAccessLock } from './lock.js';
 export type { AccessChange, AccessLockMode, AccessTransactionOptions } from './lock.js';
+
+/** Settings from a pack or from JavaScript are not held to the types. A wrong word must not give a weaker lock. */
+function isSource(source: ObjectRelationSource): boolean {
+  return source.kind === 'link' ? source.objectIs === 'from' || source.objectIs === 'to' : source.kind === 'reference';
+}
 
 /** Whether a field is a column of its own that holds the ID of one object of this type. */
 function holdsOne(type: ObjectType, name: string, target: string): boolean {
