@@ -30,7 +30,7 @@ import type {
 import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
-import { checkWritable, unknownPaths, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
+import { checkWritable, isReference, ruleFacts, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
 import type { Rule, ValidationFailure } from '@openfoundry/engine';
 import type {
   ActionManifest,
@@ -142,6 +142,11 @@ function takeObject(obj: OntologyObject): OntologyObject {
     (obj as Record<string, unknown>)['id'] = obj._id;
   }
   return obj;
+}
+
+/** A stored reference to an object, of which only the ID is known. */
+class Reference {
+  constructor(readonly id: string) {}
 }
 
 /** In the context of an action: its parameters that the caller left out. To rules and paths they are null. */
@@ -429,7 +434,7 @@ export class ActionExecutor {
         // payloads carry resolved IDs/values (e.g. "bed.id" → the bed's id),
         // not the literal expression strings. Link paths (e.g. "bed.ward.id")
         // were pre-resolved into the context by preResolveLinkPaths.
-        const seConfig = this.resolveSideEffectConfig(se.type, se.config, effectContext);
+        const seConfig = this.resolveSideEffectConfig(se.type, se.config, effectContext, schema);
         const seResult = await this.config.sideEffectHandler.execute(
           se.name,
           se.type,
@@ -787,7 +792,7 @@ export class ActionExecutor {
         await this.executeCreateObject(effect, context, txn, reqCtx, schema, affectedObjects, afterStates);
         break;
       case 'recordConsent':
-        await this.executeRecordConsent(effect, context, txn, reqCtx);
+        await this.executeRecordConsent(effect, context, txn, reqCtx, schema);
         break;
     }
   }
@@ -804,15 +809,16 @@ export class ActionExecutor {
     context: Record<string, unknown>,
     txn: Transaction,
     reqCtx: RequestContext,
+    schema: ParsedSchema,
   ): Promise<void> {
     if (!this.config.consentManager) return;
-    const subjectId = String(this.resolveExpression(effect.subject, context) ?? '');
+    const subjectId = String(this.resolveExpression(effect.subject, context, schema) ?? '');
     if (!subjectId) {
       throw effectError(`recordConsent: subject "${effect.subject}" did not resolve to an id`);
     }
     const purpose = (effect.purpose ?? 'DIRECT_CARE') as DataPurpose;
     const decision = (effect.decision ?? 'GRANT') === 'DENY' ? 'DENY' : 'GRANT';
-    const evidence = effect.evidence === undefined ? null : this.resolveExpression(effect.evidence, context);
+    const evidence = effect.evidence === undefined ? null : this.resolveExpression(effect.evidence, context, schema);
     await this.config.consentManager.recordConsent(
       subjectId,
       purpose,
@@ -844,7 +850,7 @@ export class ActionExecutor {
     // Null empties a field. A parameter that was left out says nothing about it.
     const properties: Record<string, unknown> = {};
     for (const [key, expr] of Object.entries(effect.set)) {
-      if (!isLeftOut(expr, context)) properties[key] = this.resolveExpression(expr, context);
+      if (!isLeftOut(expr, context)) properties[key] = this.resolveExpression(expr, context, schema);
     }
     if (Object.keys(properties).length === 0) return;
 
@@ -1081,13 +1087,14 @@ export class ActionExecutor {
     type: string,
     config: Record<string, unknown>,
     context: Record<string, unknown>,
+    schema: ParsedSchema,
   ): Record<string, unknown> {
     if (type !== 'event') return config;
     const data = config['data'];
     if (!data || typeof data !== 'object') return config;
     const resolvedData: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
-      resolvedData[key] = typeof value === 'string' ? this.resolveExpression(value, context) : value;
+      resolvedData[key] = typeof value === 'string' ? this.resolveExpression(value, context, schema) : value;
     }
     return { ...config, data: resolvedData };
   }
@@ -1167,7 +1174,8 @@ export class ActionExecutor {
     const values = Object.fromEntries(Object.keys(rule.variables).filter((name) => Object.hasOwn(context, name)).map((name) => [name, context[name]]));
     const leftOut = (context as Context)[LEFT_OUT] ?? [];
     values['params'] = { ...values['params'] as Record<string, unknown>, ...Object.fromEntries([...leftOut].map((name) => [name, null])) };
-    return this.config.rules.evaluate(rule.id, values, { unknown: unknownPaths(schema, values) });
+    const facts = ruleFacts(schema, rule.types, values);
+    return this.config.rules.evaluate(rule.id, facts.values, { unknown: facts.unknown });
   }
 
   /** Whether an effect's condition holds. One that cannot be evaluated fails the action. */
@@ -1186,14 +1194,14 @@ export class ActionExecutor {
   ): Record<string, unknown> {
     const given: Record<string, unknown> = {};
     for (const [field, expr] of Object.entries(expressions ?? {})) {
-      given[field] = isLeftOut(expr, context) ? undefined : this.resolveExpression(expr, context);
+      given[field] = isLeftOut(expr, context) ? undefined : this.resolveExpression(expr, context, schema);
     }
     const properties = withDefaults(schema, typeName, given);
     for (const field of Object.keys(given)) properties[field] ??= null;
     return properties;
   }
 
-  private resolveExpression(expr: string, context: Record<string, unknown>): unknown {
+  private resolveExpression(expr: string, context: Record<string, unknown>, schema: ParsedSchema): unknown {
     // String literal: 'VALUE'
     if (expr.startsWith("'") && expr.endsWith("'")) {
       return expr.slice(1, -1);
@@ -1219,7 +1227,8 @@ export class ActionExecutor {
     for (const part of parts) {
       if (current === null || current === undefined) return null;
       if (typeof current === 'object') {
-        current = (current as Record<string, unknown>)[part];
+        const next = (current as Record<string, unknown>)[part];
+        current = isObject(current) && typeof next === 'string' && isReference(schema, current._type, part) ? new Reference(next) : next;
       } else {
         return null;
       }
@@ -1227,6 +1236,7 @@ export class ActionExecutor {
 
     // An object stands for its ID, as "patient" on a DischargeRecord does.
     if (isObject(current)) return current._id;
+    if (current instanceof Reference) return current.id;
     if (Array.isArray(current)) return current.map((item: unknown) => (isObject(item) ? item._id : item));
 
     return current ?? null;

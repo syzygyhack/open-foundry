@@ -20,7 +20,7 @@ import type {
   FieldDefinition,
 } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
-import { constraintsOf, unknownPaths, type Rule, type Rules } from '../rules/index.js';
+import { constraintsOf, ruleFacts, type Rule, type Rules } from '../rules/index.js';
 
 const logger = createLogger('engine');
 
@@ -370,7 +370,8 @@ async function checkConstraints(
     let message = `Constraint violated on ${on}: ${rule.expression}`;
     try {
       if (!rules) throw new Error('there is nothing to evaluate it with');
-      if (await rules.evaluate(rule.id, values, { unknown: unknownPaths(schema, values, type.name) })) return;
+      const facts = ruleFacts(schema, rule.types, values);
+      if (await rules.evaluate(rule.id, facts.values, { unknown: facts.unknown })) return;
     } catch (err) {
       logger.warn({ rule: rule.id, err: err instanceof Error ? err.message : String(err) }, 'Constraint could not be evaluated');
       message = `Constraint on ${on} cannot be checked: ${rule.expression}`;

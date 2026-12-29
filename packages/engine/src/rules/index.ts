@@ -13,6 +13,8 @@ export interface Rule {
   expression: string;
   /** The names that exist there. */
   variables: Readonly<Record<string, RuleShape>>;
+  /** Of those that are objects, or lists of them: their type. */
+  types: Readonly<Record<string, string>>;
 }
 
 /** Evaluates rules that it was given beforehand. It is asked for them by their ID. */
@@ -73,13 +75,14 @@ const constraintsByType = once((schema) => new Map<string, Constraints>(constrai
   const expressions = (directives: readonly { kind: string }[]) => directives
     .filter((d): d is { kind: 'constraint'; expr: string } => d.kind === 'constraint').map((d) => d.expr);
   const whole = { this: shapeOfType(schema, type.name) };
-  const number = (id: string, variables: Rule['variables']) => (expression: string, i: number): Rule => (
-    { id: `${id}, constraint ${i + 1}`, expression, variables }
+  const number = (id: string, variables: Rule['variables'], types: Rule['types']) => (expression: string, i: number): Rule => (
+    { id: `${id}, constraint ${i + 1}`, expression, variables, types }
   );
+  const typeOf = (field: FieldDefinition): Rule['types'] => (schema.objectTypes.some((o) => o.name === field.type.name) ? { value: field.type.name } : {});
   return [type.name, {
-    whole: expressions(type.directives).map(number(type.name, whole)),
+    whole: expressions(type.directives).map(number(type.name, whole, { this: type.name })),
     fields: new Map(type.fields.map((field) => (
-      [field.name, expressions(field.directives).map(number(`${type.name}.${field.name}`, { ...whole, value: shapeOfField(schema, field) }))]
+      [field.name, expressions(field.directives).map(number(`${type.name}.${field.name}`, { ...whole, value: shapeOfField(schema, field) }, { this: type.name, ...typeOf(field) }))]
     ))),
   }];
 })));
@@ -93,26 +96,53 @@ export function constraintsOf(schema: ParsedSchema, typeName: string): Constrain
   return constraintsByType(schema).get(typeName) ?? { whole: [], fields: new Map() };
 }
 
-/** Links and computed fields, which an object does not hold itself, by type. */
-const derivedFields = once((schema) => new Map(constrainedTypes(schema).map((type) => (
-  [type.name, type.fields.filter((f) => has(f, 'link', 'computed')).map((f) => f.name)]
-))));
+/** Of an object type: the fields it does not hold itself, and those that refer to an object. */
+interface Held { derived: string[]; references: ReadonlyMap<string, string>; links: ReadonlyMap<string, string> }
+
+const heldBy = once((schema) => {
+  const objects = new Set(schema.objectTypes.map((t) => t.name));
+  return new Map<string, Held>(constrainedTypes(schema).map((type) => {
+    const derived = type.fields.filter((f) => has(f, 'link', 'computed'));
+    const ofObjects = (fields: readonly FieldDefinition[]) => new Map(fields.filter((f) => objects.has(f.type.name)).map((f) => [f.name, f.type.name]));
+    return [type.name, { derived: derived.map((f) => f.name), references: ofObjects(type.fields.filter((f) => !derived.includes(f))), links: ofObjects(derived) }];
+  }));
+});
+
+/** Whether a field of a type holds the ID of an object. In rules and paths it is that object, of which only `id` is known. */
+export function isReference(schema: ParsedSchema, typeName: string, field: string): boolean {
+  return heldBy(schema).get(typeName)?.references.has(field) ?? false;
+}
 
 /**
- * Paths to links and computed fields that nobody has looked up: a list of links, one
- * whose object cannot be read, a computed field. That is not the same as null, which
- * says that there is none. `thisType` is the type of `this`.
+ * The values of a rule as it sees them. A reference becomes `{ id }`. Not known, which
+ * is not the same as null, are everything else about it, and links and computed fields
+ * that nobody has looked up: a list of links, one whose object cannot be read. Goes by
+ * the declared types, as JSON can look like an object.
  */
-export function unknownPaths(schema: ParsedSchema, values: Readonly<Record<string, unknown>>, thisType?: string): string[][] {
-  const paths: string[][] = [];
-  const look = (value: unknown, path: string[], within: readonly unknown[], typeName?: string): void => {
-    if (typeof value !== 'object' || value === null || within.includes(value)) return;
-    const object = value as Record<string, unknown>;
-    for (const field of derivedFields(schema).get(typeName ?? String(object['_type'])) ?? []) {
-      if (object[field] === undefined) paths.push([...path, field]);
-      else look(object[field], [...path, field], [...within, value]);
+export function ruleFacts(
+  schema: ParsedSchema, types: Readonly<Record<string, string>>, values: Readonly<Record<string, unknown>>,
+): { values: Record<string, unknown>; unknown: string[][] } {
+  const held = heldBy(schema);
+  const unknown: string[][] = [];
+  const see = (value: unknown, typeName: string, path: string[], within: readonly unknown[]): unknown => {
+    if (Array.isArray(value)) return value.map((item, i) => see(item, typeName, [...path, String(i)], within));
+    if (typeof value === 'string') {
+      const fields = schema.objectTypes.find((t) => t.name === typeName)?.fields ?? [];
+      // `_type`, so that something is not known of a type that has only an ID: else it would differ from the object itself.
+      unknown.push(...['_type', ...fields.map((f) => f.name).filter((name) => name !== 'id')].map((name) => [...path, name]));
+      return { id: value };
     }
+    if (typeof value !== 'object' || value === null || within.includes(value)) return value;
+    const seen: Record<string, unknown> = { ...value };
+    const { derived = [], references = new Map<string, string>(), links = new Map<string, string>() } = held.get(typeName) ?? {};
+    for (const name of derived) if (seen[name] === undefined) unknown.push([...path, name]);
+    for (const [name, to] of [...references, ...links]) {
+      if (seen[name] !== undefined) seen[name] = see(seen[name], to, [...path, name], [...within, value]);
+    }
+    return seen;
   };
-  for (const [name, value] of Object.entries(values)) look(value, [name], [], name === 'this' ? thisType : undefined);
-  return paths;
+  return {
+    values: Object.fromEntries(Object.entries(values).map(([name, value]) => [name, Object.hasOwn(types, name) ? see(value, types[name]!, [name], []) : value])),
+    unknown,
+  };
 }

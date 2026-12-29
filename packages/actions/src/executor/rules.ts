@@ -28,24 +28,29 @@ export function rulesOfAction(manifest: ActionManifest, schema: ParsedSchema): A
 function makeRules(manifest: ActionManifest, schema: ParsedSchema): ActionRules {
   const declared = schema.actionTypes.find((a) => a.name === manifest.action)?.fields
     .filter((f) => f.directives.some((d) => d.kind === 'param')) ?? [];
+  const isObject = (name: string): boolean => schema.objectTypes.some((o) => o.name === name);
+  let types: Record<string, string> = Object.fromEntries(declared.filter((f) => isObject(f.type.name)).map((f) => [f.name, f.type.name]));
   const shapes = declared.map((field) => [field.name, shapeOfField(schema, field)] as const);
   // `params` holds what the client sent, where an object is its ID.
-  const sent = declared.map((field, i) => [field.name, schema.objectTypes.some((o) => o.name === field.type.name) ? 'Any' : shapes[i]![1]] as const);
+  const sent = declared.map((field, i) => [field.name, isObject(field.type.name) ? 'Any' : shapes[i]![1]] as const);
   let variables: Record<string, RuleShape> = {
     ...Object.fromEntries(shapes), actor: 'Any', now: 'Any', params: { fields: Object.fromEntries(sent) },
   };
 
   const preconditions = manifest.preconditions.map((p, i): Rule => (
-    { id: `${manifest.action}, precondition ${i + 1}`, expression: p.expr, variables }
+    { id: `${manifest.action}, precondition ${i + 1}`, expression: p.expr, variables, types }
   ));
   const conditions = new Map<ActionEffect, Rule>();
   manifest.effects.forEach((effect, i) => {
     if ('condition' in effect && effect.condition) {
-      conditions.set(effect, { id: `${manifest.action}, condition of effect ${i + 1}`, expression: effect.condition, variables });
+      conditions.set(effect, { id: `${manifest.action}, condition of effect ${i + 1}`, expression: effect.condition, variables, types });
     }
     if (effect.type === 'createObject') {
       const name = createdName(effect.objectType);
-      if (!Object.hasOwn(variables, name)) variables = { ...variables, [name]: shapeOfType(schema, effect.objectType) };
+      if (!Object.hasOwn(variables, name)) {
+        variables = { ...variables, [name]: shapeOfType(schema, effect.objectType) };
+        types = { ...types, [name]: effect.objectType };
+      }
     }
   });
   return { preconditions, conditions };

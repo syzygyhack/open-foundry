@@ -7,7 +7,7 @@ import { EngineEventEmitter } from '../events/event-emitter.js';
 import { InMemoryEventBus } from '../events/event-bus.js';
 import { LinkManager } from '../links/link-manager.js';
 import { validateLinkProperties, validateObjectProperties } from '../objects/validation.js';
-import { constraintRules, unknownPaths } from '../rules/index.js';
+import { constraintRules, ruleFacts } from '../rules/index.js';
 
 const ctx: RequestContext = { tenantId: 't', actorId: 'a' };
 const storage = { queryObjects: async () => ({ items: [], hasNextPage: false, totalCount: 0 }) } as unknown as StorageProvider;
@@ -152,17 +152,31 @@ describe('links written by the engine', () => {
   });
 });
 
-describe('what is not known', () => {
-  it('is a link or computed field without a value, at any depth, and not one that is null', () => {
-    const ward = { _type: 'Ward', capacity: 4 };
-    expect(unknownPaths(schema, { patient: { _type: 'Patient', currentWard: ward }, other: { _type: 'Patient', currentWard: null } }))
-      .toEqual([['patient', 'currentWard', 'patients']]);
-    expect(unknownPaths(schema, { this: { came: 1 }, value: 1 }, 'Patient')).toEqual([['this', 'currentWard']]);
+describe('what a rule sees', () => {
+  const types = { patient: 'Patient', other: 'Patient', ward: 'Ward', this: 'Patient', value: 'Ward', wards: 'Ward' };
+
+  it('is not known for a link or computed field without a value, at any depth, unlike one that is null', () => {
+    const ward = { capacity: 4 };
+    expect(ruleFacts(schema, types, { patient: { currentWard: ward }, other: { currentWard: null } }).unknown).toEqual([['patient', 'currentWard', 'patients']]);
+    expect(ruleFacts(schema, types, { this: { came: 1 }, wards: [ward, ward] }).unknown).toEqual([['this', 'currentWard'], ['wards', '0', 'patients'], ['wards', '1', 'patients']]);
+  });
+
+  it('is of a reference the ID, and nothing else is known', () => {
+    const { values, unknown } = ruleFacts(schema, types, { value: 'w1' });
+    expect(values).toEqual({ value: { id: 'w1' } });
+    expect(unknown).toEqual(['_type', 'capacity', 'spare', 'cost', 'code', 'lead', 'patients'].map((name) => ['value', name]));
+  });
+
+  it('goes by the declared types, and leaves the values themselves alone', () => {
+    const [json, patient] = [{ _type: 'Patient', currentWard: 'x' }, { currentWard: 'w1' }];
+    expect(ruleFacts(schema, types, { data: json })).toEqual({ values: { data: json }, unknown: [] });
+    expect(ruleFacts(schema, types, { patient }).values).toEqual({ patient: { currentWard: { id: 'w1' } } });
+    expect(patient).toEqual({ currentWard: 'w1' });
   });
 
   it('ends where objects refer to each other', () => {
-    const patient: Record<string, unknown> = { _type: 'Patient' };
-    patient['currentWard'] = { _type: 'Ward', patients: patient };
-    expect(unknownPaths(schema, { patient })).toEqual([]);
+    const patient: Record<string, unknown> = {};
+    patient['currentWard'] = { patients: patient };
+    expect(ruleFacts(schema, types, { patient }).unknown).toEqual([]);
   });
 });
