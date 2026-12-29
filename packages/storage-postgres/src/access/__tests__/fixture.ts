@@ -8,7 +8,9 @@ import pg from 'pg';
 import { generateLinkTableDDL } from '../../schema/ddl-links.js';
 import { generateObjectTableDDL } from '../../schema/ddl-objects.js';
 import { pgIdent, snakeCase } from '../../schema/type-mapping.js';
-import { generateAccessDDL } from '../index.js';
+import { expect } from 'vitest';
+import type { AccessDatabase, AccessSql, VisibleQuestion } from '../index.js';
+import { countVisible, generateAccessDDL, readPage } from '../index.js';
 
 export function readSchema(source: string): ParsedSchema {
   return parseOdl(source);
@@ -97,6 +99,33 @@ export class Facts {
       [tenant, type, id, relation, user],
     );
   }
+}
+
+/** The IDs on every page and the totals, from both places where a query can start. All must agree. */
+export async function readEveryWay(db: pg.Pool | pg.Client, sql: AccessSql, question: VisibleQuestion): Promise<string[]> {
+  const { type, permission, tenant, user, purpose } = question;
+  const queries = purpose === undefined ? sql : sql.withConsent;
+  const values: unknown[] = purpose === undefined ? [tenant, user] : [tenant, user, purpose];
+  const ask = <R extends object>(text: string, more: unknown[]): Promise<R[]> => (db as pg.Pool).query<R>(text, [...values, ...more]).then(({ rows }) => rows);
+  const answers: string[][] = [];
+  for (const from of ['objects', 'grants'] as const) {
+    const ids: string[] = [];
+    for (let after: unknown[] = []; ;) {
+      const page = await ask<{ _id: string; _place: string }>(queries.page(type, permission, from, after.length > 0), [2, ...after, ...(from === 'objects' ? [1000] : [])]);
+      ids.push(...page.map(({ _id }) => _id));
+      if (page.length < 2) break;
+      after = [page[1]!._place, page[1]!._id];
+    }
+    const [count] = await ask<{ objects: number; found: number }>(queries.count(type, permission, from), [1000]);
+    expect(count!.objects, `the count from the ${from}`).toBe(ids.length);
+    expect(count!.found).toBeGreaterThanOrEqual(ids.length);
+    answers.push(ids);
+  }
+  expect(answers[0], 'the pages from both').toEqual(answers[1]);
+  const every = (await readPage<{ _id: string }>(db as AccessDatabase, sql, question, 1000)).rows;
+  expect(every.map(({ _id }) => _id), 'the page as it is read').toEqual(answers[0]);
+  expect(await countVisible(db as AccessDatabase, sql, question, 1000)).toBe(every.length);
+  return answers[0]!;
 }
 
 // ─── OpenFGA ───

@@ -7,12 +7,13 @@
  * `link`, `reference`, `grant`, `decision` and `optOut` below. Every one names the tenant
  * and the type.
  *
- * Each step of a path is planned on its own (`OFFSET 0`, `MATERIALIZED`), in the
- * order written. As one join of all the tables, four steps took PostgreSQL
- * hundreds of milliseconds to plan, because it tries every order.
+ * Each step of a path is planned on its own (`OFFSET 0`), in the order written. As
+ * one join of all the tables, four steps took PostgreSQL hundreds of milliseconds
+ * to plan, because it tries every order. It also keeps PostgreSQL from reading a
+ * whole table in the order of a page, to compare each row with a few objects.
  */
 
-import type { AccessHop, AccessPath, AccessRules, ObjectType, ParsedSchema } from '@openfoundry/odl';
+import type { AccessPath, AccessRules, ObjectType, ParsedSchema } from '@openfoundry/odl';
 import { AccessRuleError, accessTypeName } from '@openfoundry/odl';
 import { escapeLiteral } from 'pg';
 import { pgIdent, pgType, physicalName, snakeCase } from '../schema/type-mapping.js';
@@ -50,18 +51,42 @@ export interface AccessSqlOptions {
   accessSchema?: string;
 }
 
-export interface AccessSql {
-  /** `SELECT ... AS allowed`. Parameters: tenant, user, object ID. */
+/** Where a query starts: at the objects, in order, or at what the user was granted. Both give the same answer. */
+export type ReadFrom = 'objects' | 'grants';
+
+export interface AccessQueries {
+  /** `SELECT ... AS allowed`. Then: object ID. */
   check(type: string, permission: string): string;
-  /** `SELECT "_id"` of every object that the user may reach. Parameters: tenant, user. */
+  /** `SELECT "_id"` of every object that the user may reach. */
   list(type: string, permission: string): string;
-  /** A condition on a row of the type's own table, under this alias (lower case). Parameters: tenant, user. */
+  /** A condition on a row of the type's own table, under this alias (lower case). */
   condition(type: string, permission: string, alias: string): string;
   /**
-   * The same three, and everyone whom the record is about allows it for the purpose.
-   * Parameters: tenant, user, purpose; for the check, then the object ID.
+   * The oldest rows, each with its exact place in the order as "_place": microseconds
+   * since 1970, which a Date would cut to milliseconds. Then: how many; if `after`, the
+   * place and the ID to go on from; and from the objects, how many of them to look at.
    */
-  readonly withConsent: Pick<AccessSql, 'check' | 'list' | 'condition'>;
+  page(type: string, permission: string, from: ReadFrom, after?: boolean): string;
+  /**
+   * `SELECT "objects", "found"`. Then: when to stop. `found` counts an object again for
+   * each way to reach it; if it is below that number, `objects` is exact.
+   */
+  count(type: string, permission: string, from: ReadFrom): string;
+}
+
+/** Parameters: tenant, user, and what each query adds to them. */
+export interface AccessSql extends AccessQueries {
+  /**
+   * `SELECT "size"`: about how many objects the user can reach, to choose where to
+   * start. It may count one twice, and
+   * does not look whether things are deleted. Then: when to stop.
+   */
+  size(type: string, permission: string): string;
+  /**
+   * The same, and everyone whom the record is about allows it for the purpose.
+   * Parameters: tenant, user, purpose, and what each query adds to them.
+   */
+  readonly withConsent: AccessQueries;
 }
 
 const TENANT = '$1';
@@ -144,6 +169,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     `${alias}."_deleted_at" IS NULL`,
   ];
 
+  /** An end without an ID is open: it is what the query looks for. */
   const link = (alias: string, name: string, objectIs: 'from' | 'to', near: End, far: End): string[] => {
     const [from, to] = objectIs === 'from' ? [near, far] : [far, near];
     return [
@@ -151,21 +177,20 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
       `${alias}."_type" = ${literal(name)}`,
       `${alias}."_deleted_at" IS NULL`,
       `${alias}."_from_type" = ${literal(typeName(from.type))}`,
-      `${alias}."_from_id" = ${from.alias}."_id"`,
       `${alias}."_to_type" = ${literal(typeName(to.type))}`,
-      `${alias}."_to_id" = ${to.alias}."_id"`,
+      ...(from.id === undefined ? [] : [`${alias}."_from_id" = ${from.id}`]),
+      ...(to.id === undefined ? [] : [`${alias}."_to_id" = ${to.id}`]),
     ];
   };
 
-  const reference = (field: string, near: End, far: End): string[] => [
-    `${near.alias}.${pgIdent(snakeCase(field))} = ${far.alias}."_id"`,
+  const reference = (alias: string, field: string, far: string): string[] => [
+    `${alias}.${pgIdent(snakeCase(field))} = ${far}`,
   ];
 
-  const grant = (alias: string, on: End, relations: readonly string[]): string[] => [
+  const grant = (alias: string, type: string, relations: readonly string[]): string[] => [
     `${alias}."tenant_id" = ${TENANT}`,
     `${alias}."user_id" = ${USER}`,
-    `${alias}."object_type" = ${literal(typeName(on.type))}`,
-    `${alias}."object_id" = ${on.alias}."_id"`,
+    `${alias}."object_type" = ${literal(typeName(type))}`,
     `${alias}."relation" IN (${relations.map(literal).join(', ')})`,
   ];
 
@@ -184,14 +209,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
 
   // ── Putting them together ──
 
-  /** One hop: what to read, and on what conditions, between two objects. */
-  const hop = (type: string, { relation, to }: AccessHop, near: string, far: string, linkAlias: string): { link: string[]; conditions: string[] } => {
-    const source = sources.get(`${type}.${relation}`)!;
-    const [from, target]: [End, End] = [{ alias: near, type }, { alias: far, type: to }];
-    return source.kind === 'link'
-      ? { link: [`${table(source.link)} ${linkAlias}`], conditions: link(linkAlias, source.link, source.objectIs, from, target) }
-      : { link: [], conditions: reference(source.field, from, target) };
-  };
+  const read = (what: string, from: string, conditions: readonly string[]): string => `SELECT ${what} FROM ${from} WHERE ${conditions.join(' AND ')}`;
 
   /**
    * From the object outwards: does the path lead to a grant? The aliases made here
@@ -199,29 +217,49 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
    */
   const leadsToGrant = (type: string, { hops, grants }: AccessPath, near: string, depth = 1): string => {
     const [next, ...rest] = hops;
-    if (!next) {
-      return `EXISTS (SELECT 1 FROM ${grantsTable} "_g" WHERE ${grant('"_g"', { alias: near, type }, grants).join(' AND ')} OFFSET 0)`;
-    }
+    if (!next) return `EXISTS (${read('1', `${grantsTable} "_g"`, [...grant('"_g"', type, grants), `"_g"."object_id" = ${near}."_id"`])} OFFSET 0)`;
+    const source = sources.get(`${type}.${next.relation}`)!;
     const far = `"_o${depth}"`;
-    const step = hop(type, next, near, far, `"_l${depth}"`);
-    const conditions = [...step.conditions, ...object(far, next.to), leadsToGrant(next.to, { hops: rest, grants }, far, depth + 1)];
-    return `EXISTS (SELECT 1 FROM ${[...step.link, `${table(typeName(next.to))} ${far}`].join(', ')} WHERE ${conditions.join(' AND ')} OFFSET 0)`;
+    const step = source.kind === 'link'
+      ? link('"_l"', source.link, source.objectIs, { type, id: `${near}."_id"` }, { type: next.to, id: `${far}."_id"` })
+      : reference(near, source.field, `${far}."_id"`);
+    const tables = [...(source.kind === 'link' ? [`${table(source.link)} "_l"`] : []), `${table(typeName(next.to))} ${far}`];
+    const rests = leadsToGrant(next.to, { hops: rest, grants }, far, depth + 1);
+    return `EXISTS (${read('1', tables.join(', '), [...step, ...object(far, next.to), rests])} OFFSET 0)`;
   };
 
-  /** From the grants inwards: named queries, of which the last gives the objects of the first type. */
-  const reachedFromGrants = (type: string, { hops, grants }: AccessPath, name: string): { queries: string[]; last: string } => {
+  /**
+   * From the grants inwards: the IDs that a path leads to, in no order and perhaps more
+   * than once. Each step looks up one object at a time, so that a LIMIT ends it early.
+   * The objects themselves are still to be checked: they may be deleted. With `rough`,
+   * those on the way are not checked either, which is only good for a guess.
+   */
+  const reachedFromGrants = (type: string, { hops, grants }: AccessPath, rough: boolean): string => {
     const types = [type, ...hops.map(({ to }) => to)];
-    const queries: string[] = [];
-    for (let n = hops.length; n >= 0; n--) {
-      const near: End = { alias: '"_o"', type: types[n]! };
-      const step = n === hops.length
-        ? { link: [`${grantsTable} "_g"`], conditions: grant('"_g"', near, grants) }
-        : hop(near.type, hops[n]!, near.alias, '"_far"', '"_l"');
-      const tables = [...(n === hops.length ? [] : [`"${name}_${n + 1}" "_far"`]), ...step.link, `${table(typeName(near.type))} "_o"`];
-      const conditions = [...step.conditions, ...object(near.alias, near.type)];
-      queries.push(`"${name}_${n}" AS MATERIALIZED (SELECT DISTINCT "_o"."_id" FROM ${tables.join(', ')} WHERE ${conditions.join(' AND ')})`);
+    // DISTINCT: someone can hold several of the roles on one object.
+    const steps = [`(${read('DISTINCT "_g"."object_id" AS "id"', `${grantsTable} "_g"`, grant('"_g"', types.at(-1)!, grants))} OFFSET 0) "_s0"`];
+    let checked = rough;
+    /** Whether one object can lead to several others, so that many can lead to it again. */
+    const several = (source: ObjectRelationSource): boolean => source.kind === 'link'
+      && (source.objectIs === 'from' ? ['ONE_TO_MANY', 'MANY_TO_MANY'] : ['MANY_TO_ONE', 'MANY_TO_MANY']).includes(linkTypes.get(source.link)!.cardinality);
+    const found = (): string => `"_s${steps.length - 1}"."id"`;
+    const then = (query: string): void => { steps.push(`LATERAL (${query} OFFSET 0) "_s${steps.length}"`); };
+    for (let n = hops.length - 1; n >= 0; n--) {
+      const [near, far] = [types[n]!, types[n + 1]!];
+      if (!checked) then(read('"_o"."_id" AS "id"', `${table(typeName(far))} "_o"`, [...object('"_o"', far), `"_o"."_id" = ${found()}`]));
+      const source = sources.get(`${near}.${hops[n]!.relation}`)!;
+      if (source.kind === 'link') {
+        const conditions = link('"_l"', source.link, source.objectIs, { type: near, id: undefined }, { type: far, id: found() });
+        then(read(`"_l"."_${source.objectIs}_id" AS "id"`, `${table(source.link)} "_l"`, conditions));
+        checked = rough;
+        // Repeats would multiply with every such step.
+        if (n > 0 && several(source)) steps.splice(0, steps.length, `(SELECT DISTINCT ${found()} AS "id" FROM ${steps.join(', ')} OFFSET 0) "_s0"`);
+      } else {
+        then(read('"_o"."_id" AS "id"', `${table(typeName(near))} "_o"`, [...object('"_o"', near), ...reference('"_o"', source.field, found())]));
+        checked = true;
+      }
     }
-    return { queries, last: `"${name}_0"` };
+    return `SELECT ${found()} FROM ${steps.join(', ')}`;
   };
 
   const pathsOf = (type: string, permission: string): readonly AccessPath[] => {
@@ -231,23 +269,30 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
   };
 
   const permits = (type: string, permission: string, row: string): string => {
-    const reachable = pathsOf(type, permission).map((path) => leadsToGrant(type, path, row));
+    const reachable = pathsOf(type, permission).map((path) => {
+      // Asked once for a query and not for each row: most users hold only some of the roles in a rule.
+      const holdsAny = `(SELECT EXISTS (${read('1', `${grantsTable} "_g"`, grant('"_g"', path.hops.at(-1)?.to ?? type, path.grants))}))`;
+      return `(${holdsAny} AND ${leadsToGrant(type, path, row)})`;
+    });
     return `(${object(row, type).join(' AND ')} AND (${reachable.join(' OR ')}))`;
   };
 
-  /** Whether one person allows it. Never NULL, for any ID or purpose. */
-  const personAllows = (type: string, id: string): string => {
-    const recorded = (more: string): string =>
-      `EXISTS (SELECT 1 FROM ${accessSchema}."consent" "_c" WHERE ${decision('"_c"', type, id).join(' AND ')}${more} OFFSET 0)`;
-    const granted = recorded(` AND "_c"."decision" = 'granted'`);
+  const reached = (type: string, permission: string, rough = false): string =>
+    pathsOf(type, permission).map((path) => `(${reachedFromGrants(type, path, rough)})`).join(' UNION ALL ');
+
+  /**
+   * Whether the person in this row allows it. Never NULL, for any purpose. `held`: a
+   * permission that the user is already known to have on them.
+   */
+  const personAllows = (type: string, row: string, held?: string): string => {
+    const decided = `(${read('"_c"."decision"', `${accessSchema}."consent" "_c"`, decision('"_c"', type, `${row}."_id"`))})`;
     const relation = exemptions.get(type);
-    if (relation === undefined) return granted;
-    const exempt = [
+    const exempt = relation === undefined ? 'FALSE' : [
       `COALESCE(${PURPOSE} = ${escapeLiteral(consent!.exemption!.purpose)}, FALSE)`,
-      `NOT EXISTS (SELECT 1 FROM ${accessSchema}."opt_outs" "_x" WHERE ${optOut('"_x"', type, id).join(' AND ')} OFFSET 0)`,
-      `EXISTS (SELECT 1 FROM ${table(typeName(type))} "_who" WHERE "_who"."_id" = ${id} AND ${permits(type, relation, '"_who"')} OFFSET 0)`,
-    ];
-    return `(${granted} OR (NOT ${recorded('')} AND ${exempt.join(' AND ')}))`;
+      `NOT EXISTS (${read('1', `${accessSchema}."opt_outs" "_x"`, optOut('"_x"', type, `${row}."_id"`))} OFFSET 0)`,
+      ...(relation === held ? [] : [permits(type, relation, row)]),
+    ].join(' AND ');
+    return `CASE COALESCE(${decided}, 'none') WHEN 'granted' THEN TRUE WHEN 'none' THEN (${exempt}) ELSE FALSE END`;
   };
 
   /**
@@ -255,10 +300,10 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
    * decision outlives them, but someone who was never here has decided nothing.
    */
   const namedPersonAllows = (type: string, id: string): string =>
-    `(EXISTS (SELECT 1 FROM ${table(typeName(type))} "_who" WHERE "_who"."_id" = ${id} AND ${stored('"_who"', type).join(' AND ')} OFFSET 0) AND ${personAllows(type, id)})`;
+    `EXISTS (${read('1', `${table(typeName(type))} "_who"`, [`"_who"."_id" = ${id}`, ...stored('"_who"', type), personAllows(type, '"_who"')])} OFFSET 0)`;
 
-  /** Whether everyone whom this row is about allows it. */
-  const everyoneAllows = (type: string, row: string): string => {
+  /** Whether everyone whom this row is about allows it, given that the user has the permission `held` on it. */
+  const everyoneAllows = (type: string, row: string, held?: string): string => {
     typeName(type);
     const subjects = subjectsOf.get(type);
     if (!subjects) throw new Error(`Consent: it is not said whom "${type}" is about`);
@@ -266,7 +311,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     const conditions = [`${PURPOSE}::text IS NOT NULL`];
     for (const subject of subjects) {
       if (subject.kind === 'self') {
-        conditions.push(personAllows(type, `${row}."_id"`));
+        conditions.push(personAllows(type, row, held));
       } else if (subject.kind === 'reference') {
         const id = `${row}.${pgIdent(snakeCase(subject.field))}`;
         const allows = namedPersonAllows(personType(type, subject), id);
@@ -312,11 +357,6 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     return person;
   };
 
-  const rowOf = (alias: string): string => {
-    if (!/^[a-z][a-z0-9_]{0,62}$/.test(alias)) throw new Error(`Not an alias: ${alias}`);
-    return `"${alias}"`;
-  };
-
   // ── Every rule must have something of the right types behind it ──
 
   const refuse = (at: string, message: string): never => {
@@ -350,26 +390,51 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
   }
   for (const type of subjectsOf.keys()) everyoneAllows(type, '"_o"');
 
-  const queries = (objectId: string, condition: AccessSql['condition']): Pick<AccessSql, 'check' | 'condition'> => ({
-    condition,
-    check: (type, permission) =>
-      `SELECT EXISTS (SELECT 1 FROM ${table(typeName(type))} o WHERE o."_id" = ${objectId} AND ${condition(type, permission, 'o')}) AS allowed`,
-  });
-  const list = (type: string, permission: string): string => {
-    const paths = pathsOf(type, permission).map((path, n) => reachedFromGrants(type, path, `_p${n}`));
-    return `WITH ${paths.flatMap(({ queries: steps }) => steps).join(',\n')}\n${paths.map(({ last }) => `SELECT "_id" FROM ${last}`).join(' UNION ')}`;
+  /** `rest`: the first parameter that a query adds. `allows`: what must hold besides the permission. */
+  const queries = (rest: number, allows: (type: string, permission: string, row: string) => string[]): AccessQueries => {
+    const visible = (type: string, permission: string, row: string): string[] => [permits(type, permission, row), ...allows(type, permission, row)];
+    const objects = (type: string): string => `${table(typeName(type))} "o"`;
+    /** The objects behind the grants, each once for every way to reach it. */
+    const granted = (type: string, permission: string): string => `(${reached(type, permission)}) "_r"("id") JOIN ${objects(type)} ON "o"."_id" = "_r"."id"`;
+    return {
+      condition: (type, permission, alias) => {
+        if (!/^[a-z][a-z0-9_]{0,62}$/.test(alias)) throw new Error(`Not an alias: ${alias}`);
+        return `(${visible(type, permission, `"${alias}"`).join(' AND ')})`;
+      },
+      check: (type, permission) => `SELECT EXISTS (${read('1', objects(type), [`"o"."_id" = $${rest}`, ...visible(type, permission, '"o"')])}) AS allowed`,
+      list: (type, permission) => read('DISTINCT "o"."_id"', granted(type, permission), [...object('"o"', type), ...allows(type, permission, '"o"')]),
+      page: (type, permission, from, after = false) => {
+        const place = `(extract(epoch FROM "o"."_created_at") * 1000000)::bigint::text AS "_place"`;
+        const position = after ? [`("o"."_created_at", "o"."_id") > (timestamptz 'epoch' + $${rest + 1}::bigint * interval '1 microsecond', $${rest + 2})`] : [];
+        const order = 'ORDER BY "o"."_created_at", "o"."_id"';
+        if (from === 'objects') {
+          const next = `${read('"o".*', objects(type), [...object('"o"', type), ...position])} ${order} LIMIT $${rest + (after ? 3 : 1)}`;
+          return `${read(`"o".*, ${place}`, `(${next}) "o"`, visible(type, permission, '"o"'))} ${order} LIMIT $${rest}`;
+        }
+        // Everything is found and sorted first; consent is asked in that order until the page is full.
+        const key = read('"o"."_created_at" AS "at", "o"."_id" AS "id"', objects(type), [`"o"."_id" = "_r"."id"`, ...object('"o"', type), ...position]);
+        const row = read(`"o".*, ${place}`, objects(type), [`"o"."_id" = "_f"."id"`, ...object('"o"', type), ...allows(type, permission, '"o"')]);
+        return `WITH "_found" AS MATERIALIZED (SELECT DISTINCT "_k".* FROM (${reached(type, permission)}) "_r"("id"), LATERAL (${key} OFFSET 0) "_k")
+SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", LATERAL (${row} OFFSET 0) "_p" ORDER BY "_f"."at", "_f"."id" LIMIT $${rest}`;
+      },
+      count: (type, permission, from) => {
+        const found = from === 'objects'
+          ? read('"o"."_id"', objects(type), visible(type, permission, '"o"'))
+          : read('"o"."_id"', granted(type, permission), [...object('"o"', type), ...allows(type, permission, '"o"')]);
+        return `SELECT count(DISTINCT "_id")::int AS "objects", count(*)::int AS "found" FROM (${found} LIMIT $${rest}) "_n"`;
+      },
+    };
   };
+
   return {
-    ...queries('$3', (type, permission, alias) => permits(type, permission, rowOf(alias))),
-    list,
-    withConsent: {
-      ...queries('$4', (type, permission, alias) => `(${permits(type, permission, rowOf(alias))} AND ${everyoneAllows(type, rowOf(alias))})`),
-      list: (type, permission) =>
-        `SELECT o."_id" FROM ${table(typeName(type))} o WHERE o."_id" IN (${list(type, permission)}) AND ${[...object('o', type), everyoneAllows(type, 'o')].join(' AND ')}`,
-    },
+    ...queries(3, () => []),
+    size: (type, permission) => `SELECT count(*)::int AS "size" FROM (SELECT 1 FROM (${reached(type, permission, true)}) "_r" LIMIT $3) "_n"`,
+    withConsent: queries(4, (type, permission, row) => [everyoneAllows(type, row, permission)]),
   };
 }
 
+export { countVisible, readPage } from './lists.js';
+export type { AccessDatabase, Place, VisiblePage, VisibleQuestion } from './lists.js';
 export { accessLockFor, withAccessLock } from './lock.js';
 export type { AccessChange, AccessLockMode, AccessTransactionOptions } from './lock.js';
 
@@ -386,8 +451,9 @@ function holdsOne(type: ObjectType, name: string, target: string): boolean {
 }
 
 interface End {
-  alias: string;
   type: string;
+  /** The expression that gives its ID. */
+  id: string | undefined;
 }
 
 /** Names from the rules and the schema only. Values are always parameters. */

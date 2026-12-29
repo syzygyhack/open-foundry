@@ -15,7 +15,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAccessSql } from '../index.js';
 import type { ObjectRelationSource } from '../index.js';
-import { Facts, OpenFga, readSchema } from './fixture.js';
+import { Facts, OpenFga, readEveryWay, readSchema } from './fixture.js';
 import type { Tuple } from './fixture.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
@@ -178,6 +178,7 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
               `SELECT "${alias}"."_id" FROM ${facts.table(name)} "${alias}" WHERE ${sql.condition(type, permission, alias)} ORDER BY 1`, ['t1', user],
             );
             expect(filtered.rows.map((row) => row._id), `our condition, ${where}`).toEqual(allowed);
+            expect((await readEveryWay(db, sql, { type, permission, tenant: 't1', user })).sort(), `our pages, ${where}`).toEqual(allowed);
             for (const id of allowed) yes.add(`${type}.${permission} ${user} ${id}`);
             total += ids[name]!.length;
           }
@@ -350,7 +351,9 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
     try {
       const sql = createAccessSql({ rules: parseAccessRules(ONE_WAY.rules), schema, sources: ONE_WAY.sources, dataSchema: facts.name, accessSchema: facts.accessName });
       // A millisecond or two. As one join it took a hundred times as long.
-      for (const [query, values] of [[sql.check('leaf', 'viewer'), ['t1', 'ann', 'x']], [sql.list('leaf', 'viewer'), ['t1', 'ann']]] as const) {
+      for (const [query, values] of [[sql.check('leaf', 'viewer'), ['t1', 'ann', 'x']], [sql.list('leaf', 'viewer'), ['t1', 'ann']],
+        [sql.page('leaf', 'viewer', 'objects'), ['t1', 'ann', 50, 1000]], [sql.page('leaf', 'viewer', 'grants'), ['t1', 'ann', 50]],
+        [sql.count('leaf', 'viewer', 'grants'), ['t1', 'ann', 1000]], [sql.size('leaf', 'viewer'), ['t1', 'ann', 1000]]] as const) {
         const times: number[] = [];
         for (let n = 0; n < 5; n++) {
           const { rows } = await db.query<{ 'QUERY PLAN': [{ 'Planning Time': number }] }>(`EXPLAIN (SUMMARY, FORMAT JSON) ${query}`, [...values]);

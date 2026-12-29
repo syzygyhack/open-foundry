@@ -8,7 +8,7 @@
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AccessSql } from '../index.js';
-import { Facts } from './fixture.js';
+import { Facts, readEveryWay } from './fixture.js';
 import { CARE, accessSql, consent, schema } from './hospital.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
@@ -47,6 +47,8 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect(list, 'the list, each once').toEqual([...new Set(list)]);
     expect([...condition].sort(), 'the condition and the list').toEqual([...list].sort());
     expect(list.includes(id), 'the list and the check').toBe(check);
+    const pages = await readEveryWay(db, sqlFor(facts), { type, permission, tenant, user, ...(withConsent ? { purpose } : {}) });
+    expect([...pages].sort(), 'the pages and the list').toEqual([...list].sort());
     return check;
   }
 
@@ -128,6 +130,22 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     }],
   ])('%s: %s', async (_what, expected, question, setup) => {
     expect(await ask(setup, question, false)).toBe(expected);
+  });
+
+  /** A report about a patient on ann's ward: two links, with the patient between them. */
+  const report = (patient: Change): Setup => async (f) => {
+    await ward({ patient })(f);
+    await f.object('Report', 'r');
+    await f.link('ReportAbout', 'r', 'p');
+  };
+  it.each<[string, boolean, Change]>([
+    ['is there', true, {}],
+    ['is deleted', false, deleted],
+    ['is in another tenant', false, t2],
+    ['is stored as another type', false, { storedAs: 'Pump' }],
+    ['does not exist', false, null],
+  ])('through two links, when the one between %s: %s', async (_what, expected, patient) => {
+    expect(await ask(report(patient), { type: 'report', table: 'Report', id: 'r', permission: 'reader' }, false)).toBe(expected);
   });
 
   it('keeps tenants with the same IDs apart', async () => {
@@ -286,6 +304,28 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect(await ask(all(here('granted'), inTenant2('refused')), { ...record(type), tenant: 't2' }, true)).toBe(false);
     expect(await ask(all(here('refused'), inTenant2('granted')), record(type), true)).toBe(false);
     expect(await ask(all(here('refused'), inTenant2('granted')), { ...record(type), tenant: 't2' }, true)).toBe(true);
+  });
+
+  // The permission is itself the relation of the exemption, so it is not asked twice.
+  const CARER = { ...PATIENT, permission: 'carer' };
+  it.each<[string, boolean, Question, Setup]>([
+    ['nothing is recorded', true, CARER, person(carer())],
+    ['the person granted it', true, CARER, person(carer(), decide('granted'))],
+    ['the person refused', false, CARER, person(carer(), decide('refused'))],
+    ['an older record could not be placed', false, CARER, person(carer(), decide('unplaced'))],
+    ['the person opted out', false, CARER, person(carer(), optOut())],
+    ['another purpose', false, { ...CARER, purpose: 'RESEARCH' }, person(carer())],
+    ['the user is no carer', false, CARER, person()],
+    ['the person is deleted', false, CARER, async (f) => { await f.object('Patient', 'p', deleted); await f.grant('Patient', 'p', 'carer', 'ann'); }],
+  ])('for a carer who asks as one, %s: %s', async (_what, expected, question, setup) => {
+    expect(await ask(setup, question, true)).toBe(expected);
+  });
+
+  it('looks at the person and not at the record when both have the relation of the exemption', async () => {
+    const viewer = (f: Facts): AccessSql => accessSql(f, { consent: { ...consent, exemption: { purpose: CARE, relations: { patient: 'viewer' } } } });
+    const undecided = all(people({ p: 'none' }), about('Report', ['p']));
+    expect(await ask(undecided, record('Report'), true, viewer)).toBe(false);
+    expect(await ask(all(undecided, (f) => f.grant('Patient', 'p', 'clinician', 'ann')), record('Report'), true, viewer)).toBe(true);
   });
 
   it('has no exemption when it is switched off', async () => {

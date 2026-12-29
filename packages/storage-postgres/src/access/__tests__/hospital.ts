@@ -47,7 +47,9 @@ export const rules = parseAccessRules(`
       define viewer: [user]
   type report
     relations
+      define about: [patient]
       define viewer: [user]
+      define reader: viewer from about
   type notice
     relations
       define viewer: [user]`);
@@ -55,6 +57,7 @@ export const rules = parseAccessRules(`
 export const sources: AccessSqlOptions['sources'] = {
   'patient.admitted_to': { kind: 'link', link: 'AdmittedTo', objectIs: 'from' },
   'bed.in_ward': { kind: 'reference', field: 'ward' },
+  'report.about': { kind: 'link', link: 'ReportAbout', objectIs: 'from' },
   'pump.at_bed': { kind: 'link', link: 'PumpAtBed', objectIs: 'from' },
 };
 
