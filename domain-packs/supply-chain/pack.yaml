@@ -30,3 +30,6 @@ connectors:
 
 permissions:
   - permissions/supply-chain-roles.fga
+
+fieldPermissions:
+  - permissions/field-permissions.yaml

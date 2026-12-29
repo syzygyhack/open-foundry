@@ -4,7 +4,6 @@
 
 export type {
   PermissionLevel,
-  FieldPermissionRule,
   FieldPermissionConfig,
   RedactionResult,
   FieldCacheKey,

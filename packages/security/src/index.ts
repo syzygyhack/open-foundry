@@ -20,7 +20,6 @@ export { CIS2_ROLE_MAPPINGS, resolveRoles, resolveGroups } from "./auth/index.js
 // Authorization — ReBAC via OpenFGA (Section 7.1)
 export type {
   PermissionLevel,
-  FieldPermissionRule,
   FieldPermissionConfig,
   RedactionResult,
   FieldCacheKey,

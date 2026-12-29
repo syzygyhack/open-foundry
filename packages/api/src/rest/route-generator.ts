@@ -48,6 +48,11 @@ function isPrimaryField(field: FieldDefinition): boolean {
   return field.directives.some(d => d.kind === 'primary');
 }
 
+/** Follows links or counts them. No part of the object: what it leads to is checked by itself. */
+function isVirtualField(field: FieldDefinition): boolean {
+  return field.directives.some(d => d.kind === 'link' || d.kind === 'computed');
+}
+
 /**
  * Recursively collect field names referenced in an SPI FilterExpression.
  * Used to enforce field-level authorization on filter predicates.
@@ -83,7 +88,7 @@ function objectToRest(obj: OntologyObject, objectType: ObjectType): Record<strin
   for (const field of objectType.fields) {
     if (isPrimaryField(field)) {
       result[field.name] = obj[`_${field.name}`] ?? obj[field.name];
-    } else {
+    } else if (!isVirtualField(field)) {
       result[field.name] = obj[field.name];
     }
   }
@@ -456,7 +461,7 @@ function generateGetByIdRoute(
         if (await consentGateFor(obj, deps)?.isRestricted(result, user.id, requestContext.tenantId)) {
           restObj._consentRestricted = true;
           for (const field of obj.fields) {
-            if (!isPrimaryField(field)) {
+            if (!isPrimaryField(field) && !isVirtualField(field)) {
               restObj[field.name] = null;
             }
           }

@@ -249,11 +249,11 @@ export class AuthorizationService {
       return cached;
     }
 
-    // Compute visible fields: union of all fields from matching relations + alwaysVisible
+    // Compute visible fields: those of every role of the caller, and those that are always visible
     const visible = new Set<string>(config.alwaysVisible);
 
     for (const role of roles) {
-      const fields = config.fieldsByRelation[role];
+      const fields = Object.hasOwn(config.fieldsByRole, role) ? config.fieldsByRole[role] : undefined;
       if (fields) {
         for (const field of fields) {
           visible.add(field);
@@ -338,8 +338,7 @@ export class AuthorizationService {
   }
 
   private buildFieldCacheKey(userId: string, roles: string[], objectType: string): string {
-    const sortedRoles = [...roles].sort().join(",");
-    return `${userId}|${sortedRoles}|${objectType}`;
+    return JSON.stringify([userId, objectType, ...[...roles].sort()]);
   }
 
   private wrapError(code: string, error: unknown): AuthorizationError {

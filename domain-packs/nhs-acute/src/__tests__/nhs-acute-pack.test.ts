@@ -605,7 +605,7 @@ describe('NHS Acute Domain Pack — field permissions', () => {
   interface FieldPermEntry {
     objectType: string;
     alwaysVisible?: string[];
-    fieldsByRelation?: Record<string, string[]>;
+    fieldsByRole?: Record<string, string[]>;
   }
 
   function loadFieldPermissions(): FieldPermEntry[] {
@@ -615,16 +615,21 @@ describe('NHS Acute Domain Pack — field permissions', () => {
 
   it('Patient relations use the platform role nurse_in_charge, not the dead "nurse" key', () => {
     // Runtime role mapping (CIS2 / realm) emits `nurse_in_charge`; redaction
-    // matches relation keys exactly, so a `nurse` key would never fire.
+    // matches the names of roles exactly, so a `nurse` key would never fire.
     const patient = loadFieldPermissions().find(e => e.objectType === 'Patient')!;
-    const relations = Object.keys(patient.fieldsByRelation ?? {});
+    const relations = Object.keys(patient.fieldsByRole ?? {});
     expect(relations).toContain('nurse_in_charge');
     expect(relations).not.toContain('nurse');
   });
 
+  it('the presenting complaint is for clinicians and nurses in charge', () => {
+    const { fieldsByRole = {} } = loadFieldPermissions().find(e => e.objectType === 'Patient')!;
+    expect(Object.keys(fieldsByRole).filter((role) => fieldsByRole[role]!.includes('presentingComplaint'))).toEqual(['clinician', 'nurse_in_charge']);
+  });
+
   it('structured-name fields (family/given) are visible to every relation that sees name', () => {
     const patient = loadFieldPermissions().find(e => e.objectType === 'Patient')!;
-    for (const [relation, fields] of Object.entries(patient.fieldsByRelation ?? {})) {
+    for (const [relation, fields] of Object.entries(patient.fieldsByRole ?? {})) {
       if (fields.includes('name')) {
         expect(fields, `relation ${relation} should expose family`).toContain('family');
         expect(fields, `relation ${relation} should expose given`).toContain('given');

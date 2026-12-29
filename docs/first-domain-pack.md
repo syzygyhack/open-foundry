@@ -108,9 +108,8 @@ type Member @objectType {
 }
 ```
 
-`@sensitive` marks a field as one that should not be handed out freely. It is a
-declaration of intent and **does not redact on its own** — redaction engages for
-a type only once you add a field-permissions file, which we do in step 4.
+`@sensitive` marks a field as one that not everybody may see. The pack does not load
+until a field-permissions file says who does, which we write in step 4.
 
 Relationships are their own type, so they can carry properties.
 `schema/links.odl`:
@@ -279,20 +278,25 @@ is a separate file, `permissions/field-permissions.yaml`, listed under
 ```yaml
 - objectType: Member
   alwaysVisible:
-    - id
     - memberNumber
     - name
-  fieldsByRelation:
+  fieldsByRole:
     librarian:
       - email
     admin:
       - email
 ```
 
-This is the part that catches people: **marking a field `@sensitive` protects
-nothing by itself.** Redaction only engages for object types that appear in this
-file. Once a type does appear, the rule inverts — every stored field is hidden
-unless it is in `alwaysVisible` or granted to one of the caller's roles.
+The roles are those that a user's login gives, and the names have to be the same. They
+are not relations of the `.fga` file: a member who is made `viewer` there sees the
+object, but no `email` without one of these roles.
+
+A type that is not in this file shows all its fields to whoever sees the object. Once it
+is there, every stored field has to be named, under roles, under `alwaysVisible`, or
+under `hidden` for those that nobody sees; the ID is always visible and not listed. So a
+field that you add later is neither shown nor hidden by oversight. A type with a
+`@sensitive` field has to be in the file, and that field cannot be under
+`alwaysVisible`.
 
 Virtual `@link` fields such as `books` are not stored object fields and do not
 belong in this file. Link traversal independently checks whether the caller can
@@ -416,8 +420,9 @@ the bus.
    every `can_<verb>`, or reads break and production will not boot.
 2. **Seeds default to the `system` tenant.** Set `SEED_TENANT` or your data is
    there but invisible.
-3. **`@sensitive` alone redacts nothing.** A type is only redacted once it
-   appears in `permissions/field-permissions.yaml`.
+3. **Roles come from the login.** Field permissions match the names of its roles
+   exactly; `nurse` is not `nurse_in_charge`, and a wrong name hides the fields.
 4. **Development mode enforces nothing.** A passing action in dev proves the
    pipeline ran, not that your permissions are correct — the synthetic dev user
-   holds every role, so it sees every field.
+   may do everything. It has only the roles of the platform and the shipped packs, so
+   fields that need another role, such as `librarian`, are hidden from it.

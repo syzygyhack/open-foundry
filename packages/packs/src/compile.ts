@@ -50,7 +50,7 @@ interface ActionYaml {
   effects?: { type: string; linkType?: string; objectType?: string }[];
 }
 
-type FieldPermissionsYaml = Partial<FieldPermissions> & { objectType: string };
+type FieldPermissionsYaml = Partial<FieldPermissions> & { objectType: string; hidden?: string[] };
 
 /** A definition, and where it is. */
 interface Owned extends Definition {
@@ -94,7 +94,7 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
       `${[...HEADER, ...f.content.flatMap(writeRuleType).map((l) => l.text)].join('\n')}\n`
     ))),
     fieldPermissions: packs.flatMap((pack) => pack.fieldPermissions.flatMap((f) => (
-      f.content.value.map(({ objectType, alwaysVisible = [], fieldsByRelation = {} }) => ({ objectType, alwaysVisible, fieldsByRelation }))
+      f.content.value.map(({ objectType, alwaysVisible = [], fieldsByRole = {} }) => ({ objectType, alwaysVisible: ['id', ...alwaysVisible], fieldsByRole }))
     ))),
     seeds: packs.flatMap((pack) => pack.seeds.map(({ content: { value: { objects = [], links = [] } } }) => (
       { packName: pack.yaml.value.name, objects, links }
@@ -335,11 +335,12 @@ function storedFields(schema: ParsedSchema, typeName: string): Set<string> {
   return new Set(type?.fields.filter((f) => !f.directives.some((d) => ['primary', 'link', 'computed'].includes(d.kind))).map((f) => f.name));
 }
 
+/** Every stored field has to be named, so that none is shown, or hidden, because nobody thought of it. */
 function checkFieldPermissions(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, schema: ParsedSchema, problems: Problem[]): void {
   const seen = new Set<string>();
   for (const pack of packs) {
     for (const { file, content: { value, lineOf } } of pack.fieldPermissions) {
-      value.forEach(({ objectType, alwaysVisible = [], fieldsByRelation = {} }, i) => {
+      value.forEach(({ objectType, alwaysVisible = [], fieldsByRole = {}, hidden = [] }, i) => {
         const line = lineOf([i, 'objectType']);
         const owner = owners.get(objectType);
         if (!owner || !['object type', 'link type'].includes(owner.kind) || owner.pack !== pack) {
@@ -348,15 +349,53 @@ function checkFieldPermissions(packs: readonly Pack[], owners: ReadonlyMap<strin
         }
         if (seen.has(objectType)) report(problems, file, line, `There are field permissions for "${objectType}" twice.`);
         seen.add(objectType);
+
         const known = storedFields(schema, objectType);
-        const check = (fields: readonly string[], path: (string | number)[], ...also: string[]): void => fields.forEach((field, at) => {
-          if (!known.has(field) && !also.includes(field)) report(problems, file, lineOf([...path, at]), `"${objectType}" has no stored field "${field}".`);
+        let misspelt = false;
+        if (known.size === 0) {
+          report(problems, file, line, `"${objectType}" has no stored fields, so there is nothing to say about it.`);
+          return;
+        }
+        const sensitive = sensitiveFields(schema, objectType);
+        /** Where each field was named first. A field can be under several roles, but not in two places. */
+        const named = new Map<string, string>();
+        const check = (fields: readonly string[], place: string, path: (string | number)[]): void => fields.forEach((field, at) => {
+          const say = (message: string): void => report(problems, file, lineOf([...path, at]), message);
+          const other = named.get(field);
+          if (field === 'id') say('"id" is always visible, so it is not listed.');
+          else if (!known.has(field)) {
+            misspelt = true;
+            say(`"${objectType}" has no stored field "${field}".`);
+          } else if (other !== undefined && other !== place) say(`"${field}" is under ${other} and under ${place}; it can only be in one place.`);
+          else if (place === '"alwaysVisible"' && sensitive.includes(field)) say(`"${field}" is @sensitive, so it cannot be visible to everybody.`);
+          if (other === undefined) named.set(field, place);
         });
-        check(alwaysVisible, [i, 'alwaysVisible'], 'id');
-        for (const [relation, fields] of Object.entries(fieldsByRelation)) check(fields, [i, 'fieldsByRelation', relation]);
+        check(alwaysVisible, '"alwaysVisible"', [i, 'alwaysVisible']);
+        for (const [role, fields] of Object.entries(fieldsByRole)) {
+          if (role in {}) report(problems, file, lineOf([i, 'fieldsByRole', role], true), `"${role}" is a name that JavaScript gives every object, so no role can have it.`);
+          check(fields, 'a role', [i, 'fieldsByRole', role]);
+        }
+        check(hidden, '"hidden"', [i, 'hidden']);
+
+        // A misspelt name has been reported, and is most likely the one that is missing.
+        const missing = [...known].filter((field) => !named.has(field));
+        if (missing.length > 0 && !misspelt) {
+          report(problems, file, line, `${missing.map((f) => `"${f}"`).join(', ')} of "${objectType}" is not named: say who sees it under "fieldsByRole", or put it under "alwaysVisible" or "hidden".`);
+        }
       });
     }
   }
+  for (const { name, file, fields } of owners.values()) {
+    if (seen.has(name)) continue;
+    for (const field of sensitiveFields(schema, name)) {
+      report(problems, file, fields.get(field), `"${name}.${field}" is @sensitive, so the pack needs field permissions for "${name}" that say who sees it.`);
+    }
+  }
+}
+
+function sensitiveFields(schema: ParsedSchema, typeName: string): string[] {
+  const type = [...schema.objectTypes, ...schema.linkTypes].find((t) => t.name === typeName);
+  return (type?.fields ?? []).filter((f) => f.directives.some((d) => d.kind === 'sensitive')).map((f) => f.name);
 }
 
 function checkSeeds(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, schema: ParsedSchema, problems: Problem[]): void {

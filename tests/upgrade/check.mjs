@@ -43,6 +43,29 @@ async function samePermissions() {
   assert.deepEqual({ ...model, id: '' }, { ...saved.model, id: '' }, 'the permission rules are the same');
 }
 
+/**
+ * What v0.4.5 showed, with what v0.5 shows otherwise on purpose: clinicians and nurses in
+ * charge see the presenting complaint, and fields that follow links are not in the answers
+ * of REST, where they were always null and called redacted.
+ */
+function expected() {
+  const seen = read('seen');
+  if (released) return seen;
+  const complaints = Object.fromEntries(sql(`SELECT _id, coalesce(presenting_complaint, '') FROM public.patient`).split('\n').map((line) => line.split('|')));
+  const links = ['currentWard', 'currentBed', 'admissions', 'consultant'];
+  for (const [name, { patients }] of Object.entries(seen)) {
+    const treats = USERS[name].roles.some((role) => ['clinician', 'nurse_in_charge'].includes(role));
+    for (const patient of [...patients.items, ...Object.values(patients.reads).map((r) => r.data)]) {
+      if (!patient?._redactedFields) continue;
+      const withheld = patient._redactedFields.filter((field) => !links.includes(field) && !(treats && field === 'presentingComplaint'));
+      patient._redactedFields = withheld.length > 0 ? withheld : null;
+      for (const field of links) delete patient[field];
+      if (treats) patient.presentingComplaint = complaints[patient.id] || null;
+    }
+  }
+  return seen;
+}
+
 const scratch = mkdtempSync(join(tmpdir(), 'of-upgrade-'));
 down();
 try {
@@ -56,7 +79,7 @@ try {
   await startGateway({ OPENFGA_STORE_ID: openfgaStore });
   assert.deepEqual(ours(contents()), ours(restored), 'starting the gateway changes no record');
   await samePermissions();
-  assert.deepEqual(await observe(), read('seen'), 'every user sees what they saw');
+  assert.deepEqual(await observe(), expected(), 'every user sees what they saw, but for the intended changes');
 
   // It is a working system, not only a readable one.
   const { clinicianA } = USERS;
@@ -79,7 +102,7 @@ try {
   deployScript('restore.sh', join(scratch, 'backup.sql'));
   await gatewayReady();
   assert.deepEqual(ours(contents()), ours(before), 'a backup restores every record');
-  console.log('Restored, unchanged for every user, and working.');
+  console.log('Restored, unchanged for every user but for the intended changes, and working.');
 } finally {
   if (!process.env.KEEP) down();
   rmSync(scratch, { recursive: true });

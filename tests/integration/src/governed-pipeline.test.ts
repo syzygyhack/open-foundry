@@ -97,9 +97,11 @@ describeWithDocker('governed pipeline (live stack)', () => {
     );
     expect(single.data['id']).toBe(patientId);
     expect(single.data['nhsNumber']).toBe(nhsNumber);
-    // Field-level redaction machinery is active on responses.
-    expect(single.data).toHaveProperty('_redactedFields');
-    expect(Array.isArray(single.data['_redactedFields'])).toBe(true);
+    // This user has the roles that see every field of a patient, so nothing is withheld.
+    // Fields that follow links are no part of the answer, and are not called withheld.
+    expect(single.data['presentingComplaint']).toBe('chest pain');
+    expect(single.data['_redactedFields']).toBeNull();
+    expect(single.data).not.toHaveProperty('currentWard');
   });
 
   it('lists the patient over REST with pagination metadata', async () => {

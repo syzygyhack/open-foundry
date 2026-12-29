@@ -39,7 +39,7 @@ describe('compiling packs', () => {
     expect(schema.objectTypes.map((t) => t.name)).toEqual(['Branch', 'Book', 'Member']);
     expect(manifests.get('Lend')?.effects).toHaveLength(2);
     expect(permissionRules).toEqual([BRANCHES['permissions/branches.fga'], LIBRARY['permissions/library.fga']]);
-    expect(fieldPermissions).toEqual([{ objectType: 'Member', alwaysVisible: ['id', 'name'], fieldsByRelation: { librarian: ['email'] } }]);
+    expect(fieldPermissions).toEqual([{ objectType: 'Member', alwaysVisible: ['id', 'name'], fieldsByRole: { librarian: ['email'] } }]);
     expect(seeds).toEqual([{ packName: 'library', objects: expect.any(Array), links: [{ type: 'BorrowedBy', from: 'dune', to: 'ada' }] }]);
     expect(rules.map((r) => r.expression)).toEqual(['size(this.title) > 0', "book.status == 'IN'"]);
   });
@@ -92,13 +92,13 @@ describe('compiling packs', () => {
     ['a count from the wrong end', inLibrary(odl, 'email: String', 'email: String\n  n: Int @computed(fn: "countLinks", args: { type: "BorrowedBy", direction: OUTBOUND })'), `library/${odl}`, 15, /"Member.n".*INBOUND/],
     ['a count of links from a type to itself, without a direction', { library: changed(changed(LIBRARY, odl, 'type Lend', 'type FriendOf @linkType(from: "Member", to: "Member", cardinality: MANY_TO_MANY) {\n  id: ID! @primary\n}\ntype Lend'), odl, 'email: String', 'email: String\n  n: Int @computed(fn: "countLinks", args: { type: "FriendOf" })') }, `library/${odl}`, 15, /"Member.n".*"direction"/],
     ['a default that the enum does not have', inLibrary(odl, 'status: BookStatus!', 'status: BookStatus! @default(value: LOST)'), `library/${odl}`, 8, /"Book.status".*LOST.*IN, OUT/],
-    ['a default for an object', inLibrary(odl, 'email: String', 'email: String\n  friend: Member @default(value: ADA)'), `library/${odl}`, 15, /"Member.friend" cannot have a default/],
-    ['a role with no name', inLibrary('permissions/fields.yaml', 'librarian:', '"":'), 'library/permissions/fields.yaml', 4, /must not be empty/],
+    ['a default for an object', inLibrary(odl, 'status: BookStatus!', 'status: BookStatus!\n  friend: Member @default(value: ADA)'), `library/${odl}`, 9, /"Book.friend" cannot have a default/],
+    ['a role with no name', inLibrary('permissions/fields.yaml', 'librarian:', '"":'), 'library/permissions/fields.yaml', 4, /must be the name of a role/],
     ['a user declared twice in one file', inLibrary('permissions/library.fga', 'type user\n', 'type user\ntype user\n'), 'library/permissions/library.fga', 5, /"user" is declared twice/],
     ['a folder listed as a file', { library: { ...without(LIBRARY, 'actions/lend.yaml'), 'actions/lend.yaml/x.txt': '' } }, 'library/pack.yaml', 8, /"actions\/lend\.yaml" is not a file/],
     ['field permissions for no type', inLibrary('permissions/fields.yaml', 'Member', 'Membre'), 'library/permissions/fields.yaml', 1, /no type "Membre"/],
     ['field permissions for no field', inLibrary('permissions/fields.yaml', '[email]', '[e-mail]'), 'library/permissions/fields.yaml', 4, /"Member" has no stored field "e-mail"/],
-    ['field permissions given twice', inLibrary('permissions/fields.yaml', '- objectType', '- objectType: Member\n- objectType'), 'library/permissions/fields.yaml', 2, /"Member" twice/],
+    ['field permissions given twice', inLibrary('permissions/fields.yaml', '- objectType', '- objectType: Member\n  hidden: [name, email]\n- objectType'), 'library/permissions/fields.yaml', 3, /"Member" twice/],
     ['a seed of no type', inLibrary('seeds/books.yaml', 'type: Member', 'type: Membre'), 'library/seeds/books.yaml', 5, /no object type "Membre"/],
     ['a seed with no such field', inLibrary('seeds/books.yaml', 'title: Dune', 'titel: Dune'), 'library/seeds/books.yaml', 4, /"Book" has no stored field "titel"/],
     ['two seeds with one ref', inLibrary('seeds/books.yaml', 'ref: ada', 'ref: dune'), 'library/seeds/books.yaml', 6, /"dune" twice/],
@@ -136,7 +136,7 @@ describe('compiling packs', () => {
     });
 
     it('for who sees its fields', () => {
-      expect(only(adding('fieldPermissions', 'permissions/fields.yaml', '- objectType: Book\n  alwaysVisible: [id]\n')))
+      expect(only(adding('fieldPermissions', 'permissions/fields.yaml', '- objectType: Book\n  alwaysVisible: [title, status]\n')))
         .toMatch(/^branches\/permissions\/fields\.yaml:1 This pack has no type "Book"/);
     });
 
@@ -196,6 +196,72 @@ describe('compiling packs', () => {
     const files = changed(changed(LIBRARY, odl, 'type Lend', 'type FriendOf @linkType(from: "Member", to: "Member", cardinality: MANY_TO_MANY) {\n  id: ID! @primary\n}\ntype Lend'), odl, '  email: String',
       '  email: String\n  loans: Int @computed(fn: "countLinks", args: { type: "BorrowedBy" })\n  liked: Int @computed(fn: "countLinks", args: { type: "FriendOf", direction: INBOUND })');
     expect(load({ library: files }).packs).toHaveLength(1);
+  });
+
+  describe('who sees which fields', () => {
+    const at = 'permissions/fields.yaml';
+    const fields = (text: string, library = LIBRARY) => problemsOf(() => load({ library: { ...library, [at]: text } }))
+      .map((p) => `${p.file}:${p.line} ${p.message}`);
+    const sensitive = changed(LIBRARY, odl, 'email: String', 'email: String @sensitive');
+
+    it.each([
+      ['a field that is not named', '- objectType: Member\n  alwaysVisible: [name]\n', 1, /"email" of "Member" is not named.*fieldsByRole.*alwaysVisible.*hidden/],
+      ['the ID', '- objectType: Member\n  alwaysVisible: [id, name, email]\n', 2, /"id" is always visible/],
+      ['the ID as hidden', '- objectType: Member\n  alwaysVisible: [name, email]\n  hidden:\n    - id\n', 4, /"id" is always visible/],
+      ['a field for everybody and for a role', '- objectType: Member\n  alwaysVisible: [name, email]\n  fieldsByRole:\n    librarian: [email]\n', 4, /"email" is under "alwaysVisible" and under a role/],
+      ['a field for a role and for nobody', '- objectType: Member\n  alwaysVisible: [name]\n  fieldsByRole:\n    librarian: [email]\n  hidden: [email]\n', 5, /"email" is under a role and under "hidden"/],
+      ['a field for everybody and for nobody', '- objectType: Member\n  alwaysVisible: [name, email]\n  hidden: [email]\n', 3, /"email" is under "alwaysVisible" and under "hidden"/],
+      ['a hidden field that does not exist', '- objectType: Member\n  alwaysVisible: [name, email]\n  hidden: [phone]\n', 3, /no stored field "phone"/],
+      ['a field that leads to an object', '- objectType: Book\n  alwaysVisible: [title, status, borrower]\n', 2, /no stored field "borrower"/],
+      ['the old key', '- objectType: Member\n  alwaysVisible: [name]\n  fieldsByRelation:\n    librarian: [email]\n', 3, /fieldsByRelation" is not known here/],
+      ['a role that sees nothing', '- objectType: Member\n  alwaysVisible: [name, email]\n  fieldsByRole:\n    librarian: []\n', 4, /librarian/],
+    ])('may not name %s', (_what, text, line, message) => {
+      const problems = fields(text);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(new RegExp(`^library/${at}:${line} `));
+      expect(problems[0]).toMatch(message);
+    });
+
+    it.each([
+      ['a role that YAML reads as a number', '    01: [email]\n', 4, /in quotes/],
+      ['a role that YAML reads as nothing', '    null: [email]\n', 4, /in quotes/],
+      ['a role of spaces', '    "  ": [email]\n', 4, /name of a role/],
+      ['a role with a control character', '    "a\\tb": [email]\n', 4, /name of a role/],
+      ['two roles as one key', '    [librarian, admin]: [email]\n', 4, /key.*text/],
+      ['a group as a key', '    {a: 1}: [email]\n', 4, /key.*text/],
+      ['a role that every JavaScript object has', '    __proto__: [email]\n', 4, /"__proto__" is a name that JavaScript/],
+      ['another such role', '    constructor: [email]\n', 4, /"constructor" is a name that JavaScript/],
+      ['no role at all', '    {}\n', 3, /./],
+    ])('may not have %s', (_what, roles, line, message) => {
+      const problems = fields(`- objectType: Member\n  alwaysVisible: [name]\n  fieldsByRole:\n${roles}`);
+      expect(problems.length).toBeGreaterThan(0);
+      expect(problems[0]).toMatch(new RegExp(`^library/${at}:(${line}|${line + 1}) `));
+      expect(problems[0]).toMatch(message);
+      expect(fields('- objectType: Member\n  alwaysVisible: [name]\n  fieldsByRole:\n    "01": [email]\n')).toEqual([]);
+    });
+
+    it('takes a field for several roles, a hidden one, and the fields of a link type', () => {
+      expect(fields('- objectType: Member\n  hidden: [name]\n  fieldsByRole:\n    librarian: [email]\n    admin: [email]\n- objectType: BorrowedBy\n  hidden: [note]\n')).toEqual([]);
+    });
+
+    it('has nothing to say for a type without fields of its own', () => {
+      const library = changed(LIBRARY, odl, '  note: String\n', '');
+      expect(fields(`${LIBRARY[at]}- objectType: BorrowedBy\n`, library)).toEqual([expect.stringMatching(/:5 "BorrowedBy" has no stored fields/)]);
+    });
+
+    it('is needed for a type with a @sensitive field', () => {
+      const none = without(changed(sensitive, 'pack.yaml', 'fieldPermissions:\n  - permissions/fields.yaml\n', ''), at);
+      expect(problemsOf(() => load({ library: none })).map((p) => `${p.file}:${p.line} ${p.message}`))
+        .toEqual([expect.stringMatching(/library\.odl:14 "Member\.email" is @sensitive.*field permissions/)]);
+      const link = changed(LIBRARY, odl, 'note: String', 'note: String @sensitive');
+      expect(problemsOf(() => load({ library: link })).map((p) => p.message)).toEqual([expect.stringMatching(/"BorrowedBy\.note" is @sensitive/)]);
+    });
+
+    it('may not show a @sensitive field to everybody', () => {
+      expect(fields('- objectType: Member\n  alwaysVisible:\n    - name\n    - email\n', sensitive)).toEqual([expect.stringMatching(/:4 "email" is @sensitive/)]);
+      expect(fields(LIBRARY[at]!, sensitive)).toEqual([]);
+      expect(fields('- objectType: Member\n  alwaysVisible: [name]\n  hidden: [email]\n', sensitive)).toEqual([]);
+    });
   });
 
   it('takes rules with brackets in a text', () => {

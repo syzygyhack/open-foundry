@@ -158,6 +158,20 @@ required. A stored field cannot be a list: use `JSON` for values, a link type fo
 objects. Interfaces and own scalars do not exist. The
 [specification](open-foundry-spec-v2.md#23-directives-reference) has every directive.
 
+**Who sees which fields** is in the files under `fieldPermissions`, for object and link
+types, by the roles that a login gives:
+
+```yaml
+- objectType: Widget
+  alwaysVisible: [name, status]
+  fieldsByRole:
+    engineer: [serialNumber]
+```
+
+A type that is listed has to name every stored field but the ID: under `fieldsByRole`,
+`alwaysVisible`, or `hidden`. A type with a `@sensitive` field has to be listed, and
+that field cannot always be visible.
+
 A type belongs to the pack that defines it: only that pack gives it permissions, and
 other packs that use it must list its namespace under `dependencies`.
 

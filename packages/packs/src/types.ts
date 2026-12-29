@@ -24,11 +24,13 @@ export interface CompiledPack extends PackYaml {
   types: { objectTypes: number; linkTypes: number; actionTypes: number; enums: number };
 }
 
-/** Who sees which fields of a type. */
+/** Who sees which fields of an object or link type. A field that is not named here is hidden. */
 export interface FieldPermissions {
   objectType: string;
+  /** The ID among them. */
   alwaysVisible: string[];
-  fieldsByRelation: Record<string, string[]>;
+  /** By the roles that the login of a user gives. */
+  fieldsByRole: Record<string, string[]>;
 }
 
 export interface SeedObject {

@@ -93,8 +93,8 @@ type member
     define viewer: [user]
 `,
   'permissions/fields.yaml': `- objectType: Member
-  alwaysVisible: [id, name]
-  fieldsByRelation:
+  alwaysVisible: [name]
+  fieldsByRole:
     librarian: [email]
 `,
   'seeds/books.yaml': `objects:

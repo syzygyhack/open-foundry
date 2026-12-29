@@ -1,16 +1,16 @@
-# Field-level redaction for the library pack.
+# Who sees which fields of a member, by the roles that a login gives.
 #
-# Marking a field @sensitive in ODL records intent; it does NOT redact on its
-# own. Redaction engages for an object type only when that type appears here.
-# Once it does, the rule inverts for stored fields: a field is hidden unless
-# alwaysVisible or granted to one of the caller's roles. Virtual @link fields
-# are resolved and authorized separately, so they do not belong in this file.
+# Every stored field has to be named here: under roles, under alwaysVisible, or under
+# hidden, for those that nobody sees. @sensitive in the schema makes this file a must
+# for the type, and keeps the field out of alwaysVisible.
+#
+# The ID is always visible. Fields with @link are not listed: whoever follows one sees
+# only the objects that they may see.
 - objectType: Member
   alwaysVisible:
-    - id
     - memberNumber
     - name
-  fieldsByRelation:
+  fieldsByRole:
     librarian:
       - email
     admin:

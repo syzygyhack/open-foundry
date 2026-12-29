@@ -10,6 +10,7 @@ import type { PubSub } from 'graphql-subscriptions';
 import type { CloudEvent } from '@openfoundry/spi';
 import type { ObjectEventData, LinkEventData } from '@openfoundry/engine';
 import type { EventBus } from '@openfoundry/engine';
+import { consentGateForType, consentReferenceFields } from '../consent/subjects.js';
 import { wrapError } from '../graphql/errors.js';
 import type { AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { lowerFirst, toSnakeCase } from '../utils.js';
@@ -257,6 +258,38 @@ export class SubscriptionManager {
 // ─── Subscription resolver helpers ───
 
 /**
+ * The event as this subscriber may see it. Of the changes, those of hidden fields are left
+ * out, as are all if the subject of the object does not consent, or the event cannot tell
+ * who that is.
+ */
+async function eventFor(payload: unknown, topic: string, ctx: ResolverContext | undefined): Promise<ChangeEvent | undefined> {
+  const event = (payload as Record<string, ChangeEvent | undefined> | undefined)?.[topic];
+  if (!event?.previousValues) return event;
+  const { object: { id, _type: type }, previousValues } = event;
+  const withheld = { ...event, previousValues: null };
+  if (!ctx?.deps?.authorizationService || !ctx.user) return withheld;
+  const { deps, user, requestContext } = ctx;
+
+  const consent = consentGateForType(type, deps);
+  if (consent) {
+    // The event does not say whom a record was about when it changed, and by now it may
+    // be about somebody else. Only an object that is the subject itself is safe to check.
+    const definition = deps.schema.objectTypes.find((t) => t.name === type)!;
+    if (consentReferenceFields(definition, deps.consentSubjectTypes).length > 0) return withheld;
+    try {
+      if (!(await consent.filterIds([id], user.id, requestContext)).has(id)) return withheld;
+    } catch (err) {
+      logger.error({ err, objectType: type }, 'Consent could not be checked, so a subscriber gets no old values');
+      return withheld;
+    }
+  }
+
+  const { _redactedFields: hidden } = deps.authorizationService.redactFields(user.id, user.roles, type, previousValues);
+  const shown = Object.entries(previousValues).filter(([field]) => !hidden.includes(field));
+  return shown.length > 0 ? { ...event, previousValues: Object.fromEntries(shown) } : withheld;
+}
+
+/**
  * Create a subscription resolver that filters by object ID.
  *
  * Used for `fooChanged(id: ID!)` subscriptions.
@@ -269,14 +302,14 @@ export function createIdFilteredSubscription(
   topic: string,
 ): {
   subscribe: (_parent: unknown, args: { id: string }, ctx: ResolverContext) => AsyncIterator<unknown>;
-  resolve: (payload: unknown) => unknown;
+  resolve: (payload: unknown, args?: unknown, ctx?: ResolverContext) => unknown;
 } {
   return {
     // The payload is published keyed by `topic` (e.g. "patientChanged"); the
     // subscription FIELD may differ (e.g. plural "patientsChanged"). Extract the
     // change event by the topic key so graphql-js's default field resolver
     // (which would look up the field name) doesn't return undefined.
-    resolve: (payload: unknown) => (payload as Record<string, unknown> | undefined)?.[topic],
+    resolve: (payload, _args, ctx) => eventFor(payload, topic, ctx),
     subscribe: (_parent: unknown, args: { id: string }, ctx: ResolverContext) => {
       const baseIterator = pubsub.asyncIterableIterator(topic);
       const authzService = ctx?.deps?.authorizationService;
@@ -318,12 +351,12 @@ export function createFilteredSubscription(
   topic: string,
 ): {
   subscribe: (_parent: unknown, args: { filter?: SubscriptionFilter }, ctx: ResolverContext) => AsyncIterator<unknown>;
-  resolve: (payload: unknown) => unknown;
+  resolve: (payload: unknown, args?: unknown, ctx?: ResolverContext) => unknown;
 } {
   return {
     // See createIdFilteredSubscription: payload is keyed by `topic`, field name
     // may differ (plural). Extract by topic key.
-    resolve: (payload: unknown) => (payload as Record<string, unknown> | undefined)?.[topic],
+    resolve: (payload, _args, ctx) => eventFor(payload, topic, ctx),
     subscribe: (_parent: unknown, args: { filter?: SubscriptionFilter }, ctx: ResolverContext) => {
       const baseIterator = pubsub.asyncIterableIterator(topic);
       const authzService = ctx?.deps?.authorizationService;

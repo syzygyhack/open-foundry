@@ -1,0 +1,43 @@
+# Who sees which fields, by the roles that a login gives. Every stored field of a type
+# is named once: under roles, under alwaysVisible, or under hidden.
+#
+# Who may see an object is a matter of aml-roles.fga. A user who may see a customer, but
+# whose login gives none of these roles, does not see who it is.
+
+- objectType: Customer
+  alwaysVisible:
+    - externalId
+    - type
+    - riskLevel
+    - kycStatus
+    - kycExpiryDate
+    - country
+  fieldsByRole:
+    compliance_analyst:
+      - name
+      - dateOfBirth
+      - taxId
+    compliance_officer:
+      - name
+      - dateOfBirth
+      - taxId
+    bsa_officer:
+      - name
+      - dateOfBirth
+      - taxId
+
+- objectType: Account
+  alwaysVisible:
+    - type
+    - status
+    - currency
+    - customer
+    - openDate
+    - lastActivityDate
+  fieldsByRole:
+    compliance_analyst:
+      - accountNumber
+    compliance_officer:
+      - accountNumber
+    bsa_officer:
+      - accountNumber

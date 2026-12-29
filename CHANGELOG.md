@@ -51,6 +51,14 @@ are called out under **Breaking changes**.
     and `[Int]` was refused. Use `String` to keep the text that is stored now, `JSON`
     in a new field for a list of values, and a link type for objects.
   - Make a field that gives the links themselves a list, such as `[AdmittedTo!]`.
+  - In field permissions, rename `fieldsByRelation` to `fieldsByRole`, which it
+    always was, and take out `id`. Name every stored field of a type that is listed:
+    under roles, under `alwaysVisible`, or under the new `hidden`. One that was not
+    named was hidden from everybody.
+  - Write keys that YAML does not read as text in quotes, such as a role `"01"`, and
+    each key by itself: `[a, b]: ...` was one key with that name.
+  - Give every type with a `@sensitive` field field permissions, and do not list the
+    field under `alwaysVisible`. `@sensitive` had no effect before.
 
   Also refused: keys, directives and arguments that are not known; a primary field
   that is not `id: ID!`; a `@link` field whose type is not what the link leads to; YAML aliases; a
@@ -75,6 +83,15 @@ are called out under **Breaking changes**.
 - **`deleteLink` fails if an end of its filter leads nowhere,** such as an optional
   parameter that was left out. That end was ignored, so with `expect: ALL` the links
   of every other object went too. No shipped pack has such a filter.
+- **The AML and supply chain packs hide their `@sensitive` fields.** They had no field
+  permissions, so whoever could see an object saw all of it. Now `name`, `dateOfBirth`
+  and `taxId` of a customer and `accountNumber` of an account need one of the roles
+  `compliance_analyst`, `compliance_officer` and `bsa_officer`, and `contactEmail` of a
+  supplier needs `procurement_manager` or `supply_chain_admin`. The login has to give
+  these roles, with these names; relations in OpenFGA do not count. Users without them
+  get `null`, and are refused if they filter, sort or group by such a field.
+- **Clinicians and nurses in charge see `presentingComplaint` of a patient.** The
+  field permissions did not name it, so nobody did.
 - **`@readonly` has an effect:** an action that sets such a field is refused. Seeds
   can set it. No shipped pack uses it on a type.
 - **The core pack has no types any more.** Its interfaces never appeared in the API,
@@ -182,6 +199,10 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **`_redactedFields` no longer names fields that follow links,** such as `currentWard`.
+  They were listed as withheld for every type with field permissions, though GraphQL
+  gives what they lead to. REST, which does not, sent `"currentWard": null` even for a
+  patient who is admitted; now it leaves such fields out, as its OpenAPI document says.
 - **A type may have only an ID,** or an ID and links. Its tables could not be made.
 - **Objects with a `Duration` can be updated.** Copying the old state to the history
   failed, and the update with it.

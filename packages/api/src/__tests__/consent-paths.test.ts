@@ -122,7 +122,7 @@ describe('consent on the NHS pack', () => {
   it('applies restrictions on admission fields to the Encounter views too', async () => {
     env.deps.authorizationService = new AuthorizationService(
       { check: async () => ({ allowed: true }), listObjects: async () => ({ objects: ['*'] }) } as unknown as OpenFgaClientInterface,
-      [{ objectType: 'AdmittedTo', alwaysVisible: ['id'], fieldsByRelation: { admin: ['reason', 'admissionDate'] } }],
+      [{ objectType: 'AdmittedTo', alwaysVisible: ['id'], fieldsByRole: { admin: ['reason', 'admissionDate'] } }],
     );
     const request = { method: 'GET', path: '/Encounter', query: { patient: `Patient/${yes}` } };
     const seen = async (roles: string[]) => {
