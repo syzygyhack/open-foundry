@@ -55,6 +55,9 @@ func (m orderedMaker) Exec(frame *interpreter.ExecutionFrame) ref.Val {
 	if !ok {
 		return made
 	}
+	if int(sizeOf(fields)) < len(m.InitVals())/2 {
+		return asError("a map has the same key twice")
+	}
 	numbers := map[string]bool{}
 	for it := fields.Iterator(); it.HasNext() == types.True; {
 		switch key := it.Next().(type) {
@@ -143,19 +146,20 @@ func expandHas(factory cel.MacroExprFactory, _ ast.Expr, args []ast.Expr) (ast.E
 }
 
 func hasRole(actor, role ref.Val) ref.Val {
-	roles, ok := rolesOf(actor)
+	roles, ok := rolesOf(actor, traits.Mapper.Find)
 	if !ok {
 		return asError("hasRole cannot be answered: the roles of the actor were not given")
 	}
 	return roles.Contains(role)
 }
 
-func rolesOf(actor ref.Val) (traits.Lister, bool) {
+// rolesOf looks the roles up with `find`, which may note that they are read, or not.
+func rolesOf(actor ref.Val, find func(traits.Mapper, ref.Val) (ref.Val, bool)) (traits.Lister, bool) {
 	fields, ok := actor.(traits.Mapper)
 	if !ok {
 		return nil, false
 	}
-	value, found := fields.Find(types.String("roles"))
+	value, found := find(fields, types.String("roles"))
 	if !found {
 		return nil, false
 	}
@@ -172,7 +176,7 @@ func (costs) CallCost(function, _ string, args []ref.Val, _ ref.Val) *uint64 {
 	cost := uint64(1)
 	switch function {
 	case "hasRole":
-		if roles, ok := rolesOf(args[0]); ok {
+		if roles, ok := rolesOf(args[0], fieldOf); ok {
 			cost += sizeOf(roles)
 		}
 	case operators.Equals, operators.NotEquals, operators.In,

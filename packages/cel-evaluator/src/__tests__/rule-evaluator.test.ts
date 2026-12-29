@@ -38,11 +38,11 @@ const busy = (ms: number) => { for (const end = performance.now() + ms; performa
 
 describe('compiling', () => {
   it('names every rule that cannot be used', async () => {
-    const rules = [YES, rule('Admit, precondition 1', 'patient.ward'), rule('Ward.beds, constraint 1', "'text'"), rule('yes', 'v == false')];
+    const rules = [YES, rule('Admit, precondition 1', 'patient.ward'), rule('Ward.beds, constraint 1', "'text'"), rule('yes', 'v == false'), rule('half', "v == '\ud83d'")];
     for (const attempt of [async () => compileRules(rules), () => start(rules)]) {
       const err = await attempt().then(() => undefined, (e: unknown) => e);
       expect(err).toBeInstanceOf(InvalidRulesError);
-      expect((err as InvalidRulesError).problems.map((p) => p.id)).toEqual(['Admit, precondition 1', 'Ward.beds, constraint 1', 'yes']);
+      expect((err as InvalidRulesError).problems.map((p) => p.id)).toEqual(['Admit, precondition 1', 'Ward.beds, constraint 1', 'yes', 'half']);
       expect((err as Error).message).toContain("undeclared reference to 'patient'");
     }
   });

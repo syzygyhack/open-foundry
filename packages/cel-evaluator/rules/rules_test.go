@@ -115,6 +115,9 @@ func TestRefusedWhenCompiled(t *testing.T) {
 		{"1 + 'a' == 2", "no matching overload"},
 		{"size(google.protobuf.Value{struct_value: patient}) == 0", "cannot make a message"},
 		{"yes || [1].exists(n, google.protobuf.Int64Value{value: n} == 1)", "cannot make a message"},
+		{".patient.status == 'ACTIVE'", "write .patient without the dot"},
+		{"[ward].exists(patient, .patient[patient.name] == true)", "write .patient without the dot"},
+		{"yes || {'a': [size(.text)]}.a == [1]", "write .text without the dot"},
 		{"has(patient)", "has() needs a field"},
 		{"has(patient['status'])", "has() needs a field"},
 		{"has_link(patient, 'AdmittedTo')", "undeclared reference to 'has_link'"},
@@ -153,14 +156,12 @@ func TestNotKnown(t *testing.T) {
 		"{'a': patient.wards}.size() == 1":                  wards,
 		"type(patient.wards) == list":                       wards,
 		// Without the name in the text.
-		"patient[field] == null || yes":                       wards,
-		"yes || patient['wa' + 'rds'] == null":                "", // not read
-		"patient['wa' + 'rds'] == null || yes":                wards,
-		"field in patient || yes":                             wards,
-		"true || 'wards' in patient":                          wards,
-		"true || .patient.wards == null":                      wards,
-		"true || [0].exists(patient, .patient.wards == null)": wards,
-		"false && 'pumps' in patient.bed":                     pumps,
+		"patient[field] == null || yes":        wards,
+		"yes || patient['wa' + 'rds'] == null": "", // not read
+		"patient['wa' + 'rds'] == null || yes": wards,
+		"field in patient || yes":              wards,
+		"true || 'wards' in patient":           wards,
+		"false && 'pumps' in patient.bed":      pumps,
 		// Further down, with a difference elsewhere, or of another size.
 		"patient == {'id': 'p'} || yes":                                                               wards,
 		"patient.outer == {'id': 'x', 'bed': {'id': 'b'}, 'a': 1, 'c': 2} || yes":                     hall,
@@ -278,6 +279,18 @@ func TestNumbers(t *testing.T) {
 		`{"values": {"a": []}, "unknown": [["a", "0", "c"]]}`, `{"values": {"a": [{}]}, "unknown": [["a", "x", "c"]]}`, `{"values": {"a": [{}, {}]}, "unknown": [["a", "01", "c"]]}`} {
 		if _, err := ReadFacts([]byte(bad)); err == nil {
 			t.Errorf("read %s", bad)
+		}
+	}
+}
+
+func TestRolesNotKnown(t *testing.T) {
+	const input = `{"values": {"actor": {"id": "ann"}, "none": null}, "unknown": [["actor", "roles"]]}`
+	for expression, want := range map[string]string{
+		"actor.hasRole('nurse') || true": "the value of actor.roles is not known",
+		"actor.hasRole(none) || true":    "yes", // an error before the roles are read
+	} {
+		if got := ask(t, expression, input); got != want {
+			t.Errorf("%s\n\tgave %s", expression, got)
 		}
 	}
 }
@@ -404,6 +417,8 @@ func TestKeysOfMaps(t *testing.T) {
 		"{patient.weight: 1}.size() == 1":                                      "a key of type double",
 		"{none: 1}.size() == 1":                                                "a key of type null_type",
 		"{type(1): 1}.size() == 1":                                             "a key of type type",
+		"{'a': false, 'a': true}.a":                                            "the same key twice",
+		"{patient.id: false, 'p': true}.p":                                     "the same key twice",
 		"{1: true, 1u: true} == {1: true, 2u: true}":                           "the key 1 twice",
 		"{list[0]: true, uint(list[0]): true}.size() == 2":                     "the key 1 twice",
 		"{1: 'a', 2u: 'b', 'c': 'c', true: 'd'}.size() == 4 && {}.size() == 0": "yes",

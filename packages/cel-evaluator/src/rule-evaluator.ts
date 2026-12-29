@@ -88,7 +88,10 @@ function pathsOf(rules: readonly Rule[], compiled: readonly CompiledRule[]): Pat
   const paths = new Map<string, readonly (readonly string[])[]>();
   const problems: { id: string; expression: string; error: string }[] = [];
   rules.forEach(({ id, expression }, i) => {
-    const error = paths.has(id) ? 'another rule has the same ID' : compiled[i]!.error;
+    const error = paths.has(id) ? 'another rule has the same ID'
+      // Half a character became another one on the way to the compiler.
+      : !expression.isWellFormed() ? 'the text is not valid Unicode'
+      : compiled[i]!.error;
     if (error) problems.push({ id, expression, error });
     paths.set(id, compiled[i]!.paths ?? []);
   });

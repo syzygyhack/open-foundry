@@ -66,7 +66,14 @@ func (c *Compiler) Compile(source Source) (*Rule, error) {
 		}
 		c.envs[key] = env
 	}
-	checked, issues := env.Compile(source.Expression)
+	parsed, issues := env.Parse(source.Expression)
+	if issues.Err() != nil {
+		return nil, issues.Err()
+	}
+	if name := globalName(parsed.NativeRep().Expr()); name != "" {
+		return nil, fmt.Errorf("write %s without the dot in front, and give a macro another name for its variable", name)
+	}
+	checked, issues := env.Check(parsed)
 	if issues.Err() != nil {
 		return nil, issues.Err()
 	}
@@ -135,9 +142,7 @@ func pathsIn(root ast.Expr, variables []string) [][]string {
 	path = func(e ast.Expr, bound map[string]bool) []string {
 		switch e.Kind() {
 		case ast.IdentKind:
-			// `.patient` is the variable of the rule, also where a macro has one of that name.
-			name, global := strings.CutPrefix(e.AsIdent(), ".")
-			if declared[name] && (global || !bound[name]) {
+			if name := e.AsIdent(); declared[name] && !bound[name] {
 				return []string{name}
 			}
 		case ast.SelectKind:
@@ -220,6 +225,18 @@ func stepOf(index ref.Val) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// globalName finds a name such as `.patient`, which means the variable of the rule where a
+// macro has one of the same name. The library then looks up everything in an index after
+// it in the same way, and so takes the wrong value.
+func globalName(root ast.Expr) string {
+	for _, e := range ast.MatchDescendants(ast.NavigateExpr(ast.NewAST(root, nil), root), ast.KindMatcher(ast.IdentKind)) {
+		if name := e.AsIdent(); strings.HasPrefix(name, ".") {
+			return name
+		}
+	}
+	return ""
 }
 
 // hasMessages says whether an expression makes a protobuf message. There are none in a
