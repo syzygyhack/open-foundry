@@ -296,11 +296,13 @@ function parseEffects(
         break;
       }
       case 'deleteLink': {
+        refuseCondition(item, path, errors);
         const effect = parseDeleteLink(item, path, errors);
         if (effect) result.push(effect);
         break;
       }
       case 'createObject': {
+        refuseCondition(item, path, errors);
         const effect = parseCreateObject(item, path, errors);
         if (effect) result.push(effect);
         break;
@@ -314,6 +316,34 @@ function parseEffects(
   }
 
   return result;
+}
+
+/**
+ * The condition of an effect. One that is there but no text, such as `false` without
+ * quotes or nothing at all, is an error: without it the effect would always be applied.
+ */
+function parseCondition(item: Record<string, unknown>, path: string, errors: ManifestIssue[]): string | undefined {
+  if (!('condition' in item)) return undefined;
+  const condition = item['condition'];
+  if (typeof condition === 'string' && condition.trim()) return condition;
+  errors.push({
+    severity: 'error',
+    code: 'INVALID_TYPE',
+    message: `${path}.condition must be a rule, in quotes. Got ${JSON.stringify(condition)}.`,
+    path: `${path}.condition`,
+  });
+  return undefined;
+}
+
+/** For effects that are always applied. */
+function refuseCondition(item: Record<string, unknown>, path: string, errors: ManifestIssue[]): void {
+  if (!('condition' in item)) return;
+  errors.push({
+    severity: 'error',
+    code: 'INVALID_VALUE',
+    message: `${path} cannot have a condition: ${String(item['type'])} effects are always applied.`,
+    path: `${path}.condition`,
+  });
 }
 
 function parseRecordConsent(
@@ -334,10 +364,23 @@ function parseRecordConsent(
     type: 'recordConsent',
     subject: item['subject'],
   };
-  if (typeof item['purpose'] === 'string') effect.purpose = item['purpose'];
-  if (typeof item['decision'] === 'string') effect.decision = item['decision'];
-  if (typeof item['evidence'] === 'string') effect.evidence = item['evidence'];
-  if (typeof item['condition'] === 'string') effect.condition = item['condition'];
+  // Left out, a purpose is direct care and a decision a grant, so nothing that was
+  // given may count as left out.
+  for (const key of ['purpose', 'decision', 'evidence'] as const) {
+    const value = item[key];
+    if (value === undefined) continue;
+    if (typeof value === 'string' && value && (key !== 'decision' || value === 'GRANT' || value === 'DENY')) {
+      effect[key] = value;
+    } else {
+      errors.push({
+        severity: 'error',
+        code: 'INVALID_VALUE',
+        message: `${path}.${key} must be ${key === 'decision' ? '"GRANT" or "DENY"' : 'a text'}. Got ${JSON.stringify(value)}.`,
+        path: `${path}.${key}`,
+      });
+    }
+  }
+  effect.condition = parseCondition(item, path, errors);
   return effect;
 }
 
@@ -371,7 +414,7 @@ function parseUpdateObject(
   if (!valid) return undefined;
 
   const set = toStringRecord(item['set'] as Record<string, unknown>);
-  const condition = typeof item['condition'] === 'string' ? item['condition'] : undefined;
+  const condition = parseCondition(item, path, errors);
 
   return {
     type: 'updateObject',
@@ -424,7 +467,7 @@ function parseCreateLink(
     ? toStringRecord(item['properties'] as Record<string, unknown>)
     : undefined;
 
-  const condition = typeof item['condition'] === 'string' ? item['condition'] : undefined;
+  const condition = parseCondition(item, path, errors);
 
   return {
     type: 'createLink',

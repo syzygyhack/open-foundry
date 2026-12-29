@@ -61,26 +61,6 @@ export interface PermissionResult {
 }
 
 // ---------------------------------------------------------------------------
-// CEL evaluator (injected dependency)
-// ---------------------------------------------------------------------------
-
-/**
- * Evaluates CEL expressions. In production backed by CelClient gRPC sidecar.
- * In tests backed by a mock that interprets expressions directly.
- */
-export interface CelEvaluator {
-  evaluate(
-    expression: string,
-    variables: Record<string, unknown>,
-  ): Promise<CelEvalResult>;
-}
-
-export interface CelEvalResult {
-  value?: unknown;
-  error?: string;
-}
-
-// ---------------------------------------------------------------------------
 // Side-effect handler (injected dependency)
 // ---------------------------------------------------------------------------
 
@@ -193,7 +173,8 @@ export type LinkTupleMap = Map<string, { relation: string; fromType: string; toT
 export interface ActionExecutorConfig {
   storage: StorageProvider;
   security: SecurityLayer;
-  cel: CelEvaluator;
+  /** Holds the rules that `packRules` gives for the schema and the manifests. */
+  rules: import('@openfoundry/engine').Rules;
   consentManager?: import('@openfoundry/spi').ConsentManager;
   sideEffectHandler?: SideEffectHandler;
   auditWriter?: AuditWriter;

@@ -30,6 +30,29 @@ are called out under **Breaking changes**.
   refused most of these. If a manifest of yours reads `params.x`, its action type
   must declare `x`. `RegisterPatient` now declares `family` and `given`, which it
   read without declaring them.
+- **The CEL evaluator service is gone.** The gateway evaluates rules itself. Remove
+  the `cel-evaluator` container, and `CEL_EVALUATOR_URL`, `CEL_PORT` and, in the
+  chart, `celEvaluator` and `celEvaluatorService` from your settings; they do
+  nothing. The `cel-evaluator` image is no longer published. Building from source
+  needs Go 1.21 or later.
+- **The gateway does not start with a rule that cannot work.** It lists every rule
+  with a syntax error, an unknown variable or function, or a result that is not
+  true or false. `has_link`, `count_links`, `actor.hasPermission` and
+  `validateJsonSchema` are refused in the same way, since they never had an
+  answer, and so are names with a dot in front and Protobuf messages.
+- **A manifest is refused if part of an effect would be ignored:** a `condition`
+  that is not a text, or on `createObject` and `deleteLink`; and in
+  `recordConsent` a `decision` other than `GRANT` or `DENY`, or a `purpose` or
+  `evidence` that is not a text.
+- **Whole numbers are whole numbers in rules.** A field or parameter declared
+  `Int` was a decimal number to a rule. Now `5 / 2` is 2 for such fields, and
+  arithmetic with a `Float` needs `double(x)`. Comparing the two kinds works. The
+  rules of the shipped packs decide as before.
+- **Every `@constraint` applies to every write.** For seeds, constraints that are
+  more than a simple comparison were not checked, and for links in seeds none was.
+  A seed that breaks one is not written, with a warning in the log. `size` of a
+  text now always counts characters.
+- **Development mode evaluates rules** instead of accepting them all.
 
 ### Added
 
@@ -44,10 +67,28 @@ are called out under **Breaking changes**.
 
 ### Security
 
+- **A restart no longer undoes a discharge or transfer of seeded data.** At every
+  start the gateway made the links in a pack's seed data again and wrote their
+  permissions. A seeded patient who had been discharged was admitted again, and
+  one who had been moved became visible to the first ward again. A link that was
+  removed now stays removed, and the gateway takes back the permission of a
+  seeded link that does not exist. A link that an earlier version made again
+  looks like any other: if your packs seed links, check them. No shipped pack
+  does.
+- **Two seeded objects with the same name are no longer taken for one.** Where a
+  type has a `@unique` field, that decides which object an earlier start made.
+  Before, the second of two patients with one name was not made, and its links
+  went to the first.
+- **A condition that is not a rule no longer counts as none.** With
+  `condition: false`, without quotes, or an empty one, an effect was always
+  applied: a `recordConsent` recorded consent. So was `decision: DENIED`, which
+  recorded a grant. The gateway now refuses to load such a manifest.
 - **A value of the wrong type can no longer change what a rule decides.** Rules
   treat values of different types as different, so registering a patient over
   REST with `"consent": "false"`, as text, recorded consent as given. A misspelled
   name counted as left out, with the same result.
+  If clients of yours register patients over REST, check that they send `false`
+  without quotes, and check the consent recorded for those patients.
 - **An action looks up whose consent it needs only after the permission check.**
   Records were read first, for callers without permission too. They were not
   returned.

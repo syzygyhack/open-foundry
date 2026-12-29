@@ -5,10 +5,12 @@
  * - NHS ODL schema (ParsedSchema)
  * - SPI OntologySchema for MemoryStorageProvider
  * - Action manifest YAML strings
- * - Mock CEL evaluator
+ * - The rule evaluator, with the rules of those manifests
  * - Factory functions for actors, contexts, and objects
  */
 
+import { packRules, parseActionManifest } from '@openfoundry/actions';
+import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type {
   OntologySchema,
@@ -20,8 +22,6 @@ import type {
   ActionActor,
   ActionContext,
   SecurityLayer,
-  CelEvaluator,
-  CelEvalResult,
   AuditWriter,
   ActionEventPublisher,
   SideEffectHandler,
@@ -422,115 +422,13 @@ rollback:
 `;
 
 // ---------------------------------------------------------------------------
-// Mock CEL Evaluator
+// Rules
 // ---------------------------------------------------------------------------
 
-export function createMockCelEvaluator(): CelEvaluator {
-  return {
-    async evaluate(expression: string, variables: Record<string, unknown>): Promise<CelEvalResult> {
-      try {
-        const value = evalCelExpression(expression, variables);
-        return { value };
-      } catch (err) {
-        return { error: err instanceof Error ? err.message : String(err) };
-      }
-    },
-  };
-}
-
-function evalCelExpression(expr: string, ctx: Record<string, unknown>): unknown {
-  expr = expr.trim();
-
-  // Handle OR (||)
-  if (expr.includes('||')) {
-    const parts = splitTopLevel(expr, '||');
-    if (parts.length > 1) {
-      return parts.some((p) => evalCelExpression(p, ctx) === true);
-    }
-  }
-
-  // Handle AND (&&)
-  if (expr.includes('&&')) {
-    const parts = splitTopLevel(expr, '&&');
-    if (parts.length > 1) {
-      return parts.every((p) => evalCelExpression(p, ctx) === true);
-    }
-  }
-
-  // Handle != comparison
-  if (expr.includes('!=')) {
-    const [left, right] = expr.split('!=').map((s) => s.trim());
-    if (left && right) {
-      return resolveValue(left, ctx) !== resolveValue(right, ctx);
-    }
-  }
-
-  // Handle == comparison
-  if (expr.includes('==')) {
-    const [left, right] = expr.split('==').map((s) => s.trim());
-    if (left && right) {
-      return resolveValue(left, ctx) === resolveValue(right, ctx);
-    }
-  }
-
-  // Handle hasRole() calls
-  const hasRoleMatch = expr.match(/^actor\.hasRole\('(\w+)'\)$/);
-  if (hasRoleMatch) {
-    const role = hasRoleMatch[1]!;
-    const actor = ctx['actor'] as { roles?: string[] } | undefined;
-    return actor?.roles?.includes(role) ?? false;
-  }
-
-  return resolveValue(expr, ctx);
-}
-
-function resolveValue(expr: string, ctx: Record<string, unknown>): unknown {
-  expr = expr.trim();
-  if (expr.startsWith("'") && expr.endsWith("'")) return expr.slice(1, -1);
-  if (expr === 'null') return null;
-  if (expr === 'true') return true;
-  if (expr === 'false') return false;
-
-  const parts = expr.split('.');
-  let current: unknown = ctx;
-  for (const part of parts) {
-    if (current === null || current === undefined) return null;
-    if (typeof current === 'object') {
-      current = (current as Record<string, unknown>)[part];
-    } else {
-      return null;
-    }
-  }
-  return current ?? null;
-}
-
-function splitTopLevel(expr: string, op: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let inQuote = false;
-  let current = '';
-
-  for (let i = 0; i < expr.length; i++) {
-    const ch = expr[i]!;
-    if (ch === "'") {
-      inQuote = !inQuote;
-      current += ch;
-    } else if (!inQuote && ch === '(') {
-      depth++;
-      current += ch;
-    } else if (!inQuote && ch === ')') {
-      depth--;
-      current += ch;
-    } else if (!inQuote && depth === 0 && expr.substring(i, i + op.length) === op) {
-      parts.push(current);
-      current = '';
-      i += op.length - 1;
-    } else {
-      current += ch;
-    }
-  }
-  parts.push(current);
-  return parts;
+/** The real evaluator, with the rules of the manifests above. */
+export function startRules(): Promise<RuleEvaluator> {
+  const manifests = [ADMIT_PATIENT_YAML, DISCHARGE_PATIENT_YAML, TRANSFER_WARD_YAML].map((yaml) => parseActionManifest(yaml).manifest!);
+  return RuleEvaluator.start(packRules(NHS_SCHEMA, manifests), { limits: { threads: 1 } });
 }
 
 // ---------------------------------------------------------------------------

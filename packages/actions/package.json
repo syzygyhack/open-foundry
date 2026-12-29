@@ -23,8 +23,6 @@
   ],
   "license": "Apache-2.0",
   "dependencies": {
-    "@grpc/grpc-js": "^1.14.7",
-    "@grpc/proto-loader": "^0.8.1",
     "@openfoundry/engine": "workspace:*",
     "@openfoundry/observability": "workspace:*",
     "@openfoundry/odl": "workspace:*",
@@ -32,6 +30,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@openfoundry/cel-evaluator": "workspace:*",
     "@openfoundry/storage-memory": "workspace:*",
     "@types/node": "^24.19.4",
     "typescript": "^7.1.2",

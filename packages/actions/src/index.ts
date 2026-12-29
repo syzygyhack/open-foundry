@@ -1,27 +1,8 @@
 /**
  * @openfoundry/actions - Action Engine
  *
- * CEL evaluation client and action execution for the Open Foundry platform.
+ * Action manifests and their execution for the Open Foundry platform.
  */
-
-export {
-  CelClient,
-  toProtobufValue,
-  fromProtobufValue,
-  serializeObjectVariables,
-  serializeVariables,
-} from './cel/index.js';
-
-export type {
-  CelClientOptions,
-  CelResult,
-  TypeEnv,
-  TypeEntry,
-  EvalRequest,
-  BatchEvalRequest,
-  BatchEvalResult,
-  ProtobufValue,
-} from './cel/index.js';
 
 export { parseActionManifest } from './parser/index.js';
 
@@ -43,7 +24,7 @@ export type {
   ManifestValidationResult,
 } from './parser/index.js';
 
-export { ActionExecutor } from './executor/index.js';
+export { ActionExecutor, packRules } from './executor/index.js';
 
 export type {
   ActionActor,
@@ -55,8 +36,6 @@ export type {
   ActionExecutorConfig,
   SecurityLayer,
   PermissionResult,
-  CelEvaluator,
-  CelEvalResult,
   SideEffectHandler,
   SideEffectResult,
   AuditWriter,

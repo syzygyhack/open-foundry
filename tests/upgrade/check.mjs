@@ -19,11 +19,12 @@ const FIXTURE = `${HERE}/v0.4.5`;
 const read = (name) => JSON.parse(readFileSync(`${FIXTURE}/${name}.json`, 'utf8'));
 const { openfgaStore, objects } = read('about');
 
-if (process.argv.includes('--released')) {
+const released = process.argv.includes('--released');
+if (released) {
   const image = (name) => `ghcr.io/syzygyhack/open-foundry/${name}:0.4.5`;
   useImages(image('api-gateway'), image('cel-evaluator'));
 } else {
-  useImages(process.env.GATEWAY_IMAGE ?? 'deploy-api-gateway:latest', process.env.CEL_IMAGE ?? 'deploy-cel-evaluator:latest');
+  useImages(process.env.GATEWAY_IMAGE ?? 'deploy-api-gateway:latest');
 }
 
 /**
@@ -50,7 +51,7 @@ try {
   assert.deepEqual(rowCounts(), read('rows'), 'the restored database has every row');
   const restored = contents();
 
-  up(['openfga', 'issuer', 'cel-evaluator']);
+  up(['openfga', 'issuer', ...(released ? ['cel-evaluator'] : [])]);
   await until('OpenFGA', async () => (await fetch(`${OPENFGA}/healthz`)).ok);
   await startGateway({ OPENFGA_STORE_ID: openfgaStore });
   assert.deepEqual(ours(contents()), ours(restored), 'starting the gateway changes no record');

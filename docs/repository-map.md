@@ -15,7 +15,7 @@ The monorepo is organised across four workspace roots:
 | `@openfoundry/spi` | Storage Provider Interface -- core type definitions |
 | `@openfoundry/odl` | ODL parser, validator, code generator, CLI |
 | `@openfoundry/engine` | Object lifecycle, links, computed fields, events, lineage |
-| `@openfoundry/actions` | Action execution pipeline, CEL integration, side-effects, tool registry |
+| `@openfoundry/actions` | Action execution pipeline, side-effects, tool registry |
 | `@openfoundry/api` | GraphQL (Apollo), REST, FHIR R4, WebSocket subscriptions, governance |
 | `@openfoundry/security` | OIDC auth, OpenFGA ReBAC, consent manager, audit trail |
 | `@openfoundry/storage-memory` | In-memory SPI implementation (tests and development) |
@@ -23,7 +23,7 @@ The monorepo is organised across four workspace roots:
 | `@openfoundry/sync` | JDBC connectors, Debezium CDC, overlay mode, conflict resolution (a library; no service runs it yet) |
 | `@openfoundry/observability` | OpenTelemetry traces, metrics, and structured logging |
 | `@openfoundry/sdk` | Generated TypeScript types; client calls are not implemented yet |
-| `@openfoundry/cel-evaluator` | CEL expression evaluation, in Go: the gRPC sidecar that the gateway uses, and the same as WebAssembly on worker threads, which will replace it |
+| `@openfoundry/cel-evaluator` | Evaluates the CEL rules of the packs inside the gateway: Go, compiled to WebAssembly, on worker threads |
 
 ### Domain Packs (`domain-packs/`)
 

@@ -109,7 +109,7 @@ GraphQL playground at `http://localhost:4000/graphql`, REST at
 
 > [!IMPORTANT]
 > **The default stack runs with governance enforcement disabled.** It sets
-> `NODE_ENV=development`, which replaces OpenFGA and CEL with allow-all stubs and
+> `NODE_ENV=development`, which replaces OpenFGA with an allow-all stub and
 > gives unauthenticated requests a synthetic admin user holding every role. It is
 > for local iteration only — never expose it to an untrusted network.
 >

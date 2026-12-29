@@ -15,6 +15,7 @@
   "dependencies": {
     "@openfoundry/actions": "workspace:*",
     "@openfoundry/api": "workspace:*",
+    "@openfoundry/cel-evaluator": "workspace:*",
     "@openfoundry/odl": "workspace:*",
     "@openfoundry/security": "workspace:*",
     "@openfoundry/spi": "workspace:*",

@@ -9,8 +9,6 @@ out/
 *.tsbuildinfo
 
 # Go binaries
-packages/cel-evaluator/cel-evaluator
-packages/cel-evaluator/cel-evaluator.exe
 *.exe
 *.dll
 *.so

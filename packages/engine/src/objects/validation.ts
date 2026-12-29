@@ -3,7 +3,7 @@
  *
  * Every write operation passes through:
  * 1. Schema validation — field types, required fields, enum values
- * 2. Constraint evaluation — @constraint CEL expressions
+ * 2. Constraint evaluation — @constraint rules, in CEL
  * 3. Uniqueness check — @unique fields checked across all instances
  * 4. Cardinality check — link operations (delegated to link manager)
  * 5. Referential integrity — link targets must exist
@@ -19,6 +19,10 @@ import type {
   ObjectType,
   FieldDefinition,
 } from '@openfoundry/odl';
+import { createLogger } from '@openfoundry/observability';
+import { constraintsOf, unknownPaths, type Rule, type Rules } from '../rules/index.js';
+
+const logger = createLogger('engine');
 
 /** A single validation failure. */
 export interface ValidationFailure {
@@ -28,14 +32,6 @@ export interface ValidationFailure {
   field?: string;
   /** Human-readable message. */
   message: string;
-  /** Severity: 'error' (default, blocks write) or 'warning' (informational, does not block). */
-  severity?: 'error' | 'warning';
-  /**
-   * Set on a 'constraint' warning: the expression that could not be evaluated
-   * inline. A caller with a CEL evaluator evaluates it (`value` is the field,
-   * `this` the whole object).
-   */
-  expr?: string;
 }
 
 /** Result of running the validation pipeline. */
@@ -86,6 +82,7 @@ export async function validateObjectProperties(
   properties: Record<string, unknown>,
   ctx: RequestContext,
   storage: Pick<StorageProvider, 'queryObjects'>,
+  rules: Rules | undefined,
   existingId?: string,
   patchKeys?: Set<string>,
 ): Promise<ValidationResult> {
@@ -118,53 +115,31 @@ export async function validateObjectProperties(
     failures.push(...immutableFailures);
   }
 
-  // Step 2: Constraint evaluation (field-level).
-  // On updates, only evaluate constraints for fields in the patch.
-  // On creates, evaluate all field constraints.
-  const constraintFailures = evaluateConstraints(objectType.fields, properties, patchKeys);
-  failures.push(...constraintFailures);
+  // Step 2: Constraints
+  failures.push(...await checkConstraints(schema, objectType, properties, rules, failures, patchKeys, existingId));
 
-  // Step 2b: Type-level constraint evaluation (uses merged state, gated on field-level)
-  const fieldConstraintErrors = constraintFailures.filter((f) => f.severity !== 'warning');
-  if (fieldConstraintErrors.length === 0) {
-    const typeConstraintFailures = evaluateTypeConstraints(objectType, properties);
-    failures.push(...typeConstraintFailures);
+  // Step 3: Uniqueness check (only if nothing is wrong so far)
+  if (failures.length === 0) {
+    failures.push(...await checkUniqueness(objectType, properties, ctx, storage, typeName, existingId, patchKeys));
   }
 
-  // Step 3: Uniqueness check (only if no blocking errors so far)
-  const errorsSoFar = failures.filter((f) => f.severity !== 'warning');
-  if (errorsSoFar.length === 0) {
-    const uniquenessFailures = await checkUniqueness(
-      objectType,
-      properties,
-      ctx,
-      storage,
-      typeName,
-      existingId,
-      patchKeys,
-    );
-    failures.push(...uniquenessFailures);
-  }
-
-  // Only errors (non-warning) failures block the write
-  const errors = failures.filter((f) => f.severity !== 'warning');
-  return {
-    valid: errors.length === 0,
-    failures,
-  };
+  return { valid: failures.length === 0, failures };
 }
 
 /**
- * Validates the properties given for a link: types, enum values and field
- * constraints. Required link fields that are absent are not reported, because
+ * Validates the properties of a link: types, enum values and constraints. On an
+ * update, `properties` is the link as it will be, and `changed` what is new. Required link fields that are absent are not reported, because
  * no provider has ever refused them and shipped packs rely on that (AdmitPatient
  * creates OccupiesBed without its `assignedAt`).
  */
-export function validateLinkProperties(
+export async function validateLinkProperties(
   schema: ParsedSchema,
   linkTypeName: string,
   properties: Record<string, unknown>,
-): ValidationResult {
+  rules: Rules | undefined,
+  changed: Set<string> = new Set(Object.keys(properties)),
+  existingId?: string,
+): Promise<ValidationResult> {
   const linkType = schema.linkTypes.find((t) => t.name === linkTypeName);
   if (!linkType) {
     return {
@@ -173,12 +148,9 @@ export function validateLinkProperties(
     };
   }
   const enumMap = new Map(schema.enums.map((e) => [e.name, new Set(e.values.map((v) => v.name))]));
-  const given = new Set(Object.keys(properties));
-  const failures = [
-    ...validateSchema(linkType.fields, properties, enumMap, given),
-    ...evaluateConstraints(linkType.fields, properties, given),
-  ];
-  return { valid: failures.every((f) => f.severity === 'warning'), failures };
+  const failures = validateSchema(linkType.fields, properties, enumMap, changed);
+  failures.push(...await checkConstraints(schema, linkType, properties, rules, failures, changed, existingId));
+  return { valid: failures.length === 0, failures };
 }
 
 /** What a client can send for a parameter, where that differs from what storage gives. */
@@ -335,143 +307,56 @@ function validateSchema(
 }
 
 /**
- * Step 2: Constraint evaluation.
- * Evaluates @constraint CEL expressions against proposed state.
- *
- * NOTE: Full CEL evaluation requires the cel-evaluator gRPC sidecar.
- * For now, we support a minimal set of inline expressions:
- * - Comparison: field > N, field < N, field >= N, field <= N
- * - String length: size(field) > N, size(field) <= N
- * - Regex match: field.matches("pattern")
- *
- * Complex CEL expressions are passed through (always valid) until
- * the CEL sidecar integration is implemented.
+ * Step 2: Constraints. With `changed`, those of these fields only, and always those of
+ * the type. `value` is the field and `this` the whole, in which a field left out is
+ * null, as it will be once stored. Not known are the ID of an object still to be made,
+ * links and computed fields, whatever the caller gives for them. A field that is
+ * empty has nothing to constrain, and one that is wrong already is not asked about.
+ * Whatever has no clear yes is a failure.
  */
-function evaluateConstraints(
-  fields: readonly FieldDefinition[],
+async function checkConstraints(
+  schema: ParsedSchema,
+  type: Pick<ObjectType, 'name' | 'fields'>,
   properties: Record<string, unknown>,
-  patchKeys?: Set<string>,
-): ValidationFailure[] {
+  rules: Rules | undefined,
+  earlier: readonly ValidationFailure[],
+  changed?: Set<string>,
+  existingId?: string,
+): Promise<ValidationFailure[]> {
+  const constraints = constraintsOf(schema, type.name);
+  const stored = type.fields.filter((f) => !isSystemField(f) && !isComputedField(f) && !isLinkField(f)).map((f) => f.name);
+  const notStored = new Set(type.fields.map((f) => f.name).filter((name) => !stored.includes(name)));
+  const whole: Record<string, unknown> = {
+    ...Object.fromEntries(stored.map((name) => [name, null])),
+    ...Object.fromEntries(Object.entries(properties).filter(([name, value]) => value !== undefined && !notStored.has(name))),
+  };
+  const id = type.fields.find(isSystemField);
+  if (id && existingId !== undefined) whole[id.name] = existingId;
   const failures: ValidationFailure[] = [];
 
-  for (const field of fields) {
-    // On updates, only evaluate constraints for fields in the patch
-    if (patchKeys && !patchKeys.has(field.name)) continue;
-
-    const constraints = field.directives.filter(
-      (d): d is { kind: 'constraint'; expr: string } => d.kind === 'constraint',
-    );
-
-    for (const constraint of constraints) {
-      const result = evaluateCelExpr(constraint.expr, field.name, properties);
-      if (result === false) {
-        failures.push({
-          step: 'constraint',
-          field: field.name,
-          message: `Constraint violated on field '${field.name}': ${constraint.expr}`,
-        });
-      } else if (result === null) {
-        // Expression requires CEL sidecar — record as a warning so callers
-        // know the constraint was NOT evaluated, rather than silently passing.
-        failures.push({
-          step: 'constraint',
-          field: field.name,
-          message: `Constraint on field '${field.name}' could not be evaluated inline (requires CEL sidecar): ${constraint.expr}`,
-          severity: 'warning',
-          expr: constraint.expr,
-        });
-      }
+  const check = async (rule: Rule, values: Record<string, unknown>, field?: string): Promise<void> => {
+    const on = field === undefined ? `'${type.name}'` : `field '${field}'`;
+    let message = `Constraint violated on ${on}: ${rule.expression}`;
+    try {
+      if (!rules) throw new Error('there is nothing to evaluate it with');
+      if (await rules.evaluate(rule.id, values, { unknown: unknownPaths(schema, values, type.name) })) return;
+    } catch (err) {
+      logger.warn({ rule: rule.id, err: err instanceof Error ? err.message : String(err) }, 'Constraint could not be evaluated');
+      message = `Constraint on ${on} cannot be checked: ${rule.expression}`;
     }
-  }
+    failures.push({ step: 'constraint', ...(field === undefined ? {} : { field }), message });
+  };
 
+  for (const field of type.fields) {
+    const value = properties[field.name];
+    if (value === undefined || value === null || (changed && !changed.has(field.name))) continue;
+    if (earlier.some((f) => f.field === field.name)) continue;
+    for (const rule of constraints.fields.get(field.name) ?? []) await check(rule, { value, this: whole }, field.name);
+  }
+  if (earlier.length === 0 && failures.length === 0) {
+    for (const rule of constraints.whole) await check(rule, { this: whole });
+  }
   return failures;
-}
-
-/**
- * Evaluate a simple CEL-like expression inline.
- * Returns true (pass), false (fail), or null (cannot evaluate).
- */
-function evaluateCelExpr(
-  expr: string,
-  fieldName: string,
-  properties: Record<string, unknown>,
-): boolean | null {
-  // Simple comparison: "this.fieldName > N" or "this.fieldName >= N"
-  const comparisonMatch = expr.match(
-    /^this\.(\w+)\s*(>=|<=|!=|==|>|<)\s*(.+)$/,
-  );
-  if (comparisonMatch) {
-    const [, refField, op, rawValue] = comparisonMatch;
-    const fieldValue = properties[refField!];
-    if (typeof fieldValue !== 'number') return null;
-    const numValue = Number(rawValue!.trim());
-    if (isNaN(numValue)) return null;
-
-    return applyNumericOp(fieldValue, op!, numValue);
-  }
-
-  // Bare "value OP N" — for field-level constraints where `value` refers to the field
-  const valueCompMatch = expr.match(
-    /^value\s*(>=|<=|!=|==|>|<)\s*(.+)$/,
-  );
-  if (valueCompMatch) {
-    const [, op, rawValue] = valueCompMatch;
-    const fieldValue = properties[fieldName];
-    if (typeof fieldValue !== 'number') return null;
-    const numValue = Number(rawValue!.trim());
-    if (isNaN(numValue)) return null;
-
-    return applyNumericOp(fieldValue, op!, numValue);
-  }
-
-  // size() check: "size(this.fieldName) > N"
-  const sizeMatch = expr.match(
-    /^size\(this\.(\w+)\)\s*(>|<|>=|<=|==|!=)\s*(\d+)$/,
-  );
-  if (sizeMatch) {
-    const [, refField, op, rawValue] = sizeMatch;
-    const fieldValue = properties[refField!];
-    return applySizeOp(fieldValue, op!, Number(rawValue));
-  }
-
-  // size(value) check: "size(value) > N" — for field-level constraints
-  const sizeValueMatch = expr.match(
-    /^size\(value\)\s*(>|<|>=|<=|==|!=)\s*(\d+)$/,
-  );
-  if (sizeValueMatch) {
-    const [, op, rawValue] = sizeValueMatch;
-    const fieldValue = properties[fieldName];
-    return applySizeOp(fieldValue, op!, Number(rawValue));
-  }
-
-  // Cannot evaluate — delegate to CEL sidecar
-  return null;
-}
-
-/** Apply a numeric comparison operator. */
-function applyNumericOp(left: number, op: string, right: number): boolean | null {
-  switch (op) {
-    case '>': return left > right;
-    case '<': return left < right;
-    case '>=': return left >= right;
-    case '<=': return left <= right;
-    case '==': return left === right;
-    case '!=': return left !== right;
-    default: return null;
-  }
-}
-
-/** Apply a size comparison. Returns null if value type is unsupported. */
-function applySizeOp(fieldValue: unknown, op: string, target: number): boolean | null {
-  let size: number;
-  if (typeof fieldValue === 'string') {
-    size = fieldValue.length;
-  } else if (Array.isArray(fieldValue)) {
-    size = fieldValue.length;
-  } else {
-    return null;
-  }
-  return applyNumericOp(size, op, target);
 }
 
 /**
@@ -496,42 +381,6 @@ function checkImmutableFields(
         step: 'immutable',
         field: field.name,
         message: `Field '${field.name}' is @immutable and cannot be changed after creation`,
-      });
-    }
-  }
-
-  return failures;
-}
-
-/**
- * Step 2b: Type-level constraint evaluation (Section 2.3.2).
- *
- * Evaluates @constraint directives applied to the type itself (not fields).
- * These use `this` to reference the full object state.
- */
-function evaluateTypeConstraints(
-  objectType: ObjectType,
-  properties: Record<string, unknown>,
-): ValidationFailure[] {
-  const failures: ValidationFailure[] = [];
-
-  const constraints = objectType.directives.filter(
-    (d): d is { kind: 'constraint'; expr: string } => d.kind === 'constraint',
-  );
-
-  for (const constraint of constraints) {
-    const result = evaluateCelExpr(constraint.expr, '', properties);
-    if (result === false) {
-      failures.push({
-        step: 'constraint',
-        message: `Type constraint violated on '${objectType.name}': ${constraint.expr}`,
-      });
-    } else if (result === null) {
-      failures.push({
-        step: 'constraint',
-        message: `Type constraint on '${objectType.name}' could not be evaluated inline (requires CEL sidecar): ${constraint.expr}`,
-        severity: 'warning',
-        expr: constraint.expr,
       });
     }
   }
@@ -605,6 +454,18 @@ function isComputedField(field: FieldDefinition): boolean {
 /** Check if a field is a link reference. */
 function isLinkField(field: FieldDefinition): boolean {
   return field.directives.some((d) => d.kind === 'link');
+}
+
+/** Refuses a write that expects another version than the one it is validated against. */
+export function assertVersion(what: string, version: number, expected: number | undefined): void {
+  if (expected === undefined || expected === version) return;
+  const error: PlatformError = {
+    code: 'VERSION_CONFLICT',
+    category: 'conflict',
+    message: `Version conflict on ${what}: expected ${expected}, found ${version}`,
+    retryable: true,
+  };
+  throw error;
 }
 
 /**

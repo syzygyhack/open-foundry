@@ -43,14 +43,13 @@ jobs:
         run: pnpm run typecheck
       - name: Unit tests
         run: pnpm run test
-      # With the toolchain the image is built with. The image scan does not see into
+      # With the toolchain that go.mod names. The image scan does not see into
       # WebAssembly, so the module's dependencies and Go itself are checked here.
       - name: Rule evaluator tests and known vulnerabilities (Go)
         working-directory: packages/cel-evaluator
         run: |
-          image=$(sed -n 's/^FROM \(golang:[^ ]*\) .*/\1/p' Dockerfile)
-          docker run --rm -v "$PWD:/app" -w /app "$image" sh -c \
-            'go test ./... && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan module'
+          docker run --rm -v "$PWD:/app" -w /app "golang:$(sed -n 's/^toolchain go//p' go.mod)-alpine" sh -c \
+            'go test ./... && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -C rules -scan module'
 
   postgres-integration:
     name: Postgres integration (AGE)
@@ -174,7 +173,6 @@ jobs:
             deploy-action-executor:latest \
             deploy-security-service:latest \
             deploy-sync-engine:latest \
-            deploy-cel-evaluator:latest \
             | gzip -1 > service-images.tar.gz
           ls -l service-images.tar.gz
 
@@ -354,7 +352,7 @@ jobs:
       - name: Scan all images (fail on HIGH/CRITICAL)
         run: |
           status=0
-          for img in cel-evaluator api-gateway ontology-engine action-executor security-service sync-engine; do
+          for img in api-gateway ontology-engine action-executor security-service sync-engine; do
             echo "::group::trivy deploy-$img"
             trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "deploy-$img:latest" || status=1
             echo "::endgroup::"

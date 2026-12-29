@@ -381,9 +381,9 @@ Everything else follows from the schema: the book is queryable over GraphQL, its
 history is at `/api/v1/books/<id>/history`, and the borrow emitted an event on
 the bus.
 
-> Development mode replaces authorization and CEL with allow-all stubs, so the
-> role checks in your preconditions are **not** enforced here. To see them bite,
-> run in production mode — see
+> Development mode evaluates your rules but allows every caller every permission,
+> and a request without a token comes from a user who holds the usual roles. To see
+> role checks and permissions bite, run in production mode — see
 > [development vs production](../deploy/README.md#development-mode-vs-production-mode).
 
 ## Where to go next

@@ -28,6 +28,7 @@
     "@openfoundry/spi": "workspace:*"
   },
   "devDependencies": {
+    "@openfoundry/cel-evaluator": "workspace:*",
     "@openfoundry/storage-memory": "workspace:*",
     "@types/node": "^24.19.4",
     "typescript": "^7.1.2",

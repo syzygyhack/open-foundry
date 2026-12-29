@@ -10,6 +10,17 @@ export {
   type ValidationResult,
 } from './objects/index.js';
 
+// Rules
+export {
+  constraintRules,
+  shapeOfField,
+  shapeOfType,
+  unknownPaths,
+  type Rule,
+  type Rules,
+  type RuleShape,
+} from './rules/index.js';
+
 // Links
 export {
   LinkManager,

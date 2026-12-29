@@ -51,7 +51,26 @@ jobs:
           set -uo pipefail
           status=0
           : > findings.md
-          for img in cel-evaluator api-gateway ontology-engine action-executor security-service sync-engine; do
+          # The image scan does not see into the WebAssembly of the rule evaluator.
+          echo "::group::govulncheck packages/cel-evaluator"
+          docker run --rm -v "$PWD/packages/cel-evaluator:/app" -w /app \
+            "golang:$(sed -n 's/^toolchain go//p' packages/cel-evaluator/go.mod)-alpine" \
+            go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -C rules -scan module \
+            > govulncheck.txt 2>&1 || status=1
+          cat govulncheck.txt
+          if [ "$status" -ne 0 ]; then
+            {
+              echo "### Rule evaluator (Go, in deploy-api-gateway)"
+              echo
+              # Without the lines on downloads, which would change the fingerprint below.
+              echo '```'
+              grep -E '^(Vulnerability|  *(More info|Standard library|Module|Found in|Fixed in))' govulncheck.txt || echo 'The check itself failed; see the run log.'
+              echo '```'
+              echo
+            } >> findings.md
+          fi
+          echo "::endgroup::"
+          for img in api-gateway ontology-engine action-executor security-service sync-engine; do
             echo "::group::trivy deploy-$img"
             # JSON is the authoritative output: the issue body is built from it,
             # and the run log gets a rendered table from the same scan.

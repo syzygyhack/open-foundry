@@ -2,8 +2,7 @@
  * Compiles the Go module to dist/rules.wasm.
  *
  * The Go version is the `toolchain` of go.mod, whichever `go` is installed, so that
- * every build has the same standard library. Where there is no Go, as in the Node stage
- * of an image, RULES_WASM names a file that was built elsewhere with the same command.
+ * every build has the same standard library.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,22 +14,18 @@ const output = `${here}dist/rules.wasm`;
 const MAX_PAGES = 2048;
 
 mkdirSync(`${here}dist`, { recursive: true });
-let built = process.env.RULES_WASM;
-if (!built) {
-  const toolchain = /^toolchain (go[\d.]+)$/m.exec(readFileSync(`${here}go.mod`, 'utf8'))?.[1];
-  if (!toolchain) throw new Error('go.mod names no toolchain');
-  built = output;
-  try {
-    execFileSync('go', ['build', '-buildmode=c-shared', '-trimpath', '-buildvcs=false', '-ldflags=-s', '-o', output, './wasm'], {
-      cwd: here, stdio: 'inherit', env: { ...process.env, GOTOOLCHAIN: toolchain, GOOS: 'wasip1', GOARCH: 'wasm', GOFLAGS: '' },
-    });
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw err;
-    console.error('Building the rule evaluator needs Go (https://go.dev/dl/). Any version from 1.21 on fetches the right one.');
-    process.exit(1);
-  }
+const toolchain = /^toolchain (go[\d.]+)$/m.exec(readFileSync(`${here}go.mod`, 'utf8'))?.[1];
+if (!toolchain) throw new Error('go.mod names no toolchain');
+try {
+  execFileSync('go', ['build', '-buildmode=c-shared', '-trimpath', '-buildvcs=false', '-ldflags=-s', '-o', output, './wasm'], {
+    cwd: here, stdio: 'inherit', env: { ...process.env, GOTOOLCHAIN: toolchain, GOOS: 'wasip1', GOARCH: 'wasm', GOFLAGS: '' },
+  });
+} catch (err) {
+  if (err.code !== 'ENOENT') throw err;
+  console.error('Building the rule evaluator needs Go (https://go.dev/dl/). Any version from 1.21 on fetches the right one.');
+  process.exit(1);
 }
-writeFileSync(output, limitMemory(readFileSync(built)));
+writeFileSync(output, limitMemory(readFileSync(output)));
 
 /** Sets the maximum of the module's one memory. */
 function limitMemory(wasm) {

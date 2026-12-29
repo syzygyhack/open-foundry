@@ -667,6 +667,34 @@ sideEffects:
   // Effect type discrimination
   // -----------------------------------------------------------------------
 
+  describe('what an effect depends on', () => {
+    const errorsOf = (effect: string) => parseActionManifest(`action: A\nversion: 1\nreversible: false\neffects:\n  - ${effect}`).errors.map((e) => e.path);
+    const EFFECTS = {
+      recordConsent: 'subject: p', updateObject: 'target: p, set: {a: b}', createLink: 'linkType: L, from: a, to: b',
+      createObject: 'objectType: T, properties: {a: b}', deleteLink: 'linkType: L',
+    };
+
+    it.each(['recordConsent', 'updateObject', 'createLink'] as const)('refuses a condition of %s that is not a rule, rather than always apply it', (type) => {
+      for (const condition of ['false', '""', "' '", 'null', '', '0', '[x]']) {
+        expect(errorsOf(`{type: ${type}, ${EFFECTS[type]}, condition: ${condition}}`), condition).toEqual(['effects[0].condition']);
+      }
+      expect(errorsOf(`{type: ${type}, ${EFFECTS[type]}, condition: "false"}`)).toEqual([]);
+      expect(errorsOf(`{type: ${type}, ${EFFECTS[type]}}`)).toEqual([]);
+    });
+
+    it.each(['createObject', 'deleteLink'] as const)('refuses a condition of %s, which would be ignored', (type) => {
+      expect(errorsOf(`{type: ${type}, ${EFFECTS[type]}, condition: "a == b"}`)).toEqual(['effects[0].condition']);
+      expect(errorsOf(`{type: ${type}, ${EFFECTS[type]}}`)).toEqual([]);
+    });
+
+    it('refuses a consent decision, purpose or evidence that would be ignored', () => {
+      for (const [key, value] of [['decision', 'DENIED'], ['decision', 'deny'], ['decision', 'false'], ['decision', 'null'], ['purpose', '5'], ['purpose', '""'], ['evidence', '[a]']]) {
+        expect(errorsOf(`{type: recordConsent, subject: p, ${key}: ${value}}`), `${key} ${value}`).toEqual([`effects[0].${key}`]);
+      }
+      expect(errorsOf('{type: recordConsent, subject: p, decision: DENY, purpose: RESEARCH, evidence: form}')).toEqual([]);
+    });
+  });
+
   describe('effect type discrimination', () => {
     it('discriminates all four effect types', () => {
       const yaml = `

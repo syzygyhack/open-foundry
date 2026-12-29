@@ -104,12 +104,6 @@ importers:
 
   packages/actions:
     dependencies:
-      '@grpc/grpc-js':
-        specifier: ^1.14.7
-        version: 1.14.7
-      '@grpc/proto-loader':
-        specifier: ^0.8.1
-        version: 0.8.1
       '@openfoundry/engine':
         specifier: workspace:*
         version: link:../engine
@@ -126,6 +120,9 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
+      '@openfoundry/cel-evaluator':
+        specifier: workspace:*
+        version: link:../cel-evaluator
       '@openfoundry/storage-memory':
         specifier: workspace:*
         version: link:../storage-memory
@@ -156,6 +153,9 @@ importers:
       '@openfoundry/actions':
         specifier: workspace:*
         version: link:../actions
+      '@openfoundry/cel-evaluator':
+        specifier: workspace:*
+        version: link:../cel-evaluator
       '@openfoundry/engine':
         specifier: workspace:*
         version: link:../engine
@@ -257,6 +257,9 @@ importers:
         specifier: workspace:*
         version: link:../spi
     devDependencies:
+      '@openfoundry/cel-evaluator':
+        specifier: workspace:*
+        version: link:../cel-evaluator
       '@openfoundry/storage-memory':
         specifier: workspace:*
         version: link:../storage-memory
@@ -439,6 +442,9 @@ importers:
       '@openfoundry/api':
         specifier: workspace:*
         version: link:../../packages/api
+      '@openfoundry/cel-evaluator':
+        specifier: workspace:*
+        version: link:../../packages/cel-evaluator
       '@openfoundry/odl':
         specifier: workspace:*
         version: link:../../packages/odl

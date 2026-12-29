@@ -16,8 +16,6 @@ export type {
   ActionExecutorConfig,
   SecurityLayer,
   PermissionResult,
-  CelEvaluator,
-  CelEvalResult,
   SideEffectHandler,
   SideEffectResult,
   AuditWriter,
@@ -25,3 +23,5 @@ export type {
   RelationshipWriter,
   LinkTupleMap,
 } from './types.js';
+
+export { packRules } from './rules.js';

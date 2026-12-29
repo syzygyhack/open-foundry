@@ -16,7 +16,8 @@
 
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ActionExecutor } from '@openfoundry/actions';
+import { ActionExecutor, packRules } from '@openfoundry/actions';
+import { compileRules } from '@openfoundry/cel-evaluator';
 import { ConsentService, AuditWriter } from '@openfoundry/security';
 import type { AuthorizationService } from '@openfoundry/security';
 import { PostgresAuditStore, PostgresConsentStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
@@ -43,10 +44,12 @@ async function environment(packNames: string[], maxPoolSize: number, root = PACK
   const audit = new AuditWriter(new PostgresAuditStore(storage.pool));
   const ran = new Set<string>();
   let failConsentAfterWrite = false;
+  // The links that rules name are read; every rule holds.
+  const paths = compileRules(packRules(packs.parsed, packs.parsed.actionTypes.map((a) => packs.manifestRegistry.get(a.name)!)));
   const executor = new ActionExecutor({
     storage,
     security: { checkPermission: async () => ({ allowed: true }) },
-    cel: { evaluate: async () => ({ value: true }) },
+    rules: { pathsOf: (id) => paths.get(id)!, evaluate: async () => true },
     auditWriter: { write: async (r) => { await audit.write(r); } },
     consentManager: new Proxy(consent, {
       get(target, key) {

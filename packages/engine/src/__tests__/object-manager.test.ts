@@ -1,10 +1,12 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import type { RequestContext, OntologySchema } from '@openfoundry/spi';
 import type { ParsedSchema } from '@openfoundry/odl';
 import { ObjectManager } from '../objects/object-manager.js';
 import { EngineEventEmitter } from '../events/event-emitter.js';
 import { InMemoryEventBus } from '../events/event-bus.js';
+import { constraintRules } from '../rules/index.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -125,6 +127,10 @@ const spiSchema: OntologySchema = {
 let storage: MemoryStorageProvider;
 let eventBus: InMemoryEventBus;
 let manager: ObjectManager;
+let rules: RuleEvaluator;
+
+beforeAll(async () => { rules = await RuleEvaluator.start(constraintRules(parsedSchema)); });
+afterAll(() => rules.close());
 
 function setup() {
   storage = new MemoryStorageProvider();
@@ -134,6 +140,7 @@ function setup() {
     storage,
     schema: parsedSchema,
     eventEmitter: emitter,
+    rules,
   });
 }
 

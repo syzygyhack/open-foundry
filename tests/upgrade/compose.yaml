@@ -41,8 +41,9 @@ services:
     environment:
       JWKS: ${JWKS:?}
 
+  # Only for the released v0.4.5; later gateways evaluate rules themselves.
   cel-evaluator:
-    image: ${CEL_IMAGE:?}
+    image: ${CEL_IMAGE:-unused}
     environment:
       CEL_PORT: "50051"
 
@@ -68,5 +69,4 @@ services:
       - ./seed-pack:/seed-pack:ro
     depends_on:
       openfga: { condition: service_started }
-      cel-evaluator: { condition: service_started }
       issuer: { condition: service_started }

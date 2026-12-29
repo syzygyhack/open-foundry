@@ -21,10 +21,12 @@ import type {
 import type { ParsedSchema } from '@openfoundry/odl';
 import { getTracer, withSpan, SpanAttributes } from '@openfoundry/observability';
 import {
+  assertVersion,
   validateObjectProperties,
   validationError,
   type ValidationResult,
 } from './validation.js';
+import type { Rules } from '../rules/index.js';
 import { EngineEventEmitter, type ChangeSet, type EventCause } from '../events/event-emitter.js';
 import type { ComputedFieldEvaluator } from '../computed/computed-field-evaluator.js';
 import type { LineageRecorder } from '../lineage/lineage-recorder.js';
@@ -37,6 +39,8 @@ export interface ObjectManagerConfig {
   storage: StorageProvider;
   schema: ParsedSchema;
   eventEmitter: EngineEventEmitter;
+  /** Evaluates constraints. Without it, a write that has one to meet is refused. */
+  rules?: Rules;
   /** Optional computed field evaluator for LAZY field resolution on reads. */
   computedFieldEvaluator?: ComputedFieldEvaluator;
   /** Optional lineage recorder for field-level provenance tracking. */
@@ -55,6 +59,7 @@ export class ObjectManager {
   private readonly storage: StorageProvider;
   private readonly schema: ParsedSchema;
   private readonly eventEmitter: EngineEventEmitter;
+  private readonly rules?: Rules;
   private readonly computedFieldEvaluator?: ComputedFieldEvaluator;
   private readonly lineageRecorder?: LineageRecorder;
 
@@ -62,6 +67,7 @@ export class ObjectManager {
     this.storage = config.storage;
     this.schema = config.schema;
     this.eventEmitter = config.eventEmitter;
+    this.rules = config.rules;
     this.computedFieldEvaluator = config.computedFieldEvaluator;
     this.lineageRecorder = config.lineageRecorder;
   }
@@ -182,6 +188,8 @@ export class ObjectManager {
         throw error;
       }
 
+      assertVersion(`${type}/${id}`, existing._version, expectedVersion);
+
       // Merge existing properties with updates for validation
       // (so required field checks work on partial updates)
       const merged = this.mergeProperties(existing, properties);
@@ -194,8 +202,8 @@ export class ObjectManager {
         throw validationError(validation.failures);
       }
 
-      // Update via SPI
-      const updated = await this.storage.updateObject(ctx, type, id, properties, expectedVersion);
+      // Only if it is still the object that was validated
+      const updated = await this.storage.updateObject(ctx, type, id, properties, existing._version);
 
       // Compute change set
       const changes = this.computeChanges(existing, properties);
@@ -345,6 +353,7 @@ export class ObjectManager {
       properties,
       ctx,
       this.storage,
+      this.rules,
       existingId,
       patchKeys,
     );

@@ -1288,7 +1288,7 @@ Each action manifest declares a `version` (integer). Versioning rules:
 
 ### 5.2 Expression Language
 
-> **Partly built.** Preconditions, conditions and constraints are CEL. Values in effects are a literal or a path such as `patient.currentWard`. Expressions are not checked when a pack loads.
+> **Partly built.** Preconditions, conditions and constraints are CEL. Values in effects are a literal or a path such as `patient.currentWard`. The gateway does not start with a rule that has a syntax error, an unknown variable or function, or a result that cannot be yes or no. Fields are not checked when a pack loads.
 
 Preconditions and effect expressions use **CEL (Common Expression Language)**, Google's open-source expression language designed for exactly this use case: evaluating security policies and business rules in a safe, sandboxed, performant manner.
 
@@ -1296,7 +1296,7 @@ CEL is chosen because it is well-specified with a formal grammar, type-checked a
 
 #### 5.2.1 CEL Environment
 
-> **Partly built.** `has_link`, `count_links` and `actor.hasPermission` are refused, because the gateway does not supply links or permissions. So are lists of links and computed fields. `now` is text, so date arithmetic on it fails.
+> **Partly built.** The gateway does not start with a rule that uses `has_link`, `count_links` or `actor.hasPermission`, because it does not supply links or permissions. A rule that reads a list of links or a computed field is refused when it runs. `now` is text, so date arithmetic on it fails.
 
 Actions execute CEL expressions within a defined environment. The following variables and functions are available.
 
@@ -1352,7 +1352,7 @@ The ODL compiler validates CEL expressions at schema compilation time and warns 
 
 #### 5.2.3 Type System
 
-> **Not built.** Values are typed as they arrive. Every number is a double and dates are text.
+> **Partly built.** `Int` is `int` and every other number a `double`, by the declared type. Dates and times are text. Types are not checked when a pack loads: a rule that mixes them is refused when it runs.
 
 CEL expressions are type-checked against the ODL schema. The compiler maps ODL types to CEL types:
 
@@ -1370,7 +1370,7 @@ CEL expressions are type-checked against the ODL schema. The compiler maps ODL t
 
 #### 5.2.4 CEL Runtime Strategy
 
-> **Partly built.** Rules run in the Go service, except simple comparisons in constraints. A development gateway without `CEL_EVALUATOR_URL` accepts every rule it would send there. In production, an action fails if a rule must be sent and the service cannot be reached.
+> **Partly built.** The reference implementation in Go runs inside the gateway, as WebAssembly on worker threads, in development too. A rule that takes too long, too many steps or too much memory is stopped, and the action refused. Values in effects are not CEL.
 
 The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use a canonical evaluator with compatibility guarantees:
 
@@ -2409,7 +2409,7 @@ GET /health
     "storage":       { "status": "HEALTHY", "latencyMs": 2 },
     "openfga":       { "status": "HEALTHY", "latencyMs": 3 },
     "eventBus":      { "status": "HEALTHY", "latencyMs": 5 },
-    "celEvaluator":  { "status": "HEALTHY", "latencyMs": 1 },
+    "rules":         { "status": "HEALTHY", "latencyMs": 1 },
     "consentStore":  { "status": "DEGRADED", "latencyMs": 450, "message": "Elevated latency" },
     "syncEngine":    { "status": "HEALTHY", "connectors": { "healthy": 1, "unhealthy": 0 } },
     "auditStore":    { "status": "HEALTHY", "latencyMs": 4 }
@@ -3035,7 +3035,7 @@ Cross-layer conformance tests validate API contracts and app-builder behaviour:
 
 > **Partly built.** Only the security suite runs in production mode. The other two use the development setup, which still checks tokens, hidden fields and consent, and evaluates rules.
 
-A development deployment (`NODE_ENV != production`) runs **allow-all stubs** for fast local iteration: the OpenFGA client, CEL evaluator, and security layer all permit everything, and an absent `Authorization` header yields a synthetic admin user. Functional tests that run in this mode therefore **do not** exercise authentication, ReBAC authorization, field redaction, or consent enforcement — those layers are inert.
+A development deployment (`NODE_ENV != production`) runs **allow-all stubs** for fast local iteration: the OpenFGA client and security layer permit everything, and an absent `Authorization` header yields a synthetic admin user. Functional tests that run in this mode therefore **do not** exercise authentication, ReBAC authorization, field redaction, or consent enforcement — those layers are inert.
 
 Conformance therefore REQUIRES a set of enforcement tests that run against `NODE_ENV=production` with real OIDC (token validation) and a real OpenFGA model loaded into a store. These verify the guarantees dev mode bypasses:
 
@@ -3331,7 +3331,6 @@ openfoundry/
 │   │   ├── src/
 │   │   │   ├── parser/          # Action manifest parser
 │   │   │   ├── executor/        # Execution pipeline
-│   │   │   ├── cel/             # CEL expression evaluator + ODL type integration
 │   │   │   └── sideeffects/     # Side-effect orchestration
 │   │   └── package.json
 │   ├── security/                # Security Layer

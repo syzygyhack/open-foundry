@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { parseActionManifest } from '../../parser/index.js';
-import { ActionExecutor } from '../action-executor.js';
+import { executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 scalar Money
@@ -37,11 +37,10 @@ const { manifest } = parseActionManifest('action: Try\nversion: 1\nreversible: f
 
 async function run(params: Record<string, unknown>) {
   let rules = 0;
-  const { success, errors } = await new ActionExecutor({
+  const { success, errors } = await executorWith({
     storage: new MemoryStorageProvider(),
     security: { checkPermission: async () => { rules++; return { allowed: true }; } },
-    cel: { evaluate: async () => { rules++; return { value: true }; } },
-  }).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
+  }, (real) => ({ evaluate: (...question) => { rules++; return real.evaluate(...question); } })).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
   return { success, errors, rules };
 }
 
@@ -91,20 +90,18 @@ describe('the types of action parameters', () => {
   it('gives the rules what was checked, whatever the caller changes meanwhile', async () => {
     const params: Record<string, unknown> = { needed: true, flag: false, texts: ['a'] };
     let seen: unknown;
-    await new ActionExecutor({
+    await executorWith({
       storage: new MemoryStorageProvider(),
       security: { checkPermission: async () => { params['flag'] = 'false'; (params['texts'] as unknown[]).push(1); return { allowed: true }; } },
-      cel: { evaluate: async (_rule, variables) => { seen = structuredClone(variables); return { value: true }; } },
-    }).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
+    }, () => ({ evaluate: async (_id, values) => { seen = structuredClone(values); return true; } })).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
     expect(seen).toMatchObject({ flag: false, texts: ['a'], params: { flag: false, texts: ['a'] } });
   });
 
   it('looks for the people concerned only when the parameters and the permission are right', async () => {
     const consentSubjects = vi.fn(async () => ['p1']);
-    const attempt = async (params: Record<string, unknown>, allowed: boolean) => (await new ActionExecutor({
+    const attempt = async (params: Record<string, unknown>, allowed: boolean) => (await executorWith({
       storage: new MemoryStorageProvider(),
       security: { checkPermission: async () => ({ allowed }) },
-      cel: { evaluate: async () => ({ value: true }) },
       consentManager: { checkConsent: async () => ({ allowed: false }) } as never,
     }).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, {
       requestContext: { tenantId: 't1', actorId: 'u1' }, consentPurpose: 'DIRECT_CARE', consentSubjects,
