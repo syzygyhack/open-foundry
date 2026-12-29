@@ -19,7 +19,7 @@ import type {
 } from '@openfoundry/spi';
 import type { ParsedSchema, LinkType, Cardinality } from '@openfoundry/odl';
 import { getTracer, withSpan, SpanAttributes } from '@openfoundry/observability';
-import { assertVersion, validateLinkProperties, validationError } from '../objects/validation.js';
+import { assertVersion, validateLinkProperties, validationError, withDefaults } from '../objects/validation.js';
 import type { Rules } from '../rules/index.js';
 import { EngineEventEmitter, type ChangeSet, type EventCause } from '../events/event-emitter.js';
 import { generateUUIDv7 } from './uuidv7.js';
@@ -74,7 +74,7 @@ export class LinkManager {
     type: string,
     fromId: string,
     toId: string,
-    properties: Record<string, unknown> | undefined,
+    given: Record<string, unknown> | undefined,
     ctx: RequestContext,
     cause?: EventCause,
   ): Promise<OntologyLink> {
@@ -86,7 +86,8 @@ export class LinkManager {
       // 1. Validate link type exists in schema
       const linkDef = this.getLinkTypeDefinition(type);
 
-      await this.assertValid(type, { ...properties });
+      const properties = withDefaults(this.schema, type, given ?? {});
+      await this.assertValid(type, properties);
 
       // 2. Validate from/to objects exist and are not soft-deleted
       await this.assertObjectExists(linkDef.from, fromId, ctx);

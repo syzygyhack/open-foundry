@@ -6,12 +6,10 @@ import type { ValidationResult } from '../validator/types.js';
 // ─── NHS Acute Domain Pack ODL fixture (same as parser test) ───
 
 const NHS_ACUTE_ODL = `
-extend schema @namespace(name: "nhs.acute", version: "0.1.0")
-
 type Patient @objectType {
   id: ID! @primary
   nhsNumber: String @unique @indexed
-  name: String! @sensitive @searchable(weight: 2.0)
+  name: String! @sensitive @searchable
   dateOfBirth: Date! @sensitive
   status: PatientStatus!
   triageCategory: TriageCategory
@@ -40,7 +38,7 @@ type Ward @objectType {
   name: String! @indexed
   specialty: String!
   capacity: Int! @constraint(expr: "value > 0")
-  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" }, cache: LAZY)
+  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" })
   patients: [Patient!]! @link(type: "AdmittedTo", direction: INBOUND)
   beds: [Bed!]! @link(type: "BedInWard", direction: INBOUND)
 }
@@ -50,7 +48,7 @@ type Bed @objectType {
   number: String! @indexed
   type: BedType!
   status: BedStatus!
-  ward: Ward! @link(type: "BedInWard", direction: OUTBOUND)
+  ward: Ward @link(type: "BedInWard", direction: OUTBOUND)
   patient: Patient @link(type: "OccupiesBed", direction: INBOUND)
 }
 
@@ -79,8 +77,8 @@ type Consultant @objectType {
 
 type DischargeRecord @objectType {
   id: ID! @primary
-  patient: Patient! @link(type: "DischargedPatient", direction: OUTBOUND)
-  ward: Ward! @link(type: "DischargedFromWard", direction: OUTBOUND)
+  patient: Patient @link(type: "DischargedPatient", direction: OUTBOUND)
+  ward: Ward @link(type: "DischargedFromWard", direction: OUTBOUND)
   destination: DischargeDestination!
   dischargeDate: DateTime!
   notes: String
@@ -158,10 +156,6 @@ function findErrors(result: ValidationResult, code: string) {
   return result.errors.filter(e => e.code === code);
 }
 
-function findWarnings(result: ValidationResult, code: string) {
-  return result.warnings.filter(w => w.code === code);
-}
-
 // ─── Tests ───
 
 describe('ODL Validator', () => {
@@ -174,17 +168,6 @@ describe('ODL Validator', () => {
       expect(result.errors).toHaveLength(0);
     });
 
-    it('may produce warnings but not errors', () => {
-      const schema = parseOdl(NHS_ACUTE_ODL);
-      const result = validateSchema(schema);
-
-      // Warnings are OK, errors are not
-      expect(result.valid).toBe(true);
-      for (const err of result.errors) {
-        // This should never execute if valid is true
-        expect(err).toBeUndefined();
-      }
-    });
   });
 
   describe('Rule 1: @primary field on ObjectTypes', () => {
@@ -356,70 +339,6 @@ describe('ODL Validator', () => {
     });
   });
 
-  describe('Rule 5: @unique on appropriate types', () => {
-    it('warns when @unique is on a list type', () => {
-      const odl = `
-        type Foo @objectType {
-          id: ID! @primary
-          tags: [String!]! @unique
-        }
-      `;
-      const schema = parseOdl(odl);
-      const result = validateSchema(schema);
-
-      const warns = findWarnings(result, 'UNIQUE_ON_LIST');
-      expect(warns).toHaveLength(1);
-      expect(warns[0]!.fieldName).toBe('tags');
-    });
-  });
-
-  describe('Rule 6: @constraint expressions', () => {
-    it('errors when constraint expression is empty', () => {
-      const odl = `
-        type Foo @objectType {
-          id: ID! @primary
-          count: Int! @constraint(expr: "")
-        }
-      `;
-      const schema = parseOdl(odl);
-      const result = validateSchema(schema);
-
-      expect(result.valid).toBe(false);
-      const errs = findErrors(result, 'EMPTY_CONSTRAINT_EXPR');
-      expect(errs).toHaveLength(1);
-    });
-
-    it('accepts valid constraint expressions', () => {
-      const odl = `
-        type Foo @objectType {
-          id: ID! @primary
-          count: Int! @constraint(expr: "value > 0")
-        }
-      `;
-      const schema = parseOdl(odl);
-      const result = validateSchema(schema);
-
-      expect(findErrors(result, 'EMPTY_CONSTRAINT_EXPR')).toHaveLength(0);
-    });
-  });
-
-  describe('Rule 7: @computed fields', () => {
-    it('errors when @computed has empty fn', () => {
-      const odl = `
-        type Foo @objectType {
-          id: ID! @primary
-          derived: Int @computed(fn: "")
-        }
-      `;
-      const schema = parseOdl(odl);
-      const result = validateSchema(schema);
-
-      expect(result.valid).toBe(false);
-      const errs = findErrors(result, 'COMPUTED_MISSING_FN');
-      expect(errs).toHaveLength(1);
-    });
-  });
-
   describe('Rule 8: @param only on actionType or function', () => {
     it('errors when @param is used on ObjectType field', () => {
       const odl = `
@@ -467,38 +386,6 @@ describe('ODL Validator', () => {
       const result = validateSchema(schema);
 
       expect(findErrors(result, 'PARAM_ON_NON_ACTION')).toHaveLength(0);
-    });
-  });
-
-  describe('Rule 9: Namespace validation', () => {
-    it('errors when namespace name is empty', () => {
-      const odl = `
-        extend schema @namespace(name: "", version: "1.0.0")
-        type Foo @objectType {
-          id: ID! @primary
-        }
-      `;
-      const schema = parseOdl(odl);
-      const result = validateSchema(schema);
-
-      expect(result.valid).toBe(false);
-      const errs = findErrors(result, 'EMPTY_NAMESPACE_NAME');
-      expect(errs).toHaveLength(1);
-    });
-
-    it('errors when namespace version is empty', () => {
-      const odl = `
-        extend schema @namespace(name: "test", version: "")
-        type Foo @objectType {
-          id: ID! @primary
-        }
-      `;
-      const schema = parseOdl(odl);
-      const result = validateSchema(schema);
-
-      expect(result.valid).toBe(false);
-      const errs = findErrors(result, 'EMPTY_NAMESPACE_VERSION');
-      expect(errs).toHaveLength(1);
     });
   });
 

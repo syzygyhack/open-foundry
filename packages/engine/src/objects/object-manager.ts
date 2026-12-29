@@ -23,6 +23,7 @@ import { getTracer, withSpan, SpanAttributes } from '@openfoundry/observability'
 import {
   assertVersion,
   validateObjectProperties,
+  withDefaults,
   validationError,
   type ValidationResult,
 } from './validation.js';
@@ -78,7 +79,7 @@ export class ObjectManager {
    */
   async create(
     type: string,
-    properties: Record<string, unknown>,
+    given: Record<string, unknown>,
     ctx: RequestContext,
     cause?: EventCause,
   ): Promise<OntologyObject> {
@@ -87,7 +88,7 @@ export class ObjectManager {
       [SpanAttributes.TENANT_ID]: ctx.tenantId,
       [SpanAttributes.OPERATION]: 'create',
     }, async () => {
-      // Validate
+      const properties = withDefaults(this.schema, type, given);
       const validation = await this.validate(type, properties, ctx);
       if (!validation.valid) {
         throw validationError(validation.failures);

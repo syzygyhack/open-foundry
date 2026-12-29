@@ -80,7 +80,7 @@ enum BookStatus {
 type Book @objectType {
   id: ID! @primary
   isbn: String @unique @indexed
-  title: String! @indexed @searchable(weight: 2.0)
+  title: String! @indexed @searchable
   author: String!
   status: BookStatus!
 

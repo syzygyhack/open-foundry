@@ -460,45 +460,9 @@ function generateSharedTypes(): string {
   ].join('\n');
 }
 
-function generateCustomScalars(schema: ParsedSchema): string {
-  // Collect all scalar types used across the schema that need explicit declaration
-  const usedScalars = new Set<string>();
-
-  const collectFromFields = (fields: FieldDefinition[]) => {
-    for (const f of fields) {
-      if (CUSTOM_SCALARS.includes(f.type.name)) {
-        usedScalars.add(f.type.name);
-      }
-    }
-  };
-
-  for (const obj of schema.objectTypes) collectFromFields(obj.fields);
-  for (const link of schema.linkTypes) collectFromFields(link.fields);
-  for (const action of schema.actionTypes) collectFromFields(action.fields);
-
-  // Also include user-defined scalars
-  for (const scalar of schema.scalars) {
-    usedScalars.add(scalar.name);
-  }
-
-  // DateTime is always needed for ChangeEvent.timestamp and BulkActionJob
-  usedScalars.add('DateTime');
-  // JSON needed for ToolDescriptor and BulkActionInput
-  usedScalars.add('JSON');
-
-  const lines: string[] = [];
-  for (const name of CUSTOM_SCALARS) {
-    if (usedScalars.has(name)) {
-      lines.push(`scalar ${name}`);
-    }
-  }
-  for (const scalar of schema.scalars) {
-    if (!CUSTOM_SCALARS.includes(scalar.name)) {
-      lines.push(`scalar ${scalar.name}`);
-    }
-  }
-
-  return lines.join('\n');
+/** Declared whether a pack uses them or not, so that a client can rely on them. */
+function generateCustomScalars(): string {
+  return CUSTOM_SCALARS.map((name) => `scalar ${name}`).join('\n');
 }
 
 function generateEnums(schema: ParsedSchema): string {
@@ -559,7 +523,7 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   const objectTypeNames = new Set(schema.objectTypes.map(o => o.name));
 
   // 1. Custom scalar declarations
-  const scalars = generateCustomScalars(schema);
+  const scalars = generateCustomScalars();
   if (scalars) sections.push(scalars);
 
   // 2. Enums from the ODL schema

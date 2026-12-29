@@ -13,6 +13,6 @@ type Case @objectType {
   summary: String
   openDate: DateTime!
   closeDate: DateTime
-  alertCount: Int @computed(fn: "countLinks", args: { type: "AlertCase" }, cache: LAZY)
+  alertCount: Int @computed(fn: "countLinks", args: { type: "AlertCase" })
   alerts: [Alert!]! @link(type: "AlertCase", direction: INBOUND)
 }

@@ -15,8 +15,6 @@ export type Cardinality = 'ONE_TO_ONE' | 'ONE_TO_MANY' | 'MANY_TO_ONE' | 'MANY_T
 
 export type Direction = 'INBOUND' | 'OUTBOUND';
 
-export type CacheStrategy = 'LAZY' | 'EAGER' | 'NONE';
-
 // ─── Field Directives ───
 
 export interface PrimaryDirective {
@@ -54,8 +52,6 @@ export interface ComputedDirective {
   kind: 'computed';
   fn: string;
   args?: DirectiveArgValue;
-  cache?: CacheStrategy;
-  ttl?: string;
 }
 
 export interface ConstraintDirective {
@@ -68,20 +64,8 @@ export interface DefaultDirective {
   value: DirectiveArgValue;
 }
 
-export interface DeprecatedDirective {
-  kind: 'deprecated';
-  reason: string;
-}
-
-export interface TerminologyDirective {
-  kind: 'terminology';
-  system: string;
-}
-
 export interface SearchableDirective {
   kind: 'searchable';
-  weight?: number;
-  analyzer?: string;
 }
 
 export interface ImmutableDirective {
@@ -100,14 +84,14 @@ export type FieldDirective =
   | ComputedDirective
   | ConstraintDirective
   | DefaultDirective
-  | DeprecatedDirective
-  | TerminologyDirective
   | SearchableDirective;
 
 // ─── Type Directives ───
 
 export interface ObjectTypeDirective {
   kind: 'objectType';
+  /** Such as `Facilities`; by the rules of English if it is left out. */
+  plural?: string;
 }
 
 export interface LinkTypeDirective {
@@ -129,12 +113,6 @@ export interface ActionTypeDirective {
   permission?: string;
 }
 
-export interface FunctionDirective {
-  kind: 'function';
-  runtime: string;
-  entry: string;
-}
-
 /** Type-level @constraint directive (Section 2.3.2). Uses `this` to reference the object. */
 export interface TypeConstraintDirective {
   kind: 'constraint';
@@ -145,8 +123,6 @@ export type TypeDirective =
   | ObjectTypeDirective
   | LinkTypeDirective
   | ActionTypeDirective
-  | FunctionDirective
-  | DeprecatedDirective
   | TypeConstraintDirective;
 
 // ─── Field type reference ───
@@ -178,7 +154,6 @@ export interface ObjectType {
   name: string;
   description?: string;
   fields: FieldDefinition[];
-  interfaces: string[];
   directives: TypeDirective[];
 }
 
@@ -220,38 +195,11 @@ export interface EnumDefinition {
   values: EnumValue[];
 }
 
-// ─── Interface ───
-
-export interface InterfaceDefinition {
-  kind: 'interface';
-  name: string;
-  description?: string;
-  fields: FieldDefinition[];
-}
-
-// ─── Scalar ───
-
-export interface ScalarDefinition {
-  kind: 'scalar';
-  name: string;
-  description?: string;
-}
-
-// ─── Namespace ───
-
-export interface NamespaceMetadata {
-  name: string;
-  version: string;
-}
-
 // ─── Parsed Schema (top-level AST) ───
 
 export interface ParsedSchema {
-  namespace?: NamespaceMetadata;
   objectTypes: ObjectType[];
   linkTypes: LinkType[];
   actionTypes: ActionType[];
   enums: EnumDefinition[];
-  interfaces: InterfaceDefinition[];
-  scalars: ScalarDefinition[];
 }

@@ -11,8 +11,6 @@ function emptySchema(): ParsedSchema {
     linkTypes: [],
     actionTypes: [],
     enums: [],
-    interfaces: [],
-    scalars: [],
   };
 }
 
@@ -25,7 +23,6 @@ function objectType(
     kind: 'objectType',
     name,
     fields,
-    interfaces: [],
     directives: [{ kind: 'objectType' }],
   };
 }

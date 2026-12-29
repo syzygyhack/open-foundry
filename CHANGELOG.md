@@ -42,8 +42,15 @@ are called out under **Breaking changes**.
   - Give every link type its `cardinality`, and every type one of `@objectType`,
     `@linkType` and `@actionType`.
   - Remove what has no effect: `undo` and `retryDelay` in manifests, and in ODL
-    `@default`, `@deprecated`, `@terminology`, `@function`, and directives where
-    they did nothing, such as `@constraint` on a parameter of an action.
+    `@deprecated`, `@terminology`, `@function`, interfaces, `scalar` lines, `weight`
+    and `analyzer` of `@searchable`, `cache` and `ttl` of `@computed`, and directives
+    where they did nothing, such as `@constraint` on a parameter of an action.
+  - Give a field with `@link` a list type if there can be several, and no `!`
+    if there is one: the API never promised it.
+  - Replace stored lists. PostgreSQL never kept them: `[String]` came back as text,
+    and `[Int]` was refused. Use `String` to keep the text that is stored now, `JSON`
+    in a new field for a list of values, and a link type for objects.
+  - Make a field that gives the links themselves a list, such as `[AdmittedTo!]`.
 
   Also refused: keys, directives and arguments that are not known; a primary field
   that is not `id: ID!`; a `@link` field whose type is not what the link leads to; YAML aliases; a
@@ -56,7 +63,19 @@ are called out under **Breaking changes**.
   `camelCase`, names of the platform such as `User` or `ObjectSet`, names that end like
   generated types (`Filter`, `Connection`, `Input` and others), and two names that
   become one in the API or the database, such as `Bed` and `Beds`, or `LabTest` and
-  `Labtest`.
+  `Labtest`. So are names that every JavaScript object has, such as `constructor`. The
+  plural of an object type must differ from every object type, itself included; where
+  the rules of English give a wrong one, declare it with `@objectType(plural: ...)`.
+- **Actions can only set fields that the type has.** The name of a column, such as
+  `review_status`, used to set `reviewStatus` past all its checks. A link without a
+  required field is refused before anything is written; PostgreSQL refused it already.
+- **A `JSON` field does not take a bare text.** PostgreSQL read it as JSON, so `"5"`
+  became the number 5, and `"abc"` was refused. Send the object or list itself, not
+  its text.
+- **`@readonly` has an effect:** an action that sets such a field is refused. Seeds
+  can set it. No shipped pack uses it on a type.
+- **The core pack has no types any more.** Its interfaces never appeared in the API,
+  and its scalars need no declaration. Packs still depend on `openfoundry.core`.
 - **The CEL evaluator service is gone.** The gateway evaluates rules itself. Remove
   the `cel-evaluator` container, and `CEL_EVALUATOR_URL`, `CEL_PORT` and, in the
   chart, `celEvaluator` and `celEvaluatorService` from your settings; they do
@@ -83,6 +102,9 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **`@default(value: ...)`** gives a new object or link a constant where a field was
+  left out, in actions and seeds. An explicit `null` stays. It used to lift the check of
+  required fields without filling in the value, so that PostgreSQL refused the object.
 - **JSON Schemas for the files of a pack**, in `packages/packs/schemas`, for editors.
   They are what the gateway itself checks with.
 - **The specification says what is built.** A note under a heading marks what does

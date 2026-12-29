@@ -21,7 +21,7 @@ describe('the names of a pack', () => {
   it('may be ordinary words, results among them', () => {
     const odl = ['Patient', 'LabResult', 'HTTPLog', 'Case', 'Event', 'Role', 'Icd10Code', 'Audit', 'Consent', 'Node', 'Pack', 'Search', 'Tenant'].map((n) => object(n)).join('')
       + link('AdmittedTo') + link('Relationship') + link('HasGP') + link('HasGp').replace('from: "A"', 'from: "C"') + action('AdmitPatient') + action('RecordLab') + action('RecordLabResult')
-      + 'enum BedStatus { FREE }\nenum AntiMoneyLaunderingCustomerDueDiligenceReviewStatus { DONE }\nscalar Date\n';
+      + 'enum BedStatus { FREE }\nenum AntiMoneyLaunderingCustomerDueDiligenceReviewStatus { DONE }\n';
     expect(namesIn(odl)).toEqual([]);
   });
 
@@ -33,6 +33,8 @@ describe('the names of a pack', () => {
     ['a parameter that rules already have', action('Admit', 'actor'), 2, /"actor"/],
     ['a name of the platform', object('User'), 1, /"User" is a name of the platform/],
     ['a name that is planned', object('AuditRecord'), 1, /name of the platform/],
+    ['a field that every JavaScript object has', object('Patient', 'constructor: String'), 3, /"constructor" is a name that JavaScript gives/],
+    ['a type that every JavaScript object has', object('Constructor'), 1, /"constructor".*JavaScript/],
     ['a word of the permission rules', object('Model'), 1, /permission rules/],
     ['a name that ends like a generated one', object('WardFilter'), 1, /ends in "Filter"/],
     ['an enum that ends like one', 'enum SortOrderBy { A }\n', 1, /ends in "OrderBy"/],
@@ -51,6 +53,14 @@ describe('the names of a pack', () => {
     ['a type that actions would make under the name of the caller', object('Actor'), 1, /"actor".*every rule has already/],
     ['an action whose result is one of the platform', action('Aggregate'), 1, /"Aggregate" and the platform.*"AggregateResult"/],
     ['a type whose filter is one of the platform', object('Tool'), 1, /"Tool" and the platform.*"ToolFilter"/],
+    ['a type whose plural is itself', object('Staff').replace('@objectType', '@objectType(plural: "Staff")'), 1, /plural of "Staff".*differ/],
+    ['a declared plural that is another type', object('Person').replace('@objectType', '@objectType(plural: "People")') + object('People'), 5, /"People" and "Person"/],
+    ['a plural by the rules of English that is another type', object('Facility') + object('Facilities'), 5, /"Facilities" and "Facility"/],
+    ['two types with one plural', object('Person').replace('@objectType', '@objectType(plural: "People")') + object('Human').replace('@objectType', '@objectType(plural: "People")'), 5, /"Human" and "Person".*"people"/],
+    ['a plural that is another query of the same type', object('Case').replace('@objectType', '@objectType(plural: "CaseAggregate")'), 1, /"caseAggregate".*twice/],
+    ['a declared plural whose search is another type', object('Person').replace('@objectType', '@objectType(plural: "People")') + object('SearchPeople'), 5, /"SearchPeople" and "Person".*"searchPeople"/],
+    ['a declared plural that is a query of the platform', object('Gadget').replace('@objectType', '@objectType(plural: "AvailableTools")'), 1, /availableTools/],
+    ['a declared plural that is a path of the platform', object('Deed').replace('@objectType', '@objectType(plural: "Actions")'), 1, /REST path "\/actions"/],
     ['two link types of one type that are one in the permission rules', link('HasGP') + link('HasGp'), 4, /"a\.has_gp"/],
     ['two unique fields with one index, of which the second would not be made', object('Visit', 'doctorCode: String @unique') + object('VisitDoctor', 'code: String @unique'), 5, /index "uq_visit_doctor_code"/],
     ['two unique fields whose index is one when PostgreSQL has cut its name', `type ${'Visit'.repeat(8)} @objectType {\n  id: ID! @primary\n  ${'code'.repeat(6)}A: String @unique\n  ${'code'.repeat(6)}B: String @unique\n}\n`, 1, /too long|index/],
@@ -59,7 +69,6 @@ describe('the names of a pack', () => {
     ['a type whose table is the search index of a unique field', object('Visit', 'code: String @unique @searchable') + object('IdxVisitCode'), 5, /"idx_visit_code"/],
     ['a link type so long that its two indexes are one', link('A' + 'b'.repeat(54)), 1, /too long/],
     ['a type whose table is the index of another', object('Bed', 'code: String @indexed') + object('IdxBedCode'), 5, /"idx_bed_code"/],
-    ['a scalar of its own', 'scalar Query\n', 1, /cannot define scalars/],
     ['a link type too long for a table', link('A' + 'b'.repeat(63)), 1, /too long/],
     ['a name too long for a table', object('A' + 'b'.repeat(60)), 1, /too long/],
     ['a primary field of another name', 'type Patient @objectType {\n  code: ID! @primary\n}\n', 1, /primary field.*"id"/],

@@ -3,7 +3,7 @@
 type Product @objectType {
   id: ID! @primary
   sku: String! @unique @indexed
-  name: String! @indexed @searchable(weight: 2.0)
+  name: String! @indexed @searchable
   category: String! @indexed
   unitOfMeasure: String!
   reorderPoint: Int! @constraint(expr: "value >= 0")

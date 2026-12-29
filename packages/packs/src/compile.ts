@@ -246,8 +246,6 @@ function mergeSchemas(packs: readonly Pack[]): ParsedSchema {
     linkTypes: parsed.flatMap((s) => s.linkTypes),
     actionTypes: parsed.flatMap((s) => s.actionTypes),
     enums: parsed.flatMap((s) => s.enums),
-    interfaces: parsed.flatMap((s) => s.interfaces),
-    scalars: parsed.flatMap((s) => s.scalars),
   };
 }
 

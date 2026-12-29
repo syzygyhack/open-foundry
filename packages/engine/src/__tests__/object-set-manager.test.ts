@@ -37,7 +37,6 @@ const parsedSchema: ParsedSchema = {
           directives: [],
         },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -55,15 +54,12 @@ const parsedSchema: ParsedSchema = {
           directives: [],
         },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
   ],
   linkTypes: [],
   actionTypes: [],
   enums: [],
-  interfaces: [],
-  scalars: [],
 };
 
 const spiSchema: OntologySchema = {

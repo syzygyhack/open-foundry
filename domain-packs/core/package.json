@@ -1,7 +1,7 @@
 {
   "name": "@openfoundry/domain-pack-core",
   "version": "1.0.0",
-  "description": "Open Foundry core domain pack — base interfaces, value types, and custom scalars",
+  "description": "Open Foundry core domain pack — what other packs name as a dependency",
   "type": "module",
   "private": true,
   "scripts": {
@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@openfoundry/odl": "workspace:*",
+    "@openfoundry/packs": "workspace:*",
     "@types/node": "^24.19.4",
     "vitest": "^5.1.0"
   }

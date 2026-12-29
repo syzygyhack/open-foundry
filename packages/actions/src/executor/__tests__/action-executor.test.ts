@@ -48,7 +48,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'name', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
         { name: 'currentWard', type: { name: 'String', nonNull: false, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -58,7 +57,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
         { name: 'name', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -68,7 +66,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
         { name: 'status', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -78,7 +75,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
         { name: 'name', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -92,7 +88,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'dischargeDate', type: { name: 'String', nonNull: false, isList: false, listElementNonNull: false }, directives: [] },
         { name: 'notes', type: { name: 'String', nonNull: false, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
   ],
@@ -105,6 +100,8 @@ const NHS_SCHEMA: ParsedSchema = {
       cardinality: 'MANY_TO_ONE',
       fields: [
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
+        { name: 'admissionDate', type: { name: 'DateTime', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
+        { name: 'reason', type: { name: 'String', nonNull: false, isList: false, listElementNonNull: false }, directives: [] },
       ],
       directives: [{ kind: 'linkType', from: 'Patient', to: 'Ward', cardinality: 'MANY_TO_ONE' }],
     },
@@ -116,6 +113,8 @@ const NHS_SCHEMA: ParsedSchema = {
       cardinality: 'MANY_TO_ONE',
       fields: [
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
+        { name: 'assignedDate', type: { name: 'DateTime', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
+        { name: 'role', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
       directives: [{ kind: 'linkType', from: 'Patient', to: 'Consultant', cardinality: 'MANY_TO_ONE' }],
     },
@@ -127,6 +126,7 @@ const NHS_SCHEMA: ParsedSchema = {
       cardinality: 'ONE_TO_ONE',
       fields: [
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
+        { name: 'assignedAt', type: { name: 'DateTime', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
       directives: [{ kind: 'linkType', from: 'Patient', to: 'Bed', cardinality: 'ONE_TO_ONE' }],
     },
@@ -178,8 +178,6 @@ const NHS_SCHEMA: ParsedSchema = {
     },
   ],
   enums: [],
-  interfaces: [],
-  scalars: [],
 };
 
 // SPI OntologySchema for the storage provider

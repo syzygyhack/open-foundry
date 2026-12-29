@@ -45,7 +45,6 @@ export const NHS_SCHEMA: ParsedSchema = {
         { name: 'clinicalNotes', type: { name: 'String', nonNull: false, isList: false, listElementNonNull: false }, directives: [{ kind: 'sensitive' }] },
         { name: 'currentWard', type: { name: 'String', nonNull: false, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -57,7 +56,6 @@ export const NHS_SCHEMA: ParsedSchema = {
         { name: 'specialty', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
         { name: 'capacity', type: { name: 'Int', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -68,7 +66,6 @@ export const NHS_SCHEMA: ParsedSchema = {
         { name: 'number', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
         { name: 'status', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -80,7 +77,6 @@ export const NHS_SCHEMA: ParsedSchema = {
         { name: 'name', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
         { name: 'specialty', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -94,7 +90,6 @@ export const NHS_SCHEMA: ParsedSchema = {
         { name: 'dischargeDate', type: { name: 'String', nonNull: false, isList: false, listElementNonNull: false }, directives: [] },
         { name: 'notes', type: { name: 'String', nonNull: false, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
   ],
@@ -199,8 +194,6 @@ export const NHS_SCHEMA: ParsedSchema = {
     },
   ],
   enums: [],
-  interfaces: [],
-  scalars: [],
 };
 
 // ---------------------------------------------------------------------------

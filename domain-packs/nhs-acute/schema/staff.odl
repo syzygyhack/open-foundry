@@ -5,7 +5,7 @@
 # previously had no ODL type, so CDM Practitioner coverage was consultant-only.
 # Staff is operational reference data (seed-provisioned, like Consultant) and
 # projects to the CDM Practitioner resource alongside Consultant.
-type Staff @objectType {
+type Staff @objectType(plural: "StaffMembers") {
   id: ID! @primary
   staffId: String @unique @indexed
   name: String!

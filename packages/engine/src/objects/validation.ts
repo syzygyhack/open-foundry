@@ -27,7 +27,7 @@ const logger = createLogger('engine');
 /** A single validation failure. */
 export interface ValidationFailure {
   /** The pipeline step that failed. */
-  step: 'schema' | 'constraint' | 'uniqueness' | 'cardinality' | 'referential_integrity' | 'immutable';
+  step: 'schema' | 'constraint' | 'uniqueness' | 'cardinality' | 'referential_integrity' | 'immutable' | 'readonly';
   /** The field that caused the failure (if applicable). */
   field?: string;
   /** Human-readable message. */
@@ -56,7 +56,9 @@ const SCALAR_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   DateTime: (v) => typeof v === 'string' || v instanceof Date,
   Duration: (v) => typeof v === 'string' || (typeof v === 'object' && v !== null),
   GeoPoint: (v) => typeof v === 'object' && v !== null,
-  JSON: (_v) => true,
+  // PostgreSQL reads a text as JSON, so "5" would be stored as the number and "a" not at
+  // all. Dates and intervals, copied from other fields, and NaN are no JSON either.
+  JSON: (v) => typeof v === 'object' && v !== null ? !(v instanceof Date) && !('toPostgres' in v) : typeof v === 'boolean' || Number.isFinite(v),
   URI: (v) => typeof v === 'string',
 };
 
@@ -127,17 +129,16 @@ export async function validateObjectProperties(
 }
 
 /**
- * Validates the properties of a link: types, enum values and constraints. On an
- * update, `properties` is the link as it will be, and `changed` what is new. Required link fields that are absent are not reported, because
- * no provider has ever refused them and shipped packs rely on that (AdmitPatient
- * creates OccupiesBed without its `assignedAt`).
+ * Validates the properties of a link: names, required fields, types, enum values and
+ * constraints. On an update, `properties` is the link as it will be, and `changed` what
+ * is new.
  */
 export async function validateLinkProperties(
   schema: ParsedSchema,
   linkTypeName: string,
   properties: Record<string, unknown>,
   rules: Rules | undefined,
-  changed: Set<string> = new Set(Object.keys(properties)),
+  changed?: Set<string>,
   existingId?: string,
 ): Promise<ValidationResult> {
   const linkType = schema.linkTypes.find((t) => t.name === linkTypeName);
@@ -153,6 +154,29 @@ export async function validateLinkProperties(
   return { valid: failures.length === 0, failures };
 }
 
+/**
+ * The properties of a new object or link, with its `@default` values for the fields that
+ * were left out. A null stays: it says that the value is not known, and a default in its
+ * place would be a record of something that nobody said. Not for updates.
+ */
+export function withDefaults(schema: ParsedSchema, typeName: string, properties: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const result = { ...properties };
+  const type = [...schema.objectTypes, ...schema.linkTypes].find((t) => t.name === typeName);
+  for (const { name, directives } of type?.fields ?? []) {
+    const directive = directives.find((d) => d.kind === 'default');
+    if (directive && result[name] === undefined) result[name] = directive.value;
+  }
+  return result;
+}
+
+/** Fields that an action may not write: `@readonly` leaves them to seeds and imports. */
+export function checkWritable(schema: ParsedSchema, typeName: string, fields: Iterable<string>): ValidationFailure[] {
+  const type = [...schema.objectTypes, ...schema.linkTypes].find((t) => t.name === typeName);
+  return [...fields]
+    .filter((name) => type?.fields.some((f) => f.name === name && f.directives.some((d) => d.kind === 'readonly')))
+    .map((field) => ({ step: 'readonly', field, message: `Field '${field}' is @readonly and cannot be set by an action` }));
+}
+
 /** What a client can send for a parameter, where that differs from what storage gives. */
 const PARAMETER_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   ...SCALAR_TYPE_CHECKS,
@@ -161,6 +185,7 @@ const PARAMETER_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   Float: (v) => Number.isFinite(v),
   Duration: (v) => typeof v === 'string',
   GeoPoint: (v) => typeof v === 'object' && !Array.isArray(v),
+  JSON: () => true,
 };
 
 /**
@@ -213,6 +238,15 @@ function validateSchema(
 ): ValidationFailure[] {
   const failures: ValidationFailure[] = [];
 
+  // Storage makes column names of these, so `review_status` would reach the column of
+  // `reviewStatus` past every check of that field.
+  for (const name of patchKeys ?? Object.keys(properties)) {
+    const field = fields.find((f) => f.name === name);
+    if (!field || isSystemField(field) || isComputedField(field) || isLinkField(field)) {
+      failures.push({ step: 'schema', field: name, message: `The type has no field '${name}' that can be set` });
+    }
+  }
+
   for (const field of fields) {
     if (patchKeys && !patchKeys.has(field.name)) continue;
     // Skip system fields (_id, etc.) and computed/link/primary fields
@@ -224,16 +258,12 @@ function validateSchema(
 
     // Check required fields (nonNull means required)
     if (field.type.nonNull && (value === undefined || value === null)) {
-      // Skip if field has a @default directive
-      const hasDefault = field.directives.some((d) => d.kind === 'default');
-      if (!hasDefault) {
-        failures.push({
-          step: 'schema',
-          field: field.name,
-          message: `Required field '${field.name}' is missing`,
-        });
-        continue;
-      }
+      failures.push({
+        step: 'schema',
+        field: field.name,
+        message: `Required field '${field.name}' is missing`,
+      });
+      continue;
     }
 
     // Skip further checks if value is not provided (optional field)

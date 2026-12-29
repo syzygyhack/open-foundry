@@ -17,9 +17,6 @@ import {
   type ValueNode,
   type ObjectTypeDefinitionNode,
   type EnumTypeDefinitionNode,
-  type InterfaceTypeDefinitionNode,
-  type ScalarTypeDefinitionNode,
-  type SchemaExtensionNode,
   type FieldDefinitionNode,
 } from 'graphql';
 
@@ -30,8 +27,6 @@ import type {
   ActionType,
   EnumDefinition,
   EnumValue,
-  InterfaceDefinition,
-  ScalarDefinition,
   FieldDefinition,
   FieldTypeRef,
   FieldDirective,
@@ -39,7 +34,6 @@ import type {
   DirectiveArgValue,
   Cardinality,
   Direction,
-  CacheStrategy,
 } from './types.js';
 
 /**
@@ -58,13 +52,10 @@ export function parseOdl(source: string): ParsedSchema {
 
 function extractSchema(doc: DocumentNode): ParsedSchema {
   const schema: ParsedSchema = {
-    namespace: undefined,
     objectTypes: [],
     linkTypes: [],
     actionTypes: [],
     enums: [],
-    interfaces: [],
-    scalars: [],
   };
 
   for (const def of doc.definitions) {
@@ -75,31 +66,10 @@ function extractSchema(doc: DocumentNode): ParsedSchema {
       case 'EnumTypeDefinition':
         schema.enums.push(extractEnum(def));
         break;
-      case 'InterfaceTypeDefinition':
-        schema.interfaces.push(extractInterface(def));
-        break;
-      case 'ScalarTypeDefinition':
-        schema.scalars.push(extractScalar(def));
-        break;
-      case 'SchemaExtension':
-        extractNamespace(def, schema);
-        break;
     }
   }
 
   return schema;
-}
-
-// ─── Namespace extraction ───
-
-function extractNamespace(def: SchemaExtensionNode, schema: ParsedSchema): void {
-  const nsDirective = findDirective(def.directives, 'namespace');
-  if (nsDirective) {
-    schema.namespace = {
-      name: getStringArg(nsDirective, 'name') ?? '',
-      version: getStringArg(nsDirective, 'version') ?? '',
-    };
-  }
 }
 
 // ─── Object type processing (routes to objectType, linkType, or actionType) ───
@@ -131,7 +101,6 @@ function extractObjectType(def: ObjectTypeDefinitionNode): ObjectType {
     name: def.name.value,
     description: def.description?.value,
     fields: extractFields(def.fields),
-    interfaces: (def.interfaces ?? []).map(i => i.name.value),
     directives: extractTypeDirectives(def.directives),
   };
 }
@@ -180,27 +149,6 @@ function extractEnum(def: EnumTypeDefinitionNode): EnumDefinition {
       description: v.description?.value,
       directives: extractFieldDirectives(v.directives),
     } satisfies EnumValue)),
-  };
-}
-
-// ─── Interface ───
-
-function extractInterface(def: InterfaceTypeDefinitionNode): InterfaceDefinition {
-  return {
-    kind: 'interface',
-    name: def.name.value,
-    description: def.description?.value,
-    fields: extractFields(def.fields),
-  };
-}
-
-// ─── Scalar ───
-
-function extractScalar(def: ScalarTypeDefinitionNode): ScalarDefinition {
-  return {
-    kind: 'scalar',
-    name: def.name.value,
-    description: def.description?.value,
   };
 }
 
@@ -293,8 +241,6 @@ function parseFieldDirective(d: DirectiveNode): FieldDirective | null {
         kind: 'computed',
         fn: getStringArg(d, 'fn') ?? '',
         args: getArgValue(d, 'args'),
-        cache: getEnumArg(d, 'cache') as CacheStrategy | undefined,
-        ttl: getStringArg(d, 'ttl') ?? undefined,
       };
     case 'constraint':
       return {
@@ -306,22 +252,8 @@ function parseFieldDirective(d: DirectiveNode): FieldDirective | null {
         kind: 'default',
         value: getArgValue(d, 'value') ?? null,
       };
-    case 'deprecated':
-      return {
-        kind: 'deprecated',
-        reason: getStringArg(d, 'reason') ?? '',
-      };
-    case 'terminology':
-      return {
-        kind: 'terminology',
-        system: getStringArg(d, 'system') ?? '',
-      };
     case 'searchable':
-      return {
-        kind: 'searchable',
-        weight: getFloatArg(d, 'weight'),
-        analyzer: getStringArg(d, 'analyzer') ?? undefined,
-      };
+      return { kind: 'searchable' };
     case 'immutable':
       return { kind: 'immutable' };
     default:
@@ -335,9 +267,11 @@ function extractTypeDirectives(directives: readonly DirectiveNode[] | undefined)
 
   for (const d of directives) {
     switch (d.name.value) {
-      case 'objectType':
-        result.push({ kind: 'objectType' });
+      case 'objectType': {
+        const plural = getStringArg(d, 'plural');
+        result.push(plural ? { kind: 'objectType', plural } : { kind: 'objectType' });
         break;
+      }
       case 'linkType':
         result.push({
           kind: 'linkType',
@@ -351,19 +285,6 @@ function extractTypeDirectives(directives: readonly DirectiveNode[] | undefined)
         result.push(permission ? { kind: 'actionType', permission } : { kind: 'actionType' });
         break;
       }
-      case 'function':
-        result.push({
-          kind: 'function',
-          runtime: getStringArg(d, 'runtime') ?? '',
-          entry: getStringArg(d, 'entry') ?? '',
-        });
-        break;
-      case 'deprecated':
-        result.push({
-          kind: 'deprecated',
-          reason: getStringArg(d, 'reason') ?? '',
-        });
-        break;
       case 'constraint':
         result.push({
           kind: 'constraint',
@@ -377,13 +298,6 @@ function extractTypeDirectives(directives: readonly DirectiveNode[] | undefined)
 }
 
 // ─── Argument helpers ───
-
-function findDirective(
-  directives: readonly DirectiveNode[] | undefined,
-  name: string,
-): DirectiveNode | undefined {
-  return directives?.find(d => d.name.value === name);
-}
 
 function findArg(directive: DirectiveNode, name: string): ArgumentNode | undefined {
   return directive.arguments?.find(a => a.name.value === name);
@@ -410,14 +324,6 @@ function getBooleanArg(directive: DirectiveNode, name: string): boolean | undefi
   const arg = findArg(directive, name);
   if (!arg) return undefined;
   if (arg.value.kind === 'BooleanValue') return arg.value.value;
-  return undefined;
-}
-
-function getFloatArg(directive: DirectiveNode, name: string): number | undefined {
-  const arg = findArg(directive, name);
-  if (!arg) return undefined;
-  if (arg.value.kind === 'FloatValue') return parseFloat(arg.value.value);
-  if (arg.value.kind === 'IntValue') return parseInt(arg.value.value, 10);
   return undefined;
 }
 
@@ -456,19 +362,16 @@ function resolveValue(node: ValueNode): DirectiveArgValue {
 }
 
 // Re-export types
-export type { ParsedSchema, NamespaceMetadata } from './types.js';
+export type { ParsedSchema } from './types.js';
 export type {
   ObjectType,
   LinkType,
   ActionType,
   EnumDefinition,
-  InterfaceDefinition,
-  ScalarDefinition,
   FieldDefinition,
   FieldTypeRef,
   FieldDirective,
   TypeDirective,
   Cardinality,
   Direction,
-  CacheStrategy,
 } from './types.js';

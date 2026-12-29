@@ -200,12 +200,10 @@ openfoundry/
 # version: 0.1.0
 # depends: openfoundry.core >= 1.0.0
 
-extend schema @namespace(name: "nhs.acute", version: "0.1.0")
-
 type Patient @objectType {
   id: ID! @primary
   nhsNumber: String @unique @indexed
-  name: String! @sensitive @searchable(weight: 2.0)
+  name: String! @sensitive @searchable
   dateOfBirth: Date! @sensitive
   status: PatientStatus!
   triageCategory: TriageCategory
@@ -234,7 +232,7 @@ type Ward @objectType {
   name: String! @indexed
   specialty: String!
   capacity: Int! @constraint(expr: "value > 0")
-  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" }, cache: LAZY)
+  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" })
   patients: [Patient!]! @link(type: "AdmittedTo", direction: INBOUND)
   beds: [Bed!]! @link(type: "BedInWard", direction: INBOUND)
 }
@@ -244,7 +242,7 @@ type Bed @objectType {
   number: String! @indexed
   type: BedType!
   status: BedStatus!
-  ward: Ward! @link(type: "BedInWard", direction: OUTBOUND)
+  ward: Ward @link(type: "BedInWard", direction: OUTBOUND)
   patient: Patient @link(type: "OccupiesBed", direction: INBOUND)
 }
 
@@ -1007,7 +1005,7 @@ The MVP is designed so that every deferred feature slots in without architectura
 | Deferred Feature | How it connects |
 |-----------------|-----------------|
 | TypeDB / Neo4j providers | Implement SPI interface, run conformance suite. Zero changes to engine or API. |
-| EAGER / TTL computed fields | Add cache strategies to engine's computed field evaluator. ODL directive already supports the arguments. |
+| EAGER / TTL computed fields | Add cache strategies to engine's computed field evaluator, and arguments for them to the ODL directive. |
 | Schema workspaces | Add workspace table to schema registry. ODL compiler already produces diffs. |
 | Federation | Gateway stub becomes real service. gRPC proto is already compiled. DSA parser is functional. |
 | Differential privacy aggregation | Extends federation aggregation endpoint. Local aggregation already works. |

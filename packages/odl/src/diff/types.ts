@@ -13,8 +13,6 @@ import type {
   LinkType,
   ActionType,
   EnumDefinition,
-  InterfaceDefinition,
-  ScalarDefinition,
   Cardinality,
 } from '../parser/types.js';
 
@@ -48,23 +46,23 @@ export interface FieldModification {
 /** An entire type that was added. */
 export interface TypeAddition {
   kind: 'type_addition';
-  typeKind: 'objectType' | 'linkType' | 'actionType' | 'enum' | 'interface' | 'scalar';
+  typeKind: 'objectType' | 'linkType' | 'actionType' | 'enum';
   name: string;
-  type: ObjectType | LinkType | ActionType | EnumDefinition | InterfaceDefinition | ScalarDefinition;
+  type: ObjectType | LinkType | ActionType | EnumDefinition;
 }
 
 /** An entire type that was removed. */
 export interface TypeRemoval {
   kind: 'type_removal';
-  typeKind: 'objectType' | 'linkType' | 'actionType' | 'enum' | 'interface' | 'scalar';
+  typeKind: 'objectType' | 'linkType' | 'actionType' | 'enum';
   name: string;
-  type: ObjectType | LinkType | ActionType | EnumDefinition | InterfaceDefinition | ScalarDefinition;
+  type: ObjectType | LinkType | ActionType | EnumDefinition;
 }
 
 /** A type-level modification (e.g., linkType cardinality changed, directives changed). */
 export interface TypeModification {
   kind: 'type_modification';
-  typeKind: 'objectType' | 'linkType' | 'actionType' | 'enum' | 'interface' | 'scalar';
+  typeKind: 'objectType' | 'linkType' | 'actionType' | 'enum';
   name: string;
   changes: string[];
 }

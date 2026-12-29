@@ -23,9 +23,12 @@ type Patient @objectType {
 type Book @objectType {
   id: ID! @primary
   title: String!
+  source: String @readonly
+  copies: Int! @default(value: 1)
 }
 type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE) {
   priority: Int @constraint(expr: "value <= 5")
+  source: String! @default(value: "seed")
 }
 `);
 const seed = (links: { from: string; to: string; fields?: Record<string, unknown> }[], capacity = 4) => [{
@@ -55,6 +58,19 @@ describe('seeds', () => {
   };
   const idOf = async (type: string, name: string) =>
     (await storage.queryObjects(ctx, type, { field: 'name', operator: 'eq', value: name })).items[0]?._id;
+
+  it('fill in defaults, and may write what no action may', async () => {
+    const book = { packName: 'test', objects: [{ type: 'Book', fields: { title: 'Dune', source: 'import' } }], links: [] };
+    expect(await start([book])).toMatchObject({ objects: 1 });
+    expect((await storage.queryObjects(ctx, 'Book', { field: 'title', operator: 'eq', value: 'Dune' })).items).toMatchObject([{ title: 'Dune', source: 'import', copies: 1 }]);
+    expect(await start([book])).toMatchObject({ objects: 0, skippedObjects: 1 });
+  });
+
+  it('fill in the defaults of links', async () => {
+    await start(seed([{ from: 'p', to: 'a' }]));
+    const links = await storage.getLinks(ctx, (await idOf('Patient', 'P'))!, 'AdmittedTo', 'outbound');
+    expect(links.items).toMatchObject([{ source: 'seed' }]);
+  });
 
   it('gives the same links at every start, for their permissions', async () => {
     const first = await start(seed([{ from: 'p', to: 'a' }]));

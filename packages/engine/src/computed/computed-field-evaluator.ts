@@ -1,8 +1,8 @@
 /**
  * ComputedFieldEvaluator — evaluates @computed fields on read (Section 4.4).
  *
- * For MVP, only LAZY evaluation is supported: fields are recomputed on every
- * read with no caching. EAGER and TTL strategies are deferred.
+ * They are computed on every read: a count that was kept would outlive a change of
+ * who may see the objects.
  *
  * Built-in functions:
  * - countLinks: counts active links of a given type in a given direction.
@@ -22,6 +22,7 @@ import type {
 /** Context passed to built-in compute functions. */
 export interface ComputeContext {
   storage: StorageProvider;
+  schema: ParsedSchema;
   ctx: RequestContext;
   objectType: string;
   objectId: string;
@@ -39,11 +40,11 @@ const BUILT_IN_FUNCTIONS: Record<string, ComputeFunction> = {
 };
 
 /**
- * countLinks — counts active (non-deleted) inbound links of a given type.
+ * countLinks — counts active (non-deleted) links of a given type.
  *
  * Args (from @computed directive):
  *   - type: string — the link type name
- *   - direction: 'INBOUND' | 'OUTBOUND' (defaults to 'INBOUND')
+ *   - direction: 'INBOUND' | 'OUTBOUND', needed only if the links lead from the type to itself
  *
  * Example ODL:
  *   currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" })
@@ -64,7 +65,7 @@ async function countLinks(
 
   const direction = typeof argsObj.direction === 'string'
     ? (argsObj.direction.toLowerCase() as 'inbound' | 'outbound')
-    : 'inbound';
+    : context.schema.linkTypes.find((l) => l.name === linkType)?.to === context.objectType ? 'inbound' : 'outbound';
 
   const result = await context.storage.getLinks(
     context.ctx,
@@ -85,7 +86,7 @@ export interface ComputedFieldEvaluatorConfig {
 /**
  * Evaluates @computed fields for objects.
  *
- * MVP supports LAZY evaluation only — fields are computed on every read.
+ * They are computed on every read.
  */
 export class ComputedFieldEvaluator {
   private readonly storage: StorageProvider;
@@ -129,6 +130,7 @@ export class ComputedFieldEvaluator {
 
     return fn(computedDirective.args, {
       storage: this.storage,
+      schema: this.schema,
       ctx,
       objectType,
       objectId,
@@ -136,26 +138,17 @@ export class ComputedFieldEvaluator {
   }
 
   /**
-   * Get all LAZY computed fields for a given object type.
-   * Returns field definitions that have @computed with cache LAZY or no cache
-   * (LAZY is the default).
+   * Get all computed fields for a given object type.
    */
   getComputedFields(objectType: string): FieldDefinition[] {
     const typeDef = this.schema.objectTypes.find((t) => t.name === objectType);
     if (!typeDef) return [];
 
-    return typeDef.fields.filter((field) => {
-      const computed = field.directives.find(
-        (d): d is ComputedDirective => d.kind === 'computed',
-      );
-      if (!computed) return false;
-      // LAZY is the default, and the only strategy supported for MVP
-      return !computed.cache || computed.cache === 'LAZY';
-    });
+    return typeDef.fields.filter((field) => field.directives.some((d) => d.kind === 'computed'));
   }
 
   /**
-   * Evaluate all LAZY computed fields for an object and return them as a
+   * Evaluate all computed fields for an object and return them as a
    * properties map to merge into the returned object.
    */
   async evaluateAll(

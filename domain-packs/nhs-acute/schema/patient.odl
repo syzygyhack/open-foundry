@@ -5,7 +5,7 @@
 type Patient @objectType {
   id: ID! @primary
   nhsNumber: String @unique @indexed
-  name: String! @sensitive @searchable(weight: 2.0)
+  name: String! @sensitive @searchable
   # Structured-name decomposition (v0.2.0 B2). `name` stays the full display
   # name (searchable/back-compat); `family` (surname) and `given` (one or more
   # forenames, space-separated) are the structured components projected to FHIR

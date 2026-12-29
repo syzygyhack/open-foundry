@@ -4,11 +4,11 @@ import type { ParsedSchema } from '@openfoundry/odl';
 import { recordSchemaVersion } from '../schema-registry-boot.js';
 
 function emptySchema(): ParsedSchema {
-  return { objectTypes: [], linkTypes: [], actionTypes: [], enums: [], interfaces: [], scalars: [] };
+  return { objectTypes: [], linkTypes: [], actionTypes: [], enums: [] };
 }
 
 function objectType(name: string, fields: ParsedSchema['objectTypes'][0]['fields']): ParsedSchema['objectTypes'][0] {
-  return { kind: 'objectType', name, fields, interfaces: [], directives: [{ kind: 'objectType' }] };
+  return { kind: 'objectType', name, fields, directives: [{ kind: 'objectType' }] };
 }
 
 function field(name: string, typeName: string, nonNull = false): ParsedSchema['objectTypes'][0]['fields'][0] {

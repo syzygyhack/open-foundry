@@ -30,7 +30,7 @@ The monorepo is organised across four workspace roots:
 
 | Pack | Namespace | Contents |
 |------|-----------|----------|
-| `@openfoundry/domain-pack-core` | `openfoundry.core` | Base interfaces and custom scalars |
+| `@openfoundry/domain-pack-core` | `openfoundry.core` | No types; other packs name it as a dependency |
 | `@openfoundry/domain-pack-nhs-acute` | `nhs.acute` | ODL schema, actions, PAS connector, permissions |
 | `@openfoundry/domain-pack-aml` | `aml` | ODL schema, actions, TMS connector, permissions |
 | `@openfoundry/domain-pack-supply-chain` | `supply.chain` | ODL schema, actions, ERP connector, permissions |

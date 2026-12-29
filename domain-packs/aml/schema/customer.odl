@@ -6,7 +6,7 @@
 type Customer @objectType {
   id: ID! @primary
   externalId: String! @unique @indexed @immutable
-  name: String! @sensitive @searchable(weight: 2.0)
+  name: String! @sensitive @searchable
   type: CustomerType!
   riskLevel: RiskLevel!
   kycStatus: KycStatus!

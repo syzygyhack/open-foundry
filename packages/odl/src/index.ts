@@ -7,6 +7,7 @@
  */
 
 export { parseOdl } from './parser/index.js';
+export { pluralOf } from './plural.js';
 export { validateSchema } from './validator/index.js';
 export { generateGraphQLSchema } from './codegen/index.js';
 export { diff, classify, reverseDiff } from './diff/index.js';
@@ -48,14 +49,11 @@ export type {
 
 export type {
   ParsedSchema,
-  NamespaceMetadata,
   ObjectType,
   LinkType,
   ActionType,
   EnumDefinition,
   EnumValue,
-  InterfaceDefinition,
-  ScalarDefinition,
   FieldDefinition,
   FieldTypeRef,
   FieldDirective,
@@ -63,7 +61,6 @@ export type {
   DirectiveArgValue,
   Cardinality,
   Direction,
-  CacheStrategy,
   PrimaryDirective,
   UniqueDirective,
   IndexedDirective,
@@ -75,13 +72,10 @@ export type {
   ComputedDirective,
   ConstraintDirective,
   DefaultDirective,
-  DeprecatedDirective,
-  TerminologyDirective,
   SearchableDirective,
   ObjectTypeDirective,
   LinkTypeDirective,
   ActionTypeDirective,
-  FunctionDirective,
   TypeConstraintDirective,
 } from './parser/types.js';
 

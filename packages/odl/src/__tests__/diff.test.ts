@@ -10,8 +10,6 @@ function emptySchema(): ParsedSchema {
     linkTypes: [],
     actionTypes: [],
     enums: [],
-    interfaces: [],
-    scalars: [],
   };
 }
 
@@ -24,7 +22,6 @@ function objectType(
     kind: 'objectType',
     name,
     fields,
-    interfaces: [],
     directives: [{ kind: 'objectType' }],
   };
 }
@@ -308,31 +305,6 @@ describe('diff()', () => {
     });
   });
 
-  it('detects added and removed scalar types', () => {
-    const oldSchema: ParsedSchema = {
-      ...emptySchema(),
-      scalars: [{ kind: 'scalar', name: 'Money' }],
-    };
-    const newSchema: ParsedSchema = {
-      ...emptySchema(),
-      scalars: [{ kind: 'scalar', name: 'Duration' }],
-    };
-
-    const result = diff(oldSchema, newSchema);
-
-    expect(result.additions).toHaveLength(1);
-    expect(result.additions[0]).toMatchObject({
-      kind: 'type_addition',
-      typeKind: 'scalar',
-      name: 'Duration',
-    });
-    expect(result.removals).toHaveLength(1);
-    expect(result.removals[0]).toMatchObject({
-      kind: 'type_removal',
-      typeKind: 'scalar',
-      name: 'Money',
-    });
-  });
 });
 
 // ─── classify() Tests ───

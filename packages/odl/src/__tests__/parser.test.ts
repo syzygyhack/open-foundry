@@ -7,7 +7,6 @@ import type {
   LinkDirective,
   ComputedDirective,
   ConstraintDirective,
-  SearchableDirective,
 } from '../parser/types.js';
 
 // ─── Helper to find directives by kind ───
@@ -26,14 +25,6 @@ describe('ODL Parser', () => {
 
   // Parse once for all tests
   schema = parseOdl(NHS_ACUTE_ODL);
-
-  describe('namespace', () => {
-    it('extracts namespace from extend schema directive', () => {
-      expect(schema.namespace).toBeDefined();
-      expect(schema.namespace!.name).toBe('nhs.acute');
-      expect(schema.namespace!.version).toBe('0.1.0');
-    });
-  });
 
   describe('ObjectTypes', () => {
     it('parses all 5 ObjectTypes', () => {
@@ -82,9 +73,7 @@ describe('ODL Parser', () => {
         const patient = schema.objectTypes.find(t => t.name === 'Patient')!;
         const nameField = patient.fields.find(f => f.name === 'name')!;
         expect(findDirective(nameField.directives, 'sensitive')).toBeDefined();
-        const searchable = findDirective(nameField.directives, 'searchable') as SearchableDirective;
-        expect(searchable).toBeDefined();
-        expect(searchable.weight).toBe(2.0);
+        expect(findDirective(nameField.directives, 'searchable')).toBeDefined();
       });
 
       it('has @sensitive on dateOfBirth', () => {
@@ -151,7 +140,6 @@ describe('ODL Parser', () => {
         expect(computed).toBeDefined();
         expect(computed.fn).toBe('countLinks');
         expect(computed.args).toEqual({ type: 'AdmittedTo' });
-        expect(computed.cache).toBe('LAZY');
       });
 
       it('has @indexed on name', () => {
@@ -456,11 +444,10 @@ describe('ODL Parser', () => {
       expect(findDirective(dob.directives, 'sensitive')).toBeDefined();
     });
 
-    it('@searchable with weight', () => {
+    it('@searchable', () => {
       const patient = schema.objectTypes.find(t => t.name === 'Patient')!;
       const name = patient.fields.find(f => f.name === 'name')!;
-      const searchable = findDirective(name.directives, 'searchable') as SearchableDirective;
-      expect(searchable.weight).toBe(2.0);
+      expect(findDirective(name.directives, 'searchable')).toBeDefined();
     });
 
     it('@constraint with expr', () => {
@@ -470,13 +457,12 @@ describe('ODL Parser', () => {
       expect(constraint.expr).toBe('value > 0');
     });
 
-    it('@computed with fn/args/cache', () => {
+    it('@computed with fn/args', () => {
       const ward = schema.objectTypes.find(t => t.name === 'Ward')!;
       const occupancy = ward.fields.find(f => f.name === 'currentOccupancy')!;
       const computed = findDirective(occupancy.directives, 'computed') as ComputedDirective;
       expect(computed.fn).toBe('countLinks');
       expect(computed.args).toEqual({ type: 'AdmittedTo' });
-      expect(computed.cache).toBe('LAZY');
     });
 
     it('@param on action type fields', () => {
@@ -502,21 +488,6 @@ describe('ODL Parser', () => {
       expect(findDirective(createdAt.directives, 'readonly')).toBeDefined();
     });
 
-    it('@deprecated with reason', () => {
-      const odl = `
-        type Foo @objectType {
-          id: ID! @primary
-          oldField: String @deprecated(reason: "Use newField instead")
-        }
-      `;
-      const result = parseOdl(odl);
-      const foo = result.objectTypes[0]!;
-      const oldField = foo.fields.find(f => f.name === 'oldField')!;
-      const dep = findDirective(oldField.directives, 'deprecated');
-      expect(dep).toBeDefined();
-      expect((dep as { reason: string }).reason).toBe('Use newField instead');
-    });
-
     it('@default with value', () => {
       const odl = `
         type Foo @objectType {
@@ -532,51 +503,6 @@ describe('ODL Parser', () => {
       expect((def as { value: string }).value).toBe('active');
     });
 
-    it('@terminology with system', () => {
-      const odl = `
-        type Foo @objectType {
-          id: ID! @primary
-          code: String @terminology(system: "SNOMED-CT")
-        }
-      `;
-      const result = parseOdl(odl);
-      const foo = result.objectTypes[0]!;
-      const code = foo.fields.find(f => f.name === 'code')!;
-      const term = findDirective(code.directives, 'terminology');
-      expect(term).toBeDefined();
-      expect((term as { system: string }).system).toBe('SNOMED-CT');
-    });
-
-    it('@function on type', () => {
-      const odl = `
-        type ComputeScore @actionType @function(runtime: "node20", entry: "compute-score/index.js") {
-          patient: String @param
-        }
-      `;
-      const result = parseOdl(odl);
-      const action = result.actionTypes[0]!;
-      const fnDir = action.directives.find(d => d.kind === 'function');
-      expect(fnDir).toBeDefined();
-      if (fnDir && fnDir.kind === 'function') {
-        expect(fnDir.runtime).toBe('node20');
-        expect(fnDir.entry).toBe('compute-score/index.js');
-      }
-    });
-
-    it('@searchable with analyzer', () => {
-      const odl = `
-        type Foo @objectType {
-          id: ID! @primary
-          notes: String @searchable(weight: 1.0, analyzer: "english")
-        }
-      `;
-      const result = parseOdl(odl);
-      const foo = result.objectTypes[0]!;
-      const notes = foo.fields.find(f => f.name === 'notes')!;
-      const s = findDirective(notes.directives, 'searchable') as SearchableDirective;
-      expect(s.weight).toBe(1.0);
-      expect(s.analyzer).toBe('english');
-    });
   });
 
   describe('Custom scalars', () => {
@@ -590,64 +516,6 @@ describe('ODL Parser', () => {
       const admitted = schema.linkTypes.find(t => t.name === 'AdmittedTo')!;
       const date = admitted.fields.find(f => f.name === 'admissionDate')!;
       expect(date.type.name).toBe('DateTime');
-    });
-
-    it('explicit scalar declarations are captured', () => {
-      const odl = `
-        scalar Date
-        scalar DateTime
-        scalar Duration
-        scalar GeoPoint
-        scalar JSON
-        scalar URI
-
-        type Foo @objectType {
-          id: ID! @primary
-          ts: DateTime!
-          loc: GeoPoint
-        }
-      `;
-      const result = parseOdl(odl);
-      expect(result.scalars).toHaveLength(6);
-      const names = result.scalars.map(s => s.name).sort();
-      expect(names).toEqual(['Date', 'DateTime', 'Duration', 'GeoPoint', 'JSON', 'URI']);
-    });
-  });
-
-  describe('Interface support', () => {
-    it('parses interface definitions', () => {
-      const odl = `
-        interface Timestamped {
-          createdAt: DateTime!
-          updatedAt: DateTime!
-        }
-
-        type Foo @objectType {
-          id: ID! @primary
-          createdAt: DateTime!
-          updatedAt: DateTime!
-        }
-      `;
-      const result = parseOdl(odl);
-      expect(result.interfaces).toHaveLength(1);
-      expect(result.interfaces[0]!.name).toBe('Timestamped');
-      expect(result.interfaces[0]!.fields).toHaveLength(2);
-    });
-
-    it('captures interface implementations on types', () => {
-      const odl = `
-        interface Timestamped {
-          createdAt: DateTime!
-        }
-
-        type Foo implements Timestamped @objectType {
-          id: ID! @primary
-          createdAt: DateTime!
-        }
-      `;
-      const result = parseOdl(odl);
-      const foo = result.objectTypes[0]!;
-      expect(foo.interfaces).toContain('Timestamped');
     });
   });
 
@@ -677,17 +545,5 @@ describe('ODL Parser', () => {
       expect(() => parseOdl('not valid graphql')).toThrow();
     });
 
-    it('handles multiple namespaces (last wins)', () => {
-      const odl = `
-        extend schema @namespace(name: "first", version: "1.0.0")
-        extend schema @namespace(name: "second", version: "2.0.0")
-        type Foo @objectType {
-          id: ID! @primary
-        }
-      `;
-      const result = parseOdl(odl);
-      expect(result.namespace!.name).toBe('second');
-      expect(result.namespace!.version).toBe('2.0.0');
-    });
   });
 });

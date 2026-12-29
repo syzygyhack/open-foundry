@@ -56,9 +56,9 @@ importers:
 
   domain-packs/core:
     devDependencies:
-      '@openfoundry/odl':
+      '@openfoundry/packs':
         specifier: workspace:*
-        version: link:../../packages/odl
+        version: link:../../packages/packs
       '@types/node':
         specifier: ^24.19.4
         version: 24.19.5

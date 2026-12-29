@@ -37,7 +37,7 @@ extend schema @namespace(name: "nhs.acute", version: "0.1.0")
 type Patient @objectType {
   id: ID! @primary
   nhsNumber: String @unique @indexed
-  name: String! @sensitive @searchable(weight: 2.0)
+  name: String! @sensitive @searchable
   dateOfBirth: Date! @sensitive
   status: PatientStatus!
 }

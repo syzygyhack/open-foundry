@@ -36,7 +36,6 @@ const parsedSchema: ParsedSchema = {
           directives: [],
         },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -71,7 +70,6 @@ const parsedSchema: ParsedSchema = {
           ],
         },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
   ],
@@ -88,8 +86,6 @@ const parsedSchema: ParsedSchema = {
   ],
   actionTypes: [],
   enums: [],
-  interfaces: [],
-  scalars: [],
 };
 
 /**

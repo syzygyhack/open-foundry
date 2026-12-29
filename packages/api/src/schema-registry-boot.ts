@@ -11,7 +11,7 @@
  * concern (a future schema-management API), not a boot gate.
  */
 
-import { diff, classify } from '@openfoundry/odl';
+import { classify, diff } from '@openfoundry/odl';
 import type { ParsedSchema, SchemaRegistry } from '@openfoundry/odl';
 
 /**
@@ -29,8 +29,6 @@ function canonicalKey(schema: ParsedSchema): string {
     linkTypes: byName(schema.linkTypes),
     actionTypes: byName(schema.actionTypes),
     enums: byName(schema.enums),
-    interfaces: byName(schema.interfaces),
-    scalars: byName(schema.scalars),
   });
 }
 

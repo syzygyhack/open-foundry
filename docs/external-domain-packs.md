@@ -146,6 +146,18 @@ platform, such as `User`, and names that end like a generated type (`Connection`
 `Edge`, `Filter`, `OrderBy`, `ChangeEvent`, `Input`) are refused, and so are two names
 that would become one in the API or the database, such as `Bed` and `Beds`.
 
+Lists in the API are named after the plural of a type. `Facility` becomes
+`Facilities` by itself; where the rules of English give a wrong word, or the type is a
+plural already, say it: `type Staff @objectType(plural: "StaffMembers")`. The API still
+adds an `s` today and will use these names before v0.5 is released.
+
+**Fields.** `@default(value: ...)` gives a new object or link a constant where a field
+was left out; an explicit `null` stays. No action can set a `@readonly` field; seeds can.
+A field with `@link` is a list if there can be several; one that is not a list cannot be
+required. A stored field cannot be a list: use `JSON` for values, a link type for
+objects. Interfaces and own scalars do not exist. The
+[specification](open-foundry-spec-v2.md#23-directives-reference) has every directive.
+
 A type belongs to the pack that defines it: only that pack gives it permissions, and
 other packs that use it must list its namespace under `dependencies`.
 

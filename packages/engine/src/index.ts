@@ -4,6 +4,8 @@ export {
   type ObjectManagerConfig,
   validateObjectProperties,
   validateLinkProperties,
+  checkWritable,
+  withDefaults,
   validateParameterValues,
   validationError,
   type ValidationFailure,

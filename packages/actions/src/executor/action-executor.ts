@@ -30,7 +30,7 @@ import type {
 import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
-import { unknownPaths, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
+import { checkWritable, unknownPaths, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
 import type { Rule, ValidationFailure } from '@openfoundry/engine';
 import type {
   ActionManifest,
@@ -206,6 +206,11 @@ class EffectValidationError extends Error {
   constructor(readonly target: string, readonly failures: ValidationFailure[]) {
     super(failures.map((f) => f.message).join('; '));
   }
+}
+
+function assertWritable(schema: ParsedSchema, typeName: string, values: Record<string, unknown> | undefined): void {
+  const failures = checkWritable(schema, typeName, Object.keys(values ?? {}));
+  if (failures.length > 0) throw new EffectValidationError(typeName, failures);
 }
 
 // ---------------------------------------------------------------------------
@@ -808,6 +813,8 @@ export class ActionExecutor {
       throw effectError(`Target "${effect.target}" not found in context`);
     }
 
+    if (schema) assertWritable(schema, target._type, effect.set);
+
     // Resolve property values from CEL context
     const properties: Record<string, unknown> = {};
     for (const [key, expr] of Object.entries(effect.set)) {
@@ -855,13 +862,8 @@ export class ActionExecutor {
     if (!fromObj) throw effectError(`createLink "from" param "${effect.from}" not found in context`);
     if (!toObj) throw effectError(`createLink "to" param "${effect.to}" not found in context`);
 
-    // Resolve link properties
-    const properties: Record<string, unknown> = {};
-    if (effect.properties) {
-      for (const [key, expr] of Object.entries(effect.properties)) {
-        properties[key] = this.resolveExpression(expr, context);
-      }
-    }
+    assertWritable(schema, effect.linkType, effect.properties);
+    const properties = this.newProperties(schema, effect.linkType, effect.properties, context);
 
     const { failures } = await validateLinkProperties(schema, effect.linkType, properties, this.config.rules);
     if (failures.length > 0) throw new EffectValidationError(effect.linkType, failures);
@@ -927,11 +929,8 @@ export class ActionExecutor {
     affectedObjects: AffectedObject[],
     afterStates: Map<string, Record<string, unknown>>,
   ): Promise<void> {
-    // Resolve property values
-    const properties: Record<string, unknown> = {};
-    for (const [key, expr] of Object.entries(effect.properties)) {
-      properties[key] = this.resolveExpression(expr, context);
-    }
+    assertWritable(schema, effect.objectType, effect.properties);
+    const properties = this.newProperties(schema, effect.objectType, effect.properties, context);
 
     const { failures } = await validateObjectProperties(
       schema, effect.objectType, properties, reqCtx, uniquenessSource(txn), this.config.rules,
@@ -1155,6 +1154,22 @@ export class ActionExecutor {
       logger.warn({ rule: rule.id, err: loggable(err) }, 'Condition could not be evaluated');
       throw effectError(`Condition cannot be checked: ${rule.expression}`);
     }
+  }
+
+  /** The values of a new object or link. A parameter that the caller left out leaves its field to `@default`. */
+  private newProperties(
+    schema: ParsedSchema, typeName: string, expressions: Record<string, string> | undefined, context: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const params = context['params'] as Record<string, unknown> | undefined;
+    const given: Record<string, unknown> = {};
+    for (const [field, expr] of Object.entries(expressions ?? {})) {
+      const [, parameter] = /^params\.(\w+)$/.exec(expr) ?? [];
+      const leftOut = parameter !== undefined && params?.[parameter] === undefined;
+      given[field] = leftOut ? undefined : this.resolveExpression(expr, context);
+    }
+    const properties = withDefaults(schema, typeName, given);
+    for (const field of Object.keys(given)) properties[field] ??= null;
+    return properties;
   }
 
   private resolveExpression(expr: string, context: Record<string, unknown>): unknown {

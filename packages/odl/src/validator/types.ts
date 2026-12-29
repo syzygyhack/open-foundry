@@ -2,10 +2,10 @@
  * ODL Validator result types.
  */
 
-export type ValidationSeverity = 'error' | 'warning';
+export type ValidationSeverity = 'error';
 
 export interface ValidationIssue {
-  /** Severity: errors prevent schema application, warnings are advisory. */
+  /** An error prevents the schema from being applied. There are no others: nobody read them. */
   severity: ValidationSeverity;
   /** Machine-readable error code (e.g., 'MISSING_PRIMARY'). */
   code: string;
@@ -18,10 +18,8 @@ export interface ValidationIssue {
 }
 
 export interface ValidationResult {
-  /** true if no errors (warnings are allowed). */
+  /** true if there are no errors. */
   valid: boolean;
   /** Issues that prevent the schema from being applied. */
   errors: ValidationIssue[];
-  /** Style issues or potential problems. */
-  warnings: ValidationIssue[];
 }

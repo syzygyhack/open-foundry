@@ -7,7 +7,7 @@ type Ward @objectType {
   name: String! @indexed
   specialty: String!
   capacity: Int! @constraint(expr: "value > 0")
-  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" }, cache: LAZY)
+  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" })
   patients: [Patient!]! @link(type: "AdmittedTo", direction: INBOUND)
   beds: [Bed!]! @link(type: "BedInWard", direction: INBOUND)
 }

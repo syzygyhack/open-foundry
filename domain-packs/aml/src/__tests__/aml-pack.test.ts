@@ -299,7 +299,6 @@ describe('AML Domain Pack — ODL Schema Parsing', () => {
         const computed = findDirective(field.directives, 'computed');
         expect(computed).toBeDefined();
         expect(computed!.fn).toBe('countLinks');
-        expect(computed!.cache).toBe('LAZY');
       });
 
       it('has alerts @link(type: "AlertCase", direction: INBOUND)', () => {

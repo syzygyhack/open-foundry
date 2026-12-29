@@ -21,37 +21,23 @@ const BUILTIN_SCALARS = new Set([
   'Date', 'DateTime', 'Duration', 'GeoPoint', 'JSON', 'URI',
 ]);
 
-// Scalar types on which @unique is meaningful.
-const UNIQUE_SCALARS = new Set([
-  'ID', 'String', 'Int', 'Float',
-  'Date', 'DateTime', 'URI',
-]);
-
 /**
  * Validate a parsed ODL schema.
  *
- * @returns A ValidationResult with errors and warnings.
+ * @returns A ValidationResult with every error.
  */
 export function validateSchema(schema: ParsedSchema): ValidationResult {
   const errors: ValidationIssue[] = [];
-  const warnings: ValidationIssue[] = [];
 
   // Build lookup sets for cross-referencing
   const objectTypeNames = new Set(schema.objectTypes.map(t => t.name));
   const linkTypeMap = new Map(schema.linkTypes.map(t => [t.name, t]));
-  const enumNames = new Set(schema.enums.map(e => e.name));
-  // enumValues available for future use if needed:
-  // const enumValues = new Map(schema.enums.map(e => [e.name, new Set(e.values.map(v => v.name))]));
-  const interfaceNames = new Set(schema.interfaces.map(i => i.name));
-  const scalarNames = new Set(schema.scalars.map(s => s.name));
-
+  const enumValues = new Map(schema.enums.map(e => [e.name, e.values.map(v => v.name)]));
   // What a field can hold. A field with @link leads to objects or links, and is checked there.
   const allTypeNames = new Set([
     ...BUILTIN_SCALARS,
     ...objectTypeNames,
-    ...enumNames,
-    ...interfaceNames,
-    ...scalarNames,
+    ...enumValues.keys(),
   ]);
 
   // ─── Rule 1: Every ObjectType has exactly one @primary field ───
@@ -81,49 +67,22 @@ export function validateSchema(schema: ParsedSchema): ValidationResult {
     validateCardinality(lt, errors);
   }
 
-  // ─── Rule 5: @unique fields are on appropriate scalar types ───
+  // ─── Rule 7: counts are of links that touch the type, from one end ───
   for (const ot of schema.objectTypes) {
     for (const field of ot.fields) {
-      validateUniqueFields(ot.name, field, enumNames, warnings);
+      validateCount(ot.name, field, linkTypeMap, errors);
     }
   }
 
-  // ─── Rule 6: @constraint expressions are syntactically valid CEL (basic check) ───
-  for (const ot of schema.objectTypes) {
-    for (const field of ot.fields) {
-      validateConstraintExpr(ot.name, field, errors, warnings);
-    }
-  }
-
-  // ─── Rule 7: @computed fields reference valid functions and args ───
-  for (const ot of schema.objectTypes) {
-    for (const field of ot.fields) {
-      validateComputedFields(ot.name, field, errors);
+  // ─── Rule 5: defaults are values of the field ───
+  for (const type of [...schema.objectTypes, ...schema.linkTypes]) {
+    for (const field of type.fields) {
+      validateDefault(type.name, field, objectTypeNames, enumValues, errors);
     }
   }
 
   // ─── Rule 8: @param fields only appear on @actionType or @function types ───
   validateParamUsage(schema, errors);
-
-  // ─── Rule 9: Namespace references (depends) are validated ───
-  // Note: The current ParsedSchema doesn't have a "depends" field.
-  // This rule validates that if a namespace is declared, it has name and version.
-  if (schema.namespace) {
-    if (!schema.namespace.name) {
-      errors.push({
-        severity: 'error',
-        code: 'EMPTY_NAMESPACE_NAME',
-        message: 'Namespace name must not be empty.',
-      });
-    }
-    if (!schema.namespace.version) {
-      errors.push({
-        severity: 'error',
-        code: 'EMPTY_NAMESPACE_VERSION',
-        message: 'Namespace version must not be empty.',
-      });
-    }
-  }
 
   // ─── Rule 10: Enum values referenced in field types exist ───
   for (const ot of schema.objectTypes) {
@@ -145,7 +104,6 @@ export function validateSchema(schema: ParsedSchema): ValidationResult {
   return {
     valid: errors.length === 0,
     errors,
-    warnings,
   };
 }
 
@@ -302,11 +260,33 @@ function validateLinkFields(
 
     // The field gives what the link leads to, or the links themselves.
     const target = linkDir.direction === 'INBOUND' ? lt.from : lt.to;
-    if (field.type.name !== target && field.type.name !== lt.name) {
+    // One link by itself would look like the object to a path in a manifest.
+    const itself = field.type.name === lt.name && field.type.isList;
+    if (field.type.name !== target && !itself) {
       errors.push({
         severity: 'error',
         code: 'LINK_FIELD_TYPE_MISMATCH',
-        message: `Field "${typeName}.${field.name}" must be of the type "${target}" or "${lt.name}", as its @link says, not "${field.type.name}".`,
+        message: `Field "${typeName}.${field.name}" must be of the type "${target}"${field.type.isList ? ` or "${lt.name}"` : ''}, as its @link says, not "${field.type.name}".`,
+        typeName,
+        fieldName: field.name,
+      });
+    }
+
+    // Without a list, the field would give one of several, and nobody could say which.
+    const several = linkDir.direction === 'INBOUND' ? lt.cardinality.startsWith('MANY_') : lt.cardinality.endsWith('_MANY');
+    if (several && !field.type.isList) {
+      errors.push({
+        severity: 'error',
+        code: 'LINK_FIELD_NOT_LIST',
+        message: `Field "${typeName}.${field.name}" must be a list, since "${lt.name}" can lead to several.`,
+        typeName,
+        fieldName: field.name,
+      });
+    } else if (!field.type.isList && field.type.nonNull) {
+      errors.push({
+        severity: 'error',
+        code: 'LINK_FIELD_REQUIRED',
+        message: `Field "${typeName}.${field.name}" cannot be required, since an object need not have the link; remove the "!".`,
         typeName,
         fieldName: field.name,
       });
@@ -341,105 +321,40 @@ function validateCardinality(lt: LinkType, errors: ValidationIssue[]): void {
 }
 
 /**
- * Rule 5: @unique fields should be on appropriate scalar types.
+ * Rule 7: a `@computed` field counts links that start or end at the type. `direction`
+ * says which end, and is needed where both are of this type.
  */
-function validateUniqueFields(
-  typeName: string,
-  field: FieldDefinition,
-  _enumNames: Set<string>,
-  warnings: ValidationIssue[],
-): void {
-  if (!hasDirective(field.directives, 'unique')) return;
-
-  if (field.type.isList) {
-    warnings.push({
-      severity: 'warning',
-      code: 'UNIQUE_ON_LIST',
-      message: `Field "${typeName}.${field.name}" has @unique on a list type, which may not behave as expected.`,
-      typeName,
-      fieldName: field.name,
-    });
-    return;
-  }
-
-  if (!UNIQUE_SCALARS.has(field.type.name) && !BUILTIN_SCALARS.has(field.type.name)) {
-    warnings.push({
-      severity: 'warning',
-      code: 'UNIQUE_ON_NON_SCALAR',
-      message: `Field "${typeName}.${field.name}" has @unique on type "${field.type.name}", which is not a scalar type. @unique is typically used on scalar types.`,
-      typeName,
-      fieldName: field.name,
-    });
-  }
-}
-
-/**
- * Rule 6: @constraint expressions are syntactically valid CEL (basic check).
- */
-function validateConstraintExpr(
-  typeName: string,
-  field: FieldDefinition,
-  errors: ValidationIssue[],
-  warnings: ValidationIssue[],
-): void {
-  const constraints = findDirectives(field.directives, 'constraint');
-
-  for (const c of constraints) {
-    if (!c.expr || c.expr.trim() === '') {
-      errors.push({
-        severity: 'error',
-        code: 'EMPTY_CONSTRAINT_EXPR',
-        message: `Field "${typeName}.${field.name}" has @constraint with empty expression.`,
-        typeName,
-        fieldName: field.name,
-      });
+function validateCount(typeName: string, field: FieldDefinition, linkTypes: ReadonlyMap<string, LinkType>, errors: ValidationIssue[]): void {
+  const report = (message: string): void => {
+    errors.push({ severity: 'error', code: 'INVALID_COUNT', message: `Field "${typeName}.${field.name}": ${message}`, typeName, fieldName: field.name });
+  };
+  for (const { args } of findDirectives(field.directives, 'computed')) {
+    const { type, direction } = (args ?? {}) as { type?: string; direction?: string };
+    const linkType = linkTypes.get(type ?? '');
+    if (!linkType) {
+      report(`there is no link type "${type}".`);
       continue;
     }
-
-    // Warn on potential null access patterns (e.g., "foo.bar" without null check)
-    if (/\w+\.\w+/.test(c.expr) && !c.expr.includes('has(') && !c.expr.includes('!= null')) {
-      warnings.push({
-        severity: 'warning',
-        code: 'CONSTRAINT_POSSIBLE_NULL_ACCESS',
-        message: `Field "${typeName}.${field.name}" @constraint expression "${c.expr}" contains member access that may fail on null values.`,
-        typeName,
-        fieldName: field.name,
-      });
-    }
+    const possible = [...(linkType.from === typeName ? ['OUTBOUND'] : []), ...(linkType.to === typeName ? ['INBOUND'] : [])];
+    if (possible.length === 0) report(`"${type}" does not start or end at "${typeName}".`);
+    else if (direction === undefined && possible.length > 1) report(`"${type}" leads from "${typeName}" to itself, so "args" needs a "direction".`);
+    else if (direction !== undefined && !possible.includes(direction)) report(`links of the type "${type}" are ${possible[0]} here.`);
   }
 }
 
-/** Built-in compute functions available at runtime. */
-const BUILTIN_COMPUTE_FNS = new Set(['countLinks']);
-
-/**
- * Rule 7: @computed fields reference valid functions and args.
- */
-function validateComputedFields(
-  typeName: string,
-  field: FieldDefinition,
-  errors: ValidationIssue[],
+/** Rule 5: a default is a value that the field can have. */
+function validateDefault(
+  typeName: string, field: FieldDefinition, objectTypes: ReadonlySet<string>, enumValues: ReadonlyMap<string, readonly string[]>, errors: ValidationIssue[],
 ): void {
-  const computedDirs = findDirectives(field.directives, 'computed');
-
-  for (const c of computedDirs) {
-    if (!c.fn || c.fn.trim() === '') {
-      errors.push({
-        severity: 'error',
-        code: 'COMPUTED_MISSING_FN',
-        message: `Field "${typeName}.${field.name}" has @computed with empty "fn" argument.`,
-        typeName,
-        fieldName: field.name,
-      });
-    } else if (!BUILTIN_COMPUTE_FNS.has(c.fn)) {
-      errors.push({
-        severity: 'error',
-        code: 'COMPUTED_UNKNOWN_FN',
-        message: `Field "${typeName}.${field.name}" references unknown compute function "${c.fn}". Available: ${[...BUILTIN_COMPUTE_FNS].join(', ')}`,
-        typeName,
-        fieldName: field.name,
-      });
-    }
+  if (hasDirective(field.directives, 'link')) return;
+  const report = (code: string, message: string): void => {
+    errors.push({ severity: 'error', code, message: `Field "${typeName}.${field.name}" ${message}`, typeName, fieldName: field.name });
+  };
+  const isObject = objectTypes.has(field.type.name);
+  for (const { value } of findDirectives(field.directives, 'default')) {
+    const values = enumValues.get(field.type.name);
+    if (isObject) report('INVALID_DEFAULT', 'cannot have a default, as it holds an object.');
+    else if (values && !values.includes(String(value))) report('INVALID_DEFAULT', `has the default ${String(value)}, which is not one of: ${values.join(', ')}.`);
   }
 }
 

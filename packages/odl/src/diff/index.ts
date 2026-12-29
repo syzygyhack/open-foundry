@@ -13,8 +13,6 @@ import type {
   LinkType,
   ActionType,
   EnumDefinition,
-  InterfaceDefinition,
-  ScalarDefinition,
 } from '../parser/types.js';
 
 import type {
@@ -52,15 +50,6 @@ export function diff(oldSchema: ParsedSchema, newSchema: ParsedSchema): SchemaDi
 
   // Diff enums
   diffEnums(oldSchema.enums, newSchema.enums, additions, modifications, removals);
-
-  // Diff interfaces
-  diffNamedTypes(
-    oldSchema.interfaces, newSchema.interfaces, 'interface',
-    additions, modifications, removals,
-  );
-
-  // Diff scalars
-  diffScalars(oldSchema.scalars, newSchema.scalars, additions, removals);
 
   return { additions, modifications, removals };
 }
@@ -115,19 +104,18 @@ export function reverseDiff(schemaDiff: SchemaDiff): SchemaDiff {
 
 // ─── Diff helpers ───
 
-type TypeKind = 'objectType' | 'linkType' | 'actionType' | 'enum' | 'interface' | 'scalar';
+type TypeKind = 'objectType' | 'linkType' | 'actionType' | 'enum';
 
 interface NamedTypeWithFields {
   name: string;
   fields: FieldDefinition[];
   kind?: string;
   directives?: unknown[];
-  interfaces?: string[];
   description?: string;
 }
 
 /**
- * Diff named types that have fields (ObjectType, ActionType, InterfaceDefinition).
+ * Diff named types that have fields (ObjectType, ActionType).
  */
 function diffNamedTypes<T extends NamedTypeWithFields>(
   oldTypes: T[],
@@ -147,7 +135,7 @@ function diffNamedTypes<T extends NamedTypeWithFields>(
         kind: 'type_addition',
         typeKind,
         name,
-        type: type as ObjectType | LinkType | ActionType | EnumDefinition | InterfaceDefinition | ScalarDefinition,
+        type: type as ObjectType | LinkType | ActionType | EnumDefinition,
       });
     }
   }
@@ -159,7 +147,7 @@ function diffNamedTypes<T extends NamedTypeWithFields>(
         kind: 'type_removal',
         typeKind,
         name,
-        type: type as ObjectType | LinkType | ActionType | EnumDefinition | InterfaceDefinition | ScalarDefinition,
+        type: type as ObjectType | LinkType | ActionType | EnumDefinition,
       });
     }
   }
@@ -272,30 +260,6 @@ function diffEnums(
       if (!newValues.has(val)) {
         removals.push({ kind: 'enum_value_removal', enumName: name, valueName: val });
       }
-    }
-  }
-}
-
-/**
- * Diff scalar definitions (scalars only have name, no fields).
- */
-function diffScalars(
-  oldScalars: ScalarDefinition[],
-  newScalars: ScalarDefinition[],
-  additions: SchemaChange[],
-  removals: SchemaChange[],
-): void {
-  const oldNames = new Set(oldScalars.map(s => s.name));
-  const newNames = new Set(newScalars.map(s => s.name));
-
-  for (const s of newScalars) {
-    if (!oldNames.has(s.name)) {
-      additions.push({ kind: 'type_addition', typeKind: 'scalar', name: s.name, type: s });
-    }
-  }
-  for (const s of oldScalars) {
-    if (!newNames.has(s.name)) {
-      removals.push({ kind: 'type_removal', typeKind: 'scalar', name: s.name, type: s });
     }
   }
 }

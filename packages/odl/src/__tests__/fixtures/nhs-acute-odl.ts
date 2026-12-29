@@ -8,12 +8,10 @@
  * openfga has its own shape), so they are intentionally NOT consolidated here.
  */
 export const NHS_ACUTE_ODL = `
-extend schema @namespace(name: "nhs.acute", version: "0.1.0")
-
 type Patient @objectType {
   id: ID! @primary
   nhsNumber: String @unique @indexed
-  name: String! @sensitive @searchable(weight: 2.0)
+  name: String! @sensitive @searchable
   dateOfBirth: Date! @sensitive
   status: PatientStatus!
   triageCategory: TriageCategory
@@ -42,7 +40,7 @@ type Ward @objectType {
   name: String! @indexed
   specialty: String!
   capacity: Int! @constraint(expr: "value > 0")
-  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" }, cache: LAZY)
+  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" })
   patients: [Patient!]! @link(type: "AdmittedTo", direction: INBOUND)
   beds: [Bed!]! @link(type: "BedInWard", direction: INBOUND)
 }
@@ -52,7 +50,7 @@ type Bed @objectType {
   number: String! @indexed
   type: BedType!
   status: BedStatus!
-  ward: Ward! @link(type: "BedInWard", direction: OUTBOUND)
+  ward: Ward @link(type: "BedInWard", direction: OUTBOUND)
   patient: Patient @link(type: "OccupiesBed", direction: INBOUND)
 }
 
@@ -81,8 +79,8 @@ type Consultant @objectType {
 
 type DischargeRecord @objectType {
   id: ID! @primary
-  patient: Patient! @link(type: "DischargedPatient", direction: OUTBOUND)
-  ward: Ward! @link(type: "DischargedFromWard", direction: OUTBOUND)
+  patient: Patient @link(type: "DischargedPatient", direction: OUTBOUND)
+  ward: Ward @link(type: "DischargedFromWard", direction: OUTBOUND)
   destination: DischargeDestination!
   dischargeDate: DateTime!
   notes: String

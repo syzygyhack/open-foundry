@@ -26,7 +26,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'status', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
         { name: 'name', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -36,7 +35,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
         { name: 'name', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -46,7 +44,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
         { name: 'status', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -56,7 +53,6 @@ const NHS_SCHEMA: ParsedSchema = {
         { name: 'id', type: { name: 'ID', nonNull: true, isList: false, listElementNonNull: false }, directives: [{ kind: 'primary' }] },
         { name: 'name', type: { name: 'String', nonNull: true, isList: false, listElementNonNull: false }, directives: [] },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
   ],
@@ -100,8 +96,6 @@ const NHS_SCHEMA: ParsedSchema = {
     },
   ],
   enums: [],
-  interfaces: [],
-  scalars: [],
 };
 
 // ---------------------------------------------------------------------------

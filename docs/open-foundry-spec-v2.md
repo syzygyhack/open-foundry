@@ -125,7 +125,7 @@ Every ObjectType MUST have exactly one field marked `@primary`. This is the glob
 
 #### 2.1.2 Interfaces
 
-> **Not built.** Interfaces are parsed but do not appear in the generated API.
+> **Not built.** A pack with an interface is refused.
 
 Interfaces define shared shapes that ObjectTypes can implement. They work exactly as in GraphQL.
 
@@ -275,11 +275,11 @@ ODL extends GraphQL's built-in scalars with types commonly needed in operational
 | `JSON` | Arbitrary JSON blob | `{ "key": "value" }` |
 | `URI` | RFC 3986 URI | `"https://fhir.nhs.uk/Patient/123"` |
 
-Domain Packs MAY register additional scalars.
+These need no declaration. A Domain Pack cannot define more. A stored field cannot be a list: use `JSON` for a list of values, and a link type for objects. A `JSON` field takes an object, a list, a number or a boolean, but not a bare text.
 
 #### 2.2.1 CodeableConcept
 
-> **Not built.** The core pack declares `CodeableConcept` as an interface with three text fields, and interfaces do not appear in the API.
+> **Not built.** There is no `CodeableConcept`. Use text fields for the code and its system.
 
 `CodeableConcept` is a structured type (not a scalar) representing a terminology-bound code. It is defined as a GraphQL type so that its constituent fields are individually queryable and filterable.
 
@@ -315,11 +315,11 @@ type Diagnosis @objectType {
 
 ### 2.3 Directives Reference
 
-> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@default`, `@terminology`. `@readonly` has no effect yet. `@computed` fields are never filled in. `@sensitive` only changes the generated TypeScript types. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
+> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. `@sensitive` only changes the generated TypeScript types. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
 
 | Directive | Applies To | Description |
 |-----------|-----------|-------------|
-| `@objectType` | type | Marks a type as an ontology ObjectType |
+| `@objectType(plural?)` | type | Marks a type as an ontology ObjectType. `plural` is the name of its lists where the rules of English give a wrong one, as in `@objectType(plural: "StaffMembers")` for `Staff`. The API does not use it yet |
 | `@linkType(from, to, cardinality)` | type | Marks a type as a LinkType |
 | `@link(type, direction, history?)` | field | References a link from an ObjectType field |
 | `@actionType` | type | Marks a type as an ActionType |
@@ -327,20 +327,20 @@ type Diagnosis @objectType {
 | `@primary` | field | Marks the primary identifier field |
 | `@unique` | field | Enforces uniqueness across all instances |
 | `@indexed` | field | Creates a storage-level index for fast lookup |
-| `@readonly` | field | Field cannot be set by users; managed by the engine |
-| `@computed(fn, args?, cache?, ttl?)` | field | Field value derived from a function or aggregation. See Section 4.4. |
+| `@readonly` | field | No action can set the field; seed data can |
+| `@computed(fn, args)` | field | Number of links: `fn: "countLinks"`, with `args: { type, direction }`. `direction` is needed only for links from a type to itself. See Section 4.4. |
 | `@deprecated(reason)` | any | Marks schema element as deprecated |
 | `@param` | field (on @actionType or @function) | Marks a field as an input parameter |
 | `@constraint(expr)` | field, type | Validation expression. Field-level: `value` refers to the field (e.g., `"value >= 0"`). Type-level: `this` refers to the object (e.g., `"this.endDate > this.startDate"`). See Section 2.3.2. |
-| `@default(value)` | field | Default value for optional fields |
+| `@default(value)` | field | Constant that a new object or link gets if the field is left out. See Section 2.3.4. |
 | `@immutable` | field | Field value cannot be changed after object creation. See Section 2.3.3. |
 | `@sensitive` | field | Marks field as containing sensitive data (affects logging, access) |
 | `@terminology(system)` | field | Binds a CodeableConcept field to a terminology system |
-| `@searchable(weight?, analyzer?)` | field | Includes field in full-text index when supported |
+| `@searchable` | field | Includes a `String` field in the full-text index when supported |
 
 #### 2.3.1 `@searchable` Directive Semantics
 
-> **Partly built.** See 8.1.5. `weight` and `analyzer` have no effect.
+> **Partly built.** See 8.1.5. `weight` and `analyzer` do not exist, and a pack with them is refused.
 
 The `@searchable` directive controls full-text index inclusion and is distinct from `@indexed` (which creates structured/exact-match indices for filter predicates).
 
@@ -413,7 +413,7 @@ Constraint evaluation rules:
 
 #### 2.3.3 `@immutable` Directive Semantics
 
-> **Partly built.** A violation has the code `VALIDATION_ERROR`, not `IMMUTABLE_FIELD`. Combinations with `@computed` and `@primary` are not refused, and links are not covered.
+> **Partly built.** A violation has the code `VALIDATION_ERROR`, not `IMMUTABLE_FIELD`. A pack with `@immutable` on a property of a link, or beside `@link`, is refused.
 
 The `@immutable` directive prevents a field's value from being changed after object creation. The field MUST be set during `createObject` (if required) and is rejected on any subsequent `updateObject` that includes the field.
 
@@ -430,10 +430,26 @@ type DischargeRecord @objectType {
 Behaviour:
 
 1. `@immutable` fields are writable during `createObject` and read-only on all subsequent `updateObject` calls. Any update that includes an immutable field returns an `IMMUTABLE_FIELD` error.
-2. `@immutable` is distinct from `@readonly`. `@readonly` fields (like `_createdAt`) are managed by the engine and cannot be set by users at all. `@immutable` fields are set by the user at creation time and frozen thereafter.
+2. `@immutable` is distinct from `@readonly`. No action can set a `@readonly` field, not even when the object is created. `@immutable` fields are set by the user at creation time and frozen thereafter.
 3. `@immutable` MAY be combined with `@constraint` — the constraint is evaluated at creation time only.
 4. Soft-delete and hard-delete are not affected by `@immutable` — the directive constrains field-level updates, not object lifecycle operations.
 5. The ODL compiler rejects `@immutable` on `@computed` fields (they are engine-managed) and on `@primary` fields (already immutable by definition).
+
+#### 2.3.4 `@default` Directive Semantics
+
+```graphql
+type Case @objectType {
+  id: ID! @primary
+  title: String!
+  status: CaseStatus! @default(value: OPEN)
+  reviewDays: Int! @default(value: 14)
+}
+```
+
+1. The value is a constant of the field's type: text, a number, `true` or `false`, a date or time in quotes, or a value of the enum. Objects, `ID`, `Duration`, `GeoPoint` and `JSON` cannot have one.
+2. It applies when an action or seed data creates an object or a link, if the field was left out, or takes its value from an optional parameter that the caller left out. An explicit `null` stays `null`, and is refused for a required field.
+3. It is filled in before constraints are checked. An update never fills it in, and cannot empty a required field.
+4. It cannot be combined with `@unique`.
 
 ### 2.4 Namespaces
 
@@ -450,7 +466,7 @@ dependencies:
   openfoundry.core: ">=1.0.0"
 ```
 
-Namespaces are dot-separated. The `openfoundry.core` namespace is always available and provides base interfaces (`Identifiable`, `Auditable`, `Locatable`, `Temporal`).
+Namespaces are dot-separated. The `openfoundry.core` namespace is always available.
 
 ### 2.5 Schema Lifecycle
 
@@ -1012,7 +1028,7 @@ Validation failures return structured errors with the specific constraint that f
 
 ### 4.4 Computed Field Cache Invalidation
 
-> **Not built.** `@computed` fields of objects are not stored and never filled in. This covers 4.4.1 to 4.4.3.
+> **Not built.** `@computed` fields can only count links, and are not filled in yet. `cache` and `ttl` do not exist: a pack with them is refused. This covers 4.4.1 to 4.4.3.
 
 Computed fields (declared with `@computed`) have an evaluation strategy specified by the `cache` argument:
 
@@ -2893,7 +2909,7 @@ terminology:
 
 ### 10.3 Core Domain Pack
 
-> **Partly built.** `CodeableConcept` is an interface, and interfaces do not appear in the API.
+> **Partly built.** The pack exists so that other packs can depend on it, but it defines no types. The scalars belong to the platform; interfaces and `CodeableConcept` do not exist.
 
 The `openfoundry.core` pack ships with every installation and provides:
 
@@ -3272,7 +3288,7 @@ Degraded mode requirements:
 
 | Directive | Target | Signature |
 |-----------|--------|-----------|
-| `@objectType` | type | `@objectType` |
+| `@objectType` | type | `@objectType(plural: String)` |
 | `@linkType` | type | `@linkType(from: String!, to: String!, cardinality: Cardinality!)` |
 | `@link` | field | `@link(type: String!, direction: Direction!, history: Boolean)` |
 | `@actionType` | type | `@actionType` |
@@ -3281,7 +3297,7 @@ Degraded mode requirements:
 | `@unique` | field | `@unique` |
 | `@indexed` | field | `@indexed` |
 | `@readonly` | field | `@readonly` |
-| `@computed` | field | `@computed(fn: String!, args: JSON, cache: CacheStrategy, ttl: Duration)` |
+| `@computed` | field | `@computed(fn: String!, args: JSON!)` |
 | `@deprecated` | any | `@deprecated(reason: String!)` |
 | `@param` | field | `@param` |
 | `@constraint` | field, type | `@constraint(expr: String!)` |
@@ -3289,7 +3305,7 @@ Degraded mode requirements:
 | `@immutable` | field | `@immutable` |
 | `@sensitive` | field | `@sensitive` |
 | `@terminology` | field | `@terminology(system: String!)` |
-| `@searchable` | field | `@searchable(weight: Float, analyzer: String)` |
+| `@searchable` | field | `@searchable` |
 
 ## Appendix D: Directory Structure
 

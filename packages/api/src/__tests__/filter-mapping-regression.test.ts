@@ -31,15 +31,12 @@ const schema: ParsedSchema = {
           directives: [],
         },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
   ],
   linkTypes: [],
   actionTypes: [],
   enums: [],
-  interfaces: [],
-  scalars: [],
 };
 
 function mockDeps(): ApiDependencies {

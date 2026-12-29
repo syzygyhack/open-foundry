@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { readOdl } from '../odl.js';
 import type { Problem } from '../problems.js';
@@ -48,8 +48,60 @@ describe('an ODL file', () => {
     ['a link type without a cardinality', TYPES.replace(', cardinality: MANY_TO_ONE', ''), 7, /"@linkType" needs "cardinality"/],
     ['a type that is not said to be anything', TYPES.replace(' @objectType', ''), 1, /"Book" must be one of: @objectType, @linkType, @actionType/],
     ['a type that is two things', TYPES.replace('@objectType', '@objectType @actionType'), 1, /"Book" must be one of/],
+    // Removed from the language
+    ['an interface', `${TYPES}interface Located {\n  place: String\n}\n`, 10, /ODL has no "interface Located"/],
+    ['a type with an interface', TYPES.replace('Book @objectType', 'Book implements Located @objectType'), 1, /interfaces/],
+    ['a scalar of its own', `${TYPES}scalar Money\n`, 10, /ODL has no "scalar Money"/],
+    ['a weight for searches', TYPES.replace('@unique', '@searchable(weight: 2.0)'), 3, /"@searchable" has no "weight"/],
+    ['a cache for a count', TYPES.replace('@unique', '@computed(fn: "countLinks", args: { type: "BorrowedBy" }, cache: LAZY)').replace('isbn: String!', 'isbn: Int'), 3, /"@computed" has no "cache"/],
+
+    // Directives that would do nothing
+    ['a unique link', TYPES.replace('OUTBOUND)', 'OUTBOUND) @unique'), 4, /"@link" stands alone.*"@unique"/],
+    ['a constraint on a count', TYPES.replace('isbn: String! @unique', 'n: Int @computed(fn: "countLinks", args: { type: "BorrowedBy" }) @constraint(expr: "value > 0")'), 3, /"@computed" stands alone.*"@constraint"/],
+    ['an immutable ID, which every one is', TYPES.replace('id: ID! @primary\n  isbn', 'id: ID! @primary @immutable\n  isbn'), 2, /"@primary" stands alone.*"@immutable"/],
+    ['a link that is a count', TYPES.replace('OUTBOUND)', 'OUTBOUND) @computed(fn: "countLinks", args: { type: "BorrowedBy" })'), 4, /stands alone/],
+    ['a search in numbers', TYPES.replace('String! @unique', 'Int @searchable'), 3, /"@searchable" needs a field of the type String/],
+    ['an index on JSON', TYPES.replace('String! @unique', 'JSON @indexed'), 3, /"@indexed" cannot be on a field of the type JSON/],
+
+    // Counts
+    ['a function that does not exist', TYPES.replace('isbn: String! @unique', 'n: Int @computed(fn: "sumLinks", args: { type: "BorrowedBy" })'), 3, /"fn" must be "countLinks"/],
+    ['a count of nothing', TYPES.replace('isbn: String! @unique', 'n: Int @computed(fn: "countLinks")'), 3, /"@computed" needs "args"/],
+    ['a count without a link type', TYPES.replace('isbn: String! @unique', 'n: Int @computed(fn: "countLinks", args: { direction: INBOUND })'), 3, /"args" needs "type"/],
+    ['a count with a key that is not known', TYPES.replace('isbn: String! @unique', 'n: Int @computed(fn: "countLinks", args: { type: "BorrowedBy", dir: INBOUND })'), 3, /"args" has no "dir"/],
+    ['a count that is text', TYPES.replace('isbn: String! @unique', 'n: String @computed(fn: "countLinks", args: { type: "BorrowedBy" })'), 3, /must be of the type Int/],
+
+    // Defaults
+    ['a default without a value', TYPES.replace('@unique', '@default'), 3, /"@default" needs "value"/],
+    ['a default of another type', TYPES.replace('@unique', '@default(value: 7)'), 3, /default.*must be text, in quotes/],
+    ['a whole number as a fraction', TYPES.replace('String! @unique', 'Int! @default(value: 1.5)'), 3, /default.*must be a whole number/],
+    ['a whole number too large to store', TYPES.replace('String! @unique', 'Int! @default(value: 2147483648)'), 3, /whole number/],
+    ['a word in quotes', TYPES.replace('String! @unique', 'BookStatus! @default(value: "IN")'), 3, /default.*without quotes/],
+    ['a day that does not exist', TYPES.replace('String! @unique', 'Date! @default(value: "2026-02-30")'), 3, /default.*a day such as "2026-01-31"/],
+    ['a time without a zone', TYPES.replace('String! @unique', 'DateTime! @default(value: "2026-01-31T10:00:00")'), 3, /default.*a time such as "2026-01-31T10:00:00Z"/],
+    ['a time on a day that does not exist', TYPES.replace('String! @unique', 'DateTime! @default(value: "2026-02-30T10:00:00Z")'), 3, /default.*a time such as/],
+    ['a time at 24 hours', TYPES.replace('String! @unique', 'DateTime! @default(value: "2026-01-31T24:00:00Z")'), 3, /default.*a time such as/],
+    ['a default of nothing', TYPES.replace('@unique', '@default(value: null)'), 3, /default/],
+    ['a default for a place', TYPES.replace('String! @unique', 'GeoPoint @default(value: { lat: 1 })'), 3, /cannot have a default/],
+    ['one default for a field that must be unique', TYPES.replace('@unique', '@unique @default(value: "x")'), 3, /"@unique".*"@default"/],
+    ['a default for a parameter', 'type Lend @actionType {\n  days: Int @param @default(value: 7)\n}\n', 2, /"@default" is not known here/],
+
+    // What the API could not say
+    ['an enum without values', 'enum Status\n', 1, /"Status" has no values/],
+    ['an action without parameters', 'type Lend @actionType\n', 1, /"Lend" needs at least one parameter/],
+    ['a plural that is no name', TYPES.replace('@objectType', '@objectType(plural: "all books")'), 1, /plural.*capital letter/],
     ['a field given twice', TYPES.replace('isbn: String! @unique', 'isbn: String! @unique\n  isbn: Int'), 4, /field "isbn" twice/],
     ['a field with arguments', TYPES.replace('isbn:', 'isbn(a: Int):'), 3, /arguments/],
+    ['a stored list', TYPES.replace('String! @unique', '[String!]!'), 3, /"\w+" cannot be a list.*JSON.*@link/],
+    ['a stored list with an index', TYPES.replace('String! @unique', '[String!] @unique'), 3, /cannot be a list/],
+    ['a number that would be rounded', TYPES.replace('String! @unique', 'Float! @default(value: 9007199254740993)'), 3, /default.*stored as written/],
+    ['a number that would be rounded, with an exponent', TYPES.replace('String! @unique', 'Float! @default(value: 9007199254740993e0)'), 3, /default.*stored as written/],
+    ['a number with more digits than are kept', TYPES.replace('String! @unique', 'Float! @default(value: 3.14159265358979323846)'), 3, /default.*stored as written/],
+    ['a number too large', TYPES.replace('String! @unique', 'Float! @default(value: 1e400)'), 3, /default.*stored as written/],
+    ['a number so small that it would be 0', TYPES.replace('String! @unique', 'Float! @default(value: 1e-400)'), 3, /default.*stored as written/],
+    ['a day in the year 0', TYPES.replace('String! @unique', 'Date! @default(value: "0000-01-01")'), 3, /default.*a day such as/],
+    ['a time further from UTC than PostgreSQL takes', TYPES.replace('String! @unique', 'DateTime! @default(value: "2026-01-31T10:00:00+16:00")'), 3, /default.*a time such as/],
+    ['a default that is no URI', TYPES.replace('String! @unique', 'URI! @default(value: "not a uri")'), 3, /default.*URI/],
+    ['a character that PostgreSQL cannot store', TYPES.replace('@unique', '@default(value: "a\\u0000b")'), 3, /default.*text/],
     ['a list of lists', TYPES.replace('[Member!]!', '[[Member!]!]!'), 4, /list of lists/],
     ['a union', `${TYPES}union Thing = Book\n`, 10, /union/i],
     ['an input type', `${TYPES}input Thing { a: Int }\n`, 10, /input/i],
@@ -81,20 +133,36 @@ describe('an ODL file', () => {
     expect(read(text).problems).toEqual([]);
   });
 
+  it('takes a default of every type that can have one', () => {
+    const fields = [
+      'a: String! @default(value: "x")', 'b: Int! @default(value: -3)', 'c: Float @default(value: 1)', 'd: Float @default(value: 1.5)',
+      'e: Boolean! @default(value: false)', 'f: Date @default(value: "2028-02-29")', 'g: DateTime @default(value: "2026-01-31T10:00:00+01:00")',
+      'h: URI @default(value: "https://example.org")', 'k: String! @default(value: "")', 'l: Float @default(value: 1e300)', 'm: Float @default(value: 0.0)', 'p: Float @default(value: -0.10)', 'q: Float @default(value: 1200)', 'r: Float @default(value: 1.5E-7)', 'n: DateTime @default(value: "2026-01-31T10:00:00-15:59")', 'o: URI @default(value: "urn:oid:2.16.840")', 'i: BookStatus! @default(value: IN) @immutable', 'j: BookStatus! @default(value: IN) @readonly',
+    ];
+    expect(read(TYPES.replace('isbn: String! @unique', fields.join('\n  '))).problems).toEqual([]);
+    expect(read(TYPES.replace('MANY_TO_ONE) {', 'MANY_TO_ONE) {\n  days: Int! @default(value: 14)\n  by: String @readonly')).problems).toEqual([]);
+  });
+
+  it('takes lists as parameters of actions, which are not stored', () => {
+    expect(read('type Lend @actionType {\n  notes: [String!] @param\n  books: [Book!]! @param\n}\n').problems).toEqual([]);
+  });
+
+  it('knows the link type that a count names', () => {
+    const { uses } = read(TYPES.replace('isbn: String! @unique', 'n: Int @computed(fn: "countLinks", args: { type: "Lent", direction: INBOUND })'));
+    expect(uses).toContainEqual({ name: 'Lent', line: 3 });
+  });
+
   it('reports everything at once', () => {
     const { problems } = read(TYPES.replace('@unique', '@uniqe').replace('OUTBOUND', 'OUTWARD').replace(', cardinality: MANY_TO_ONE', ''));
     expect(problems.map((p) => p.line)).toEqual([3, 4, 7]);
   });
 
-  it('accepts the files of the shipped packs, but for the line that names the pack again', () => {
+  it('accepts the files of the shipped packs', () => {
     const root = resolve(import.meta.dirname, '../../../../domain-packs');
     let files = 0;
-    for (const pack of readdirSync(root)) {
-      for (const file of readdirSync(resolve(root, pack, 'schema'))) {
-        const { problems } = read(readFileSync(resolve(root, pack, 'schema', file), 'utf-8').replace(/^extend schema @namespace\(.*\)$/m, ''));
-        expect(problems, `${pack}/${file}`).toEqual([]);
-        files += 1;
-      }
+    for (const file of globSync('*/schema/*.odl', { cwd: root })) {
+      expect(read(readFileSync(resolve(root, file), 'utf-8')).problems, file).toEqual([]);
+      files += 1;
     }
     expect(files).toBeGreaterThan(20);
   });

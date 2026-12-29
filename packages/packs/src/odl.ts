@@ -6,10 +6,11 @@
  */
 
 import { GraphQLError, Kind, parse, visit } from 'graphql';
-import type { ASTNode, ConstDirectiveNode, DefinitionNode, FieldDefinitionNode, NameNode, TypeNode, ValueNode } from 'graphql';
+import type { ASTNode, ConstDirectiveNode, DefinitionNode, FieldDefinitionNode, NameNode, ValueNode } from 'graphql';
+import { checkField } from './fields.js';
 import type { Problem } from './problems.js';
 
-export type DefinitionKind = 'object type' | 'link type' | 'action type' | 'enum' | 'interface' | 'scalar';
+export type DefinitionKind = 'object type' | 'link type' | 'action type' | 'enum';
 
 export interface Definition {
   name: string;
@@ -23,6 +24,8 @@ export interface Definition {
   indexed: { field: string; unique: boolean }[];
   /** Of a link type: where it starts. */
   from?: string;
+  /** Of an object type: its plural, if it is given. */
+  plural?: string;
 }
 
 /** What a file defines, and the types that it names. */
@@ -32,7 +35,7 @@ export interface OdlFile {
 }
 
 /** What an argument takes: a kind of value, or one of a few words. */
-type Takes = 'text' | 'number' | 'true or false' | 'a group of keys' | readonly string[];
+type Takes = 'text' | 'true or false' | 'a group of keys' | 'a value' | readonly string[];
 
 interface Argument {
   takes: Takes;
@@ -47,7 +50,7 @@ const CONSTRAINT: Directives = { constraint: { expr: { takes: 'text', required: 
 
 const ON_TYPE: Directives = {
   ...CONSTRAINT,
-  objectType: {},
+  objectType: { plural: { takes: 'text' } },
   linkType: {
     from: { takes: 'text', required: true },
     to: { takes: 'text', required: true },
@@ -56,14 +59,15 @@ const ON_TYPE: Directives = {
   actionType: { permission: { takes: 'text' } },
 };
 
+/** On what is stored, of an object or a link. */
+const ON_STORED: Directives = { ...CONSTRAINT, default: { value: { takes: 'a value', required: true } }, readonly: {}, sensitive: {} };
+
 const ON_FIELD: Directives = {
   primary: {},
   unique: {},
   indexed: {},
   immutable: {},
-  readonly: {},
-  sensitive: {},
-  ...CONSTRAINT,
+  ...ON_STORED,
   link: {
     type: { takes: 'text', required: true },
     direction: { takes: ['OUTBOUND', 'INBOUND'], required: true },
@@ -71,16 +75,14 @@ const ON_FIELD: Directives = {
   },
   computed: {
     fn: { takes: 'text', required: true },
-    args: { takes: 'a group of keys' },
-    cache: { takes: ['NONE', 'LAZY', 'EAGER'] },
-    ttl: { takes: 'text' },
+    args: { takes: 'a group of keys', required: true },
   },
-  searchable: { weight: { takes: 'number' }, analyzer: { takes: 'text' } },
+  searchable: {},
 };
 
 /** By the kind of type; elsewhere the others would do nothing. */
 const ON_FIELD_OF: Readonly<Record<string, Directives>> = {
-  'link type': { primary: {}, ...CONSTRAINT },
+  'link type': { primary: {}, ...ON_STORED },
   'action type': { param: {} },
 };
 
@@ -108,14 +110,19 @@ export function readOdl(file: string, text: string, problems: Problem[]): OdlFil
   const found = ({ name, fields, directives }: { name: NameNode; fields?: readonly FieldDefinitionNode[]; directives?: readonly ConstDirectiveNode[] }, kind: DefinitionKind): void => {
     const has = (field: FieldDefinitionNode, ...names: string[]): boolean => field.directives?.some((d) => names.includes(d.name.value)) ?? false;
     const primary = fields?.find((f) => has(f, 'primary'))?.name.value;
-    const from = directives?.find((d) => d.name.value === 'linkType')?.arguments?.find((a) => a.name.value === 'from')?.value;
+    const textOf = (directive: string, argument: string): string | undefined => {
+      const value = directives?.find((d) => d.name.value === directive)?.arguments?.find((a) => a.name.value === argument)?.value;
+      return value?.kind === Kind.STRING ? value.value : undefined;
+    };
+    const from = textOf('linkType', 'from');
+    const plural = textOf('objectType', 'plural');
     result.definitions.push({
       name: name.value, kind, line: lineOf(name), fields: new Map(fields?.map((f) => [f.name.value, lineOf(f)])), ...(primary === undefined ? {} : { primary }),
       indexed: (fields ?? []).flatMap((f) => [
         ...(has(f, 'unique') ? [{ field: f.name.value, unique: true }] : []),
         ...(has(f, 'searchable') || (has(f, 'indexed') && !has(f, 'unique')) ? [{ field: f.name.value, unique: false }] : []),
       ]),
-      ...(from?.kind === Kind.STRING ? { from: from.value } : {}),
+      ...(from === undefined ? {} : { from }), ...(plural === undefined ? {} : { plural }),
     });
   };
   visit({ kind: Kind.DOCUMENT, definitions }, {
@@ -124,6 +131,9 @@ export function readOdl(file: string, text: string, problems: Problem[]): OdlFil
       const names = NAMING.get(node.name.value) ?? [];
       for (const { name, value } of node.arguments ?? []) {
         if (names.includes(name.value) && value.kind === Kind.STRING) result.uses.push({ name: value.value, line: lineOf(value) });
+        if (node.name.value !== 'computed' || value.kind !== Kind.OBJECT) continue;
+        const counted = value.fields.find((f) => f.name.value === 'type')?.value;
+        if (counted?.kind === Kind.STRING) result.uses.push({ name: counted.value, line: lineOf(counted) });
       }
     },
   });
@@ -140,8 +150,11 @@ export function readOdl(file: string, text: string, problems: Problem[]): OdlFil
         else if (kinds.length > 0 || problems.length === before) {
           report(node.name, `"${node.name.value}" must be one of: ${Object.keys(KINDS).map((k) => `@${k}`).join(', ')}.`);
         }
-        checkFields(node.fields, report, ON_FIELD_OF[kind ?? '']);
+        if (node.interfaces?.length) report(node, `"${node.name.value}" cannot have interfaces.`);
+        checkFields(node.fields, report, ON_FIELD_OF[kind ?? ''], kind !== 'action type');
+        checkPlural(node.directives, report);
         if (kind === 'action type') {
+          if (!node.fields?.length) report(node.name, `The action type "${node.name.value}" needs at least one parameter.`);
           if (node.directives!.some((d) => d.name.value === 'constraint')) report(node.name, 'An action type cannot have a constraint; write a precondition in its manifest.');
           for (const field of node.fields ?? []) {
             if (!field.directives?.length) report(field, `The field "${field.name.value}" of an action type needs "@param".`);
@@ -153,18 +166,8 @@ export function readOdl(file: string, text: string, problems: Problem[]): OdlFil
         found(node, 'enum');
         checkDirectives(node.directives, NOTHING, report);
         for (const value of node.values ?? []) checkDirectives(value.directives, NOTHING, report);
+        if (!node.values?.length) report(node.name, `The enum "${node.name.value}" has no values.`);
         twice(node.values, (value) => `"${node.name.value}" has the value "${value}" twice.`, report);
-        break;
-      }
-      case Kind.INTERFACE_TYPE_DEFINITION: {
-        found(node, 'interface');
-        checkDirectives(node.directives, NOTHING, report);
-        checkFields(node.fields, report);
-        break;
-      }
-      case Kind.SCALAR_TYPE_DEFINITION: {
-        found(node, 'scalar');
-        checkDirectives(node.directives, NOTHING, report);
         break;
       }
       case Kind.SCHEMA_EXTENSION:
@@ -182,21 +185,22 @@ const isEmpty = (text: string): boolean => text.replace(/#.*/g, '').trim() === '
 
 type Report = (node: ASTNode, message: string) => void;
 
-function checkFields(fields: readonly FieldDefinitionNode[] | undefined, report: Report, allowed = ON_FIELD): void {
+function checkFields(fields: readonly FieldDefinitionNode[] | undefined, report: Report, allowed = ON_FIELD, stored = true): void {
   for (const field of fields ?? []) {
     if (field.arguments?.length) report(field, `The field "${field.name.value}" cannot take arguments.`);
-    if (listsIn(field.type) > 1) report(field, `The field "${field.name.value}" cannot be a list of lists.`);
     checkDirectives(field.directives, allowed, report);
-    if (field.directives?.some((d) => d.name.value === 'primary') && !isRequiredId(field.type)) {
-      report(field, `The primary field "${field.name.value}" must be of the type ID!.`);
-    }
+    // What is not allowed on this kind of type has been reported.
+    checkField({ ...field, directives: field.directives?.filter((d) => Object.hasOwn(allowed, d.name.value)) }, stored, report);
   }
   twice(fields, (name) => `There is a field "${name}" twice.`, report);
 }
 
-const isRequiredId = (type: TypeNode): boolean => type.kind === Kind.NON_NULL_TYPE && type.type.kind === Kind.NAMED_TYPE && type.type.name.value === 'ID';
-
-const listsIn = (type: TypeNode): number => (type.kind === Kind.NAMED_TYPE ? 0 : listsIn(type.type) + (type.kind === Kind.LIST_TYPE ? 1 : 0));
+function checkPlural(directives: readonly ConstDirectiveNode[] | undefined, report: Report): void {
+  const plural = directives?.find((d) => d.name.value === 'objectType')?.arguments?.find((a) => a.name.value === 'plural');
+  if (plural?.value.kind === Kind.STRING && plural.value.value.trim() && !/^[A-Z][A-Za-z0-9]*$/.test(plural.value.value)) {
+    report(plural, 'A plural must start with a capital letter, and have only letters and digits, such as "Facilities".');
+  }
+}
 
 function checkDirectives(nodes: readonly ConstDirectiveNode[] | undefined, allowed: Directives, report: Report): void {
   for (const node of nodes ?? []) {
@@ -234,11 +238,12 @@ function mismatch(value: ValueNode, takes: Takes): string | undefined {
   }
   const right = {
     text: value.kind === Kind.STRING && value.value.trim() !== '',
-    number: value.kind === Kind.INT || value.kind === Kind.FLOAT,
     'true or false': value.kind === Kind.BOOLEAN,
     'a group of keys': value.kind === Kind.OBJECT,
+    // Its type is checked with that of the field.
+    'a value': true,
   }[takes];
-  return right ? undefined : takes === 'text' ? 'text, in quotes, and not empty' : takes === 'number' ? 'a number' : takes;
+  return right ? undefined : takes === 'text' ? 'text, in quotes, and not empty' : takes;
 }
 
 function twice<T extends ASTNode & { name: { value: string } }>(nodes: readonly T[] | undefined, message: (name: string) => string, report: Report): void {

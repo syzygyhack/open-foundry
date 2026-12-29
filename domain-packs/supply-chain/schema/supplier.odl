@@ -2,7 +2,7 @@
 
 type Supplier @objectType {
   id: ID! @primary
-  name: String! @indexed @searchable(weight: 2.0)
+  name: String! @indexed @searchable
   code: String! @unique @indexed
   tier: SupplierTier!
   contactName: String

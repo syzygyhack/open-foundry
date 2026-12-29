@@ -82,7 +82,17 @@ describe('compiling packs', () => {
     ['relations of the user', inLibrary('permissions/library.fga', 'type user\n', 'type user\n  relations\n    define boss: [user]\n'), 'library/permissions/library.fga', 5, /"user" cannot have relations/],
     ['a field of a type that is an action', inLibrary(odl, 'email: String', 'email: Lend'), `library/${odl}`, 14, /"Lend"/],
     ['a field of a type that is a link', inLibrary(odl, 'email: String', 'email: BorrowedBy'), `library/${odl}`, 14, /"BorrowedBy"/],
-    ['a link field of the wrong type', inLibrary(odl, 'borrower: Member @link', 'borrower: Book @link'), `library/${odl}`, 9, /"Member" or "BorrowedBy"/],
+    ['a link field of the wrong type', inLibrary(odl, 'borrower: Member @link', 'borrower: Book @link'), `library/${odl}`, 9, /must be of the type "Member", as/],
+    ['a stored list of objects', inLibrary(odl, 'email: String', 'email: String\n  friends: [Member!]'), `library/${odl}`, 15, /"friends" cannot be a list.*@link/],
+    ['one link itself, which paths would take for the object', inLibrary(odl, 'borrower: Member @link', 'borrower: BorrowedBy @link'), `library/${odl}`, 9, /"Book.borrower" must be of the type "Member"/],
+    ['one object where there can be several', inLibrary(odl, 'email: String', 'email: String\n  loan: Book @link(type: "BorrowedBy", direction: INBOUND)'), `library/${odl}`, 15, /"Member.loan" must be a list/],
+    ['an object that must be there, though its link need not', inLibrary(odl, 'borrower: Member @link', 'borrower: Member! @link'), `library/${odl}`, 9, /"Book.borrower" cannot be required/],
+    ['a count of a type that is no link type', inLibrary(odl, 'email: String', 'email: String\n  n: Int @computed(fn: "countLinks", args: { type: "Book" })'), `library/${odl}`, 15, /"Member.n".*no link type "Book"/],
+    ['a count of links that do not touch the type', { library: changed(changed(LIBRARY, odl, 'type Lend', 'type Shelf @objectType {\n  id: ID! @primary\n  n: Int @computed(fn: "countLinks", args: { type: "BorrowedBy" })\n}\ntype Lend'), 'permissions/library.fga', 'type member', 'type shelf\n  relations\n    define viewer: [user]\n\ntype member') }, `library/${odl}`, 22, /"BorrowedBy" does not start or end at "Shelf"/],
+    ['a count from the wrong end', inLibrary(odl, 'email: String', 'email: String\n  n: Int @computed(fn: "countLinks", args: { type: "BorrowedBy", direction: OUTBOUND })'), `library/${odl}`, 15, /"Member.n".*INBOUND/],
+    ['a count of links from a type to itself, without a direction', { library: changed(changed(LIBRARY, odl, 'type Lend', 'type FriendOf @linkType(from: "Member", to: "Member", cardinality: MANY_TO_MANY) {\n  id: ID! @primary\n}\ntype Lend'), odl, 'email: String', 'email: String\n  n: Int @computed(fn: "countLinks", args: { type: "FriendOf" })') }, `library/${odl}`, 15, /"Member.n".*"direction"/],
+    ['a default that the enum does not have', inLibrary(odl, 'status: BookStatus!', 'status: BookStatus! @default(value: LOST)'), `library/${odl}`, 8, /"Book.status".*LOST.*IN, OUT/],
+    ['a default for an object', inLibrary(odl, 'email: String', 'email: String\n  friend: Member @default(value: ADA)'), `library/${odl}`, 15, /"Member.friend" cannot have a default/],
     ['a role with no name', inLibrary('permissions/fields.yaml', 'librarian:', '"":'), 'library/permissions/fields.yaml', 4, /must not be empty/],
     ['a user declared twice in one file', inLibrary('permissions/library.fga', 'type user\n', 'type user\ntype user\n'), 'library/permissions/library.fga', 5, /"user" is declared twice/],
     ['a folder listed as a file', { library: { ...without(LIBRARY, 'actions/lend.yaml'), 'actions/lend.yaml/x.txt': '' } }, 'library/pack.yaml', 8, /"actions\/lend\.yaml" is not a file/],
@@ -178,8 +188,14 @@ describe('compiling packs', () => {
   });
 
   it('takes a link field that gives the links or what they lead to, now or ever', () => {
-    const fields = ['loan: BorrowedBy @link(type: "BorrowedBy", direction: OUTBOUND)', 'past: [Member!]! @link(type: "BorrowedBy", direction: OUTBOUND, history: true)'];
+    const fields = ['loans: [BorrowedBy!]! @link(type: "BorrowedBy", direction: OUTBOUND)', 'past: [Member!]! @link(type: "BorrowedBy", direction: OUTBOUND, history: true)'];
     expect(load(inLibrary(odl, '  borrower:', `  ${fields.join('\n  ')}\n  borrower:`)).packs).toHaveLength(1);
+  });
+
+  it('takes counts from either end, and of links from a type to itself', () => {
+    const files = changed(changed(LIBRARY, odl, 'type Lend', 'type FriendOf @linkType(from: "Member", to: "Member", cardinality: MANY_TO_MANY) {\n  id: ID! @primary\n}\ntype Lend'), odl, '  email: String',
+      '  email: String\n  loans: Int @computed(fn: "countLinks", args: { type: "BorrowedBy" })\n  liked: Int @computed(fn: "countLinks", args: { type: "FriendOf", direction: INBOUND })');
+    expect(load({ library: files }).packs).toHaveLength(1);
   });
 
   it('takes rules with brackets in a text', () => {

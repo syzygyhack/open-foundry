@@ -45,12 +45,16 @@ const parsedSchema: ParsedSchema = {
           directives: [{ kind: 'constraint', expr: 'this.age >= 0' }],
         },
         {
+          name: 'extra',
+          type: { name: 'JSON', nonNull: false, isList: false, listElementNonNull: false },
+          directives: [],
+        },
+        {
           name: 'status',
           type: { name: 'PatientStatus', nonNull: true, isList: false, listElementNonNull: false },
           directives: [],
         },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
     {
@@ -73,7 +77,6 @@ const parsedSchema: ParsedSchema = {
           directives: [],
         },
       ],
-      interfaces: [],
       directives: [{ kind: 'objectType' }],
     },
   ],
@@ -90,8 +93,6 @@ const parsedSchema: ParsedSchema = {
       ],
     },
   ],
-  interfaces: [],
-  scalars: [],
 };
 
 /**
@@ -265,6 +266,14 @@ describe('ObjectManager', () => {
         code: 'VALIDATION_ERROR',
         category: 'validation',
       });
+    });
+
+    it('takes as JSON what is stored as it was given, and nothing else', async () => {
+      const create = (extra: unknown) => manager.create('Patient', { nhsNumber: `${Math.random()}`, name: 'Jane Doe', status: 'ACTIVE', extra }, ctx);
+      for (const extra of [[], ['a'], { a: 1 }, 0, false, null]) expect((await create(extra))['extra']).toEqual(extra);
+      for (const extra of ['5', 'text', new Date(), Object.assign(Object.create({ toPostgres: () => '' }), { days: 1 }), NaN, Infinity]) {
+        await expect(create(extra)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+      }
     });
 
     it('fails when field type is wrong', async () => {

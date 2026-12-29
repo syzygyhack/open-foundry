@@ -40,7 +40,7 @@ function once<T>(make: (schema: ParsedSchema) => T): (schema: ParsedSchema) => T
 
 /** By type. Shapes refer to each other in a circle, as types do. */
 const shapesOf = once((schema) => {
-  const types = [...constrainedTypes(schema), ...schema.interfaces];
+  const types = constrainedTypes(schema);
   const shapes = new Map<string, { fields: Record<string, RuleShape> }>(types.map((t) => [t.name, { fields: { _version: 'Int' } }]));
   for (const type of types) {
     for (const field of type.fields) shapes.get(type.name)!.fields[field.name] = fieldShape(field, shapes);

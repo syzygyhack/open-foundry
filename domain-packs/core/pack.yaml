@@ -1,9 +1,9 @@
+# pack.yaml
 format: 1
 name: core
 version: 1.0.0
 namespace: openfoundry.core
 description: >
-  Core domain pack shipped with every Open Foundry installation.
-  Provides base interfaces, value types, and custom scalars.
-schema:
-  - schema/core.odl
+  The pack that every Open Foundry installation has. It defines no types: the
+  scalars of the platform need no declaration. Packs name it as a dependency to
+  say which version of the platform's language they need.

@@ -199,7 +199,6 @@ describe('NHS Acute Domain Pack — ODL Schema Parsing', () => {
         const computed = findDirective(occ.directives, 'computed');
         expect(computed).toBeDefined();
         expect(computed!.fn).toBe('countLinks');
-        expect(computed!.cache).toBe('LAZY');
       });
     });
 

@@ -202,7 +202,6 @@ describe('Supply Chain Domain Pack — ODL Schema Parsing', () => {
         const computed = findDirective(util.directives, 'computed');
         expect(computed).toBeDefined();
         expect(computed!.fn).toBe('countLinks');
-        expect(computed!.cache).toBe('LAZY');
       });
 
       it('code is @unique @indexed', () => {

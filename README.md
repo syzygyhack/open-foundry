@@ -29,7 +29,7 @@ You declare an object type and an action that may change it:
 ```graphql
 type Book @objectType {
   id: ID! @primary
-  title: String! @indexed @searchable(weight: 2.0)
+  title: String! @indexed @searchable
   status: BookStatus!
   borrower: Member @link(type: "BorrowedBy", direction: OUTBOUND)
 }
