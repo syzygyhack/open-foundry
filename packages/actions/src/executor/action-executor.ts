@@ -274,6 +274,12 @@ export class ActionExecutor {
     // ------------------------------------------------------------------
     // Step 1: VALIDATE — schema validation of params
     // ------------------------------------------------------------------
+    if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+      return failResult(actionId, [{ code: 'INVALID_PARAM', message: 'The parameters must be an object', path: 'params' }]);
+    }
+    // What is checked here is what the rules and effects get, whatever the caller
+    // does with its object meanwhile.
+    params = structuredClone(params);
     const validationErrors = this.validateParams(actionTypeDef, params, schema);
     if (validationErrors.length > 0) {
       return failResult(actionId, validationErrors);
@@ -594,7 +600,9 @@ export class ActionExecutor {
     }
 
     // A rule compares values of different types as different, so `consent: "false"`
-    // sent as text counted as a yes. A misspelled name counted as left out.
+    // sent as text counted as a yes. A misspelled name counted as left out. And an
+    // object in place of an ID would decide what the preconditions see and which
+    // stored object the effects write.
     const parameters = actionTypeDef.fields.filter((f) => f.directives.some((d) => d.kind === 'param'));
     const known = new Set(parameters.map((f) => f.name));
     const errors: ActionError[] = [
@@ -610,25 +618,6 @@ export class ActionExecutor {
         errors.push({
           code: 'MISSING_REQUIRED_PARAM',
           message: `Required parameter "${field.name}" is missing`,
-          path: `params.${field.name}`,
-        });
-        continue;
-      }
-
-      // An object parameter is an ID, looked up in storage. Anything else is
-      // refused here: a caller-supplied object used to go into the context as
-      // it was, so its made-up `_type`, `_id` and fields decided what the
-      // preconditions saw and which stored object the effects wrote.
-      const value = params[field.name];
-      if (value === undefined || value === null) continue;
-      if (!schema.objectTypes.some((ot) => ot.name === field.type.name)) continue;
-      const isId = (v: unknown): boolean => typeof v === 'string';
-      if (field.type.isList ? !(Array.isArray(value) && value.every(isId)) : !isId(value)) {
-        errors.push({
-          code: 'INVALID_PARAM',
-          message: field.type.isList
-            ? `Parameter "${field.name}" must be a list of ${field.type.name} IDs`
-            : `Parameter "${field.name}" must be the ID of a ${field.type.name}`,
           path: `params.${field.name}`,
         });
       }

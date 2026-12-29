@@ -230,7 +230,7 @@ export async function actionConsentSubjects(
     const isSubject = subjectTypes.includes(field.type.name);
     // Anything but an ID is refused by the executor before the consent step.
     const value = params[field.name];
-    const ids = (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === 'string' && v !== '');
+    const ids = (field.type.isList && Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === 'string' && v !== '');
     if (isSubject) for (const id of ids) subjects.add(id);
     if (!obj || consentReferenceFields(obj, subjectTypes).length === 0) continue;
     const gate = consentGateFor(obj, deps);

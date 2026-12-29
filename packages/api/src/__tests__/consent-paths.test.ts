@@ -4,7 +4,7 @@
  * actions on more than one subject. Real engine and in-memory storage.
  */
 import { resolve } from 'node:path';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionExecutor, parseActionManifest } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
 import {
@@ -234,6 +234,13 @@ type Paint @actionType { room: Room! @param  text: String! @param }
     expect((await env.storage.getObject(T1, 'Patient', refuses))!['name']).toBe('c');
     expect(await run('Call', { patients: [a, b] })).toBe('ok');
     expect(await run('Call', { patients: [a, refuses] })).toBe('CONSENT_DENIED');
+  });
+
+  it('looks nothing up for a parameter of the wrong form', async () => {
+    const id = await env.create('Note', { patient: a, text: 'x' });
+    const query = vi.spyOn(env.storage, 'queryObjects');
+    expect(await run('Edit', { note: [id], text: 'y' })).toBe('INVALID_PARAM');
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('needs the consent of the subject a record is about, and refuses if it is unknown', async () => {

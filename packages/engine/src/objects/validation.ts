@@ -181,20 +181,51 @@ export function validateLinkProperties(
   return { valid: failures.every((f) => f.severity === 'warning'), failures };
 }
 
+/** What a client can send for a parameter, where that differs from what storage gives. */
+const PARAMETER_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
+  ...SCALAR_TYPE_CHECKS,
+  // A larger number may already have lost digits on its way here.
+  Int: (v) => Number.isSafeInteger(v),
+  Float: (v) => Number.isFinite(v),
+  Duration: (v) => typeof v === 'string',
+  GeoPoint: (v) => typeof v === 'object' && !Array.isArray(v),
+};
+
 /**
- * Validates the values given for the parameters of an action: types and enum
- * values. Parameters without a value are left out; whether one is required is for
- * the caller to say, and so is whether the ID of an object exists.
+ * Validates the values given for the parameters of an action: types, enum values,
+ * and that an object is given by its ID. Parameters without a value are left out;
+ * whether one is required is for the caller to say.
  */
 export function validateParameterValues(
   schema: ParsedSchema,
   parameters: readonly FieldDefinition[],
   values: Record<string, unknown>,
 ): ValidationFailure[] {
-  const enumMap = new Map(schema.enums.map((e) => [e.name, new Set(e.values.map((v) => v.name))]));
-  const given = parameters.filter((p) => values[p.name] !== undefined && values[p.name] !== null);
-  return validateSchema(given, values, enumMap)
-    .map((f) => ({ ...f, message: f.message.replace(/^Field /, 'Parameter ').replace(/ for field '/, " for parameter '") }));
+  const failures: ValidationFailure[] = [];
+  for (const { name, type } of parameters) {
+    const value = values[name];
+    if (value === undefined || value === null) continue;
+
+    const enumValues = schema.enums.find((e) => e.name === type.name)?.values.map((v) => v.name);
+    const isObject = schema.objectTypes.some((o) => o.name === type.name);
+    const matches = (v: unknown): boolean => {
+      if (enumValues) return typeof v === 'string' && enumValues.includes(v);
+      if (isObject) return typeof v === 'string';
+      return PARAMETER_TYPE_CHECKS[type.name]?.(v) ?? true;
+    };
+    const valid = type.isList
+      ? Array.isArray(value) && value.every((v) => (v === null || v === undefined ? !type.listElementNonNull : matches(v)))
+      : matches(value);
+    if (valid) continue;
+
+    const expected = enumValues ? `one of ${enumValues.join(', ')}` : isObject ? `the ID of a ${type.name}` : `of type ${type.name}`;
+    failures.push({
+      step: 'schema',
+      field: name,
+      message: type.isList ? `Parameter "${name}" must be a list, each ${expected}` : `Parameter "${name}" must be ${expected}`,
+    });
+  }
+  return failures;
 }
 
 /**
@@ -254,7 +285,7 @@ function validateSchema(
               failures.push({
                 step: 'schema',
                 field: field.name,
-                message: `Invalid enum value '${String(item)}' for field '${field.name}'. Valid values: ${[...enumValues].join(', ')}`,
+                message: `Invalid enum value '${typeof item === 'string' ? item : typeof item}' for field '${field.name}'. Valid values: ${[...enumValues].join(', ')}`,
               });
             }
           }
@@ -263,7 +294,7 @@ function validateSchema(
         failures.push({
           step: 'schema',
           field: field.name,
-          message: `Invalid enum value '${String(value)}' for field '${field.name}'. Valid values: ${[...enumValues].join(', ')}`,
+          message: `Invalid enum value '${typeof value === 'string' ? value : typeof value}' for field '${field.name}'. Valid values: ${[...enumValues].join(', ')}`,
         });
       }
       continue;

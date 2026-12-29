@@ -22,8 +22,9 @@ describe('shipped packs', () => {
     for (const file of manifests) {
       const text = read('actions', file).replace(/^\s*#.*$/gm, '');
       const action = actionTypes.find((a) => a.name === /^action:\s*"?(\w+)/m.exec(text)?.[1]);
-      const declared = action?.fields.filter((f) => f.directives.some((d) => d.kind === 'param')).map((f) => f.name);
-      const undeclared = [...text.matchAll(/\bparams\.(\w+)/g)].map((m) => m[1]!).filter((name) => !declared?.includes(name));
+      expect(action, `${file} is for an action of the schema`).toBeDefined();
+      const declared = action!.fields.filter((f) => f.directives.some((d) => d.kind === 'param')).map((f) => f.name);
+      const undeclared = [...text.matchAll(/\bparams(?:\.|\[['"])(\w+)/g)].map((m) => m[1]!).filter((name) => !declared.includes(name));
       expect(undeclared, file).toEqual([]);
     }
   });
