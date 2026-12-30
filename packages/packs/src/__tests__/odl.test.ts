@@ -129,6 +129,7 @@ describe('an ODL file', () => {
     ['a directive called like something every object has', TYPES.replace('@unique', '@constructor(x: "1")'), 3, /"@constructor" is not known here/],
     ['a primary field that is no ID', TYPES.replace('id: ID! @primary\n  isbn', 'id: Int! @primary\n  isbn'), 2, /must be of the type ID!/],
     ['a primary field that can be left out', TYPES.replace('id: ID! @primary\n  isbn', 'id: ID @primary\n  isbn'), 2, /must be of the type ID!/],
+    ['an enum value that GraphQL keeps for itself', 'enum Status {\n  A\n  __PENDING\n}\n', 3, /value "__PENDING" cannot begin with "__"/],
     ['an enum value given twice', 'enum Status {\n  A\n  A\n}\n', 3, /value "A" twice/],
     ['text that is not ODL', 'type Book @objectType {\n  id ID!\n}\n', 2, /./],
   ])('refuses %s, and says where', (_name, text, line, message) => {

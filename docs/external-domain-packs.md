@@ -168,7 +168,8 @@ type ActivateWidget @actionType {
 Link types use `type ... @linkType(...)` syntax with a body containing at least `id: ID! @primary`.
 
 **Names.** Types, actions and enums start with a capital letter, fields and
-parameters with a small one, and both have only letters and digits. Names of the
+parameters with a small one, and both have only letters and digits. Enum values cannot begin
+with `__`. Names of the
 platform, such as `User`, and names that end like a generated type (`Connection`,
 `Edge`, `Filter`, `OrderBy`, `ChangeEvent`, `Input`) are refused, and so are two names
 that would become one in the API or the database, such as `Bed` and `Beds`.

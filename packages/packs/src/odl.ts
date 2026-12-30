@@ -177,7 +177,10 @@ export function readOdl(file: string, text: string, problems: Problem[]): OdlFil
       case Kind.ENUM_TYPE_DEFINITION: {
         found(node, 'enum');
         checkDirectives(node.directives, NOTHING, report);
-        for (const value of node.values ?? []) checkDirectives(value.directives, NOTHING, report);
+        for (const value of node.values ?? []) {
+          checkDirectives(value.directives, NOTHING, report);
+          if (value.name.value.startsWith('__')) report(value, `The value "${value.name.value}" cannot begin with "__", which GraphQL keeps for itself.`);
+        }
         if (!node.values?.length) report(node.name, `The enum "${node.name.value}" has no values.`);
         twice(node.values, (value) => `"${node.name.value}" has the value "${value}" twice.`, report);
         break;
