@@ -16,7 +16,7 @@
  */
 
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, LinkDirective } from '@openfoundry/odl';
-import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory } from '@openfoundry/spi';
+import type { OntologyObject, OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import { PubSub } from 'graphql-subscriptions';
@@ -49,6 +49,7 @@ import {
 } from '../cdm/index.js';
 import { applyRelationshipChange } from '../relationships/router.js';
 import { applyConsentRecord } from '../consent/router.js';
+import { changeSavedSet, checkSavedSet } from '../object-sets.js';
 
 // ─── Helpers ───
 
@@ -108,27 +109,28 @@ function convertFilter(filter: Record<string, unknown> | undefined): FilterExpre
       continue;
     }
     if (key === 'OR' && Array.isArray(value)) {
-      const subFilters = value.map((v: Record<string, unknown>) => convertFilter(v)).filter(Boolean) as FilterExpression[];
-      if (subFilters.length > 0) {
-        predicates.push({ or: subFilters });
-      }
+      // A member that asks nothing holds for everything. Any of no members holds for nothing.
+      predicates.push({ or: value.map((v: Record<string, unknown>) => convertFilter(v) ?? { and: [] }) });
       continue;
     }
     if (key === 'NOT' && typeof value === 'object') {
-      const sub = convertFilter(value as Record<string, unknown>);
-      if (sub) predicates.push({ not: sub });
+      predicates.push({ not: convertFilter(value as Record<string, unknown>) ?? { and: [] } });
       continue;
     }
 
     // Scalar filter: { field: { eq: "x", gt: 5, ... } }
     if (typeof value === 'object' && !Array.isArray(value)) {
       const ops = value as Record<string, unknown>;
+      // Mostly an operator whose variable was left out, and which GraphQL took away with it.
+      if (Object.keys(ops).length === 0) {
+        throw createOpenFoundryError({ code: 'INVALID_FILTER', category: 'validation', message: `The filter on "${key}" has no condition.`, retryable: false });
+      }
       for (const [op, opVal] of Object.entries(ops)) {
-        if (opVal == null) continue;
-        const spiOp = mapFilterOp(op);
-        if (spiOp) {
-          predicates.push({ field: key, operator: spiOp, value: opVal });
+        // Mostly a variable that was not set. Without the condition everything would be found.
+        if (opVal == null) {
+          throw createOpenFoundryError({ code: 'INVALID_FILTER', category: 'validation', message: `The filter on "${key}" has no value for "${op}".`, retryable: false });
         }
+        predicates.push({ field: key, operator: op === 'ne' ? 'neq' : op as FieldPredicate['operator'], value: opVal });
       }
     }
   }
@@ -136,24 +138,6 @@ function convertFilter(filter: Record<string, unknown> | undefined): FilterExpre
   if (predicates.length === 0) return undefined;
   if (predicates.length === 1) return predicates[0];
   return { and: predicates };
-}
-
-type SpiOperator = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'contains' | 'startsWith' | 'exists';
-
-function mapFilterOp(op: string): SpiOperator | undefined {
-  const mapping: Record<string, SpiOperator> = {
-    eq: 'eq',
-    ne: 'neq',
-    gt: 'gt',
-    gte: 'gte',
-    lt: 'lt',
-    lte: 'lte',
-    in: 'in',
-    contains: 'contains',
-    startsWith: 'startsWith',
-    exists: 'exists',
-  };
-  return mapping[op];
 }
 
 /**
@@ -1133,6 +1117,7 @@ function generateObjectSetResolvers(
           traceId: ctx.requestContext.traceId,
         });
       }
+      checkSavedSet(ctx.deps.schema, args.input);
       const def = await deps.objectSetManager.create(
         {
           name: args.input['name'] as string,
@@ -1140,7 +1125,7 @@ function generateObjectSetResolvers(
           objectType: args.input['objectType'] as string,
           filter: args.input['filter'] as FilterExpression | undefined,
           orderBy: args.input['orderBy'] as { field: string; direction: 'asc' | 'desc' }[] | undefined,
-          limit: args.input['limit'] as number | undefined,
+          limit: (args.input['limit'] ?? undefined) as number | undefined,
           aggregation: args.input['aggregation'] as AggregateQuery | undefined,
           isPublic: (args.input['isPublic'] as boolean) ?? false,
           createdBy: ctx.user.id,
@@ -1177,7 +1162,7 @@ function generateObjectSetResolvers(
           updates[key] = value;
         }
       }
-      const def = await deps.objectSetManager.update(args.id, updates, ctx.requestContext);
+      const def = await changeSavedSet(ctx.deps.schema, deps.objectSetManager, args.id, updates, ctx.requestContext);
       return objectSetToGraphQL(def);
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);

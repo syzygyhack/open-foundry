@@ -50,11 +50,6 @@ export function registerQueryTests(name: string, factory: ProviderFactory): void
         expect(names(page.items)).toEqual(['Frank']);
       });
 
-      it('eq with the value omitted is eq null', async () => {
-        const page = await provider.queryObjects(tenantA, 'Patient', { field: 'status', operator: 'eq' } as FilterExpression);
-        expect(names(page.items)).toEqual(['Frank']);
-      });
-
       it('in with a null member also matches an unset field', async () => {
         const only = await provider.queryObjects(tenantA, 'Patient', { field: 'status', operator: 'in', value: [null] });
         expect(names(only.items)).toEqual(['Frank']);
@@ -136,6 +131,39 @@ export function registerQueryTests(name: string, factory: ProviderFactory): void
         await expect(
           provider.queryObjects(tenantA, 'Appointment', { field: 'nonexistent', operator: 'exists', value: false }),
         ).rejects.toMatchObject({ code: 'INVALID_FILTER' });
+      });
+
+      it('rejects a filter that it would have to pass over in part', async () => {
+        const name = { field: 'name', operator: 'eq', value: 'Alice' };
+        const wrong: [string, unknown][] = [
+          ['an operator that there is not', { field: 'name', operator: 'equals', value: 'Alice' }],
+          ['no operator', { field: 'name', value: 'Alice' }],
+          ['a word that there is not', { AND: [name] }],
+          ['a word too many', { ...name, not: name }],
+          ['two groups in one', { and: [name], or: [name] }],
+          ['a group that is no list', { and: name }],
+          ['a member that is no filter', { or: ['Alice'] }],
+          ['a list instead of a filter', [name]],
+          ['"in" without a list', { field: 'name', operator: 'in', value: 'Alice' }],
+          ['nothing to compare with', { field: 'age', operator: 'gt', value: null }],
+          ['nothing to look for', { field: 'name', operator: 'contains' }],
+          ['no value, which is not the same as null', { field: 'name', operator: 'eq' }],
+          ['"exists" without a yes or no', { field: 'name', operator: 'exists' }],
+          ['"exists" with null', { field: 'name', operator: 'exists', value: null }],
+          ['"exists" with a text, of which "false" was true', { field: 'name', operator: 'exists', value: 'false' }],
+        ];
+        for (const [what, filter] of wrong) {
+          for (const nested of [filter, { not: { and: [filter] } }]) {
+            await expect(provider.queryObjects(tenantA, 'Patient', nested as FilterExpression), what).rejects.toMatchObject({ code: 'INVALID_FILTER' });
+          }
+        }
+      });
+
+      it('finds everything for all of nothing, and nothing for any of nothing', async () => {
+        const all = await provider.queryObjects(tenantA, 'Patient', { and: [] });
+        expect(all.items.length).toBeGreaterThan(0);
+        expect((await provider.queryObjects(tenantA, 'Patient', {} as FilterExpression)).items).toHaveLength(all.items.length);
+        expect((await provider.queryObjects(tenantA, 'Patient', { or: [] })).items).toHaveLength(0);
       });
 
       it('accepts system fields in either spelling, on a live and a deleted row', async () => {

@@ -656,7 +656,7 @@ type FilterExpression = FieldPredicate | LogicalPredicate;
 interface FieldPredicate {
   field: string;
   operator: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'contains' | 'startsWith' | 'exists';
-  value?: any; // Required for all operators except 'exists'
+  value?: any; // Required; true or false for 'exists'
 }
 
 interface LogicalPredicate {
@@ -744,12 +744,13 @@ All SPI operations execute in a tenant-scoped `RequestContext`. Signatures omit 
 
 Filter validity rules:
 
-1. A `FieldPredicate` MUST include `field` and `operator`. `value` is required unless `operator` is `exists`.
+1. A `FieldPredicate` MUST include `field` and `operator`. `value` is required; for `exists` it is `true` or `false`.
 2. A `LogicalPredicate` MUST include exactly one of `and`, `or`, or `not`.
-3. `and`/`or` arrays MUST be non-empty.
+3. An empty `and` holds for every object, an empty `or` for none. So does an empty filter `{}` for every object.
 4. Mixed nodes (e.g., both `field` and `and`) are invalid and MUST be rejected at validation time.
+5. An operator that is not listed, a member that is no filter, `in` without a list, and `null` for anything but `eq` and `neq` MUST be rejected too. A part of a filter is never passed over, as the rest would find more than was asked for.
 
-> **Current implementation:** the providers do not yet enforce these rules. An omitted `value` on `eq` is treated as `eq null`; a node with `field` and `operator` that also has a logical branch is evaluated as the field predicate; a node with more than one of `and`, `or`, `not` is evaluated by one of them, in that order: PostgreSQL skips an empty `and`/`or` array and takes the next branch, while the memory provider takes the first branch present, so an empty `and` matches everything and an empty `or` nothing there. Once a schema is applied, a filter naming an undeclared field is rejected with `INVALID_FILTER` wherever the provider evaluates it.
+> **Current implementation:** both providers reject such a filter with `INVALID_FILTER`, and so do GraphQL, for an operator whose value is `null` and for a field without an operator (mostly a variable that was not set; GraphQL itself removes an operator whose variable was left out, so beside another operator it cannot be told), and REST, for `filter[name]` with anything but one value. Once a schema is applied, a filter naming an undeclared field is rejected with `INVALID_FILTER` as well.
 
 Property and error rules (both reference providers):
 
@@ -2073,7 +2074,7 @@ The ODL code generator types a nullable `@sensitive` scalar field in its generat
 **Field restrictions on query inputs.** A caller cannot reach a hidden field through a query either. Each check uses the names the client sent, and applies only when the caller has field restrictions:
 
 - **Lists.** REST checks the filter (a REST list takes no sort); GraphQL checks the filter and `orderBy`. `_id` counts as the type's primary field, and only the platform's system fields (`_createdAt`, `_deletedAt`, ...) are exempt. A REST caller who may see no objects of the type gets an empty page before the check; GraphQL checks first.
-- **Saved Object Sets** (REST): executing a set checks its stored filter and sort by the list rules, before the empty-result shortcut; aggregating over a set returns an empty result first for a caller who may see no objects, then checks the set's filter and the aggregation's fields, `groupBy`, filter and `orderBy` by the aggregate rules (the set's own sort is not used).
+- **Saved Object Sets** (REST): executing a set checks its stored filter and sort by the list rules, before the empty-result shortcut; aggregating over a set returns an empty result first for a caller who may see no objects, then checks the set's filter and the aggregation's fields, `groupBy`, filter and `orderBy` by the aggregate rules (the set's own sort is not used). The `limit` of a set is for executing it; its aggregation covers all that match.
 - **Aggregates** (REST and GraphQL): fields, `groupBy`, filter, and on REST the fields behind `orderBy` (GraphQL aggregates take no `orderBy`). Each name must be in the caller's visible set (`count(*)` names none); there is no system-field exemption. An `orderBy` may name the aggregate's outputs, by alias or by implicit name (`<fn>_<field>`, such as `count_*`), unless the name is also a declared field, which is then checked as that field. A caller who may see no objects gets an empty result before the check.
 - **Search** (REST and GraphQL): named fields must be visible (`_id` as the primary field; no system-field exemption); a GraphQL search's `filter` follows the list rules. If such a caller names no fields, the API searches the visible, stored (not primary, `@computed` or `@link`), single-valued `String` properties whose names do not start with `_`. An empty list searches nothing: GraphQL `fields: []`, or a REST `fields` value with only separators (`fields=,`); an empty REST `fields=` counts as naming no fields. REST reads every `fields` parameter (`?fields=a&fields=b`, each comma-separated). A caller who may see no objects gets an empty result before the named fields are checked.
 
@@ -2454,7 +2455,7 @@ type TypeaheadHit {
 # Auto-generated filter input
 input FooFilter {
   id: IDFilter
-  # ... one filter field per property
+  # ... one filter field per property; for one that refers to an object an IDFilter, for its ID
   AND: [FooFilter!]
   OR: [FooFilter!]
   NOT: FooFilter

@@ -72,7 +72,8 @@ export async function getAllLinks(
  * name. Used by both.
  */
 export function mapPrimaryField(filter: FilterExpression, primary: string | undefined): FilterExpression {
-  if (!primary) return filter;
+  // What is no filter is left as it is, for storage to refuse.
+  if (!primary || typeof filter !== 'object' || filter === null || Array.isArray(filter)) return filter;
   const f = filter as unknown as Record<string, unknown>;
   if ('field' in f) return f['field'] === primary ? ({ ...f, field: '_id' } as unknown as FilterExpression) : filter;
   const out: Record<string, unknown> = { ...f };

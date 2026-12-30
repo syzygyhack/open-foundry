@@ -52,9 +52,7 @@ function fieldPredicateToSql(pred: FieldPredicate, offset: number): SqlFragment 
     // null: the memory provider's semantics. SQL's `= NULL` is never true and
     // `!= 'x'` is unknown, not true, for a NULL column.
     case 'eq':
-      // An omitted value is null too (the memory provider compares it as
-      // null; pg would bind undefined as NULL, and `= NULL` matches nothing).
-      if (pred.value === null || pred.value === undefined) return { text: `${col} IS NULL`, params: [] };
+      if (pred.value === null) return { text: `${col} IS NULL`, params: [] };
       return { text: `${col} = $${offset}`, params: [pred.value] };
     case 'neq':
       return { text: `${col} IS DISTINCT FROM $${offset}`, params: [pred.value ?? null] };
@@ -96,7 +94,8 @@ function fieldPredicateToSql(pred: FieldPredicate, offset: number): SqlFragment 
       }
       return { text: `${col} IS NULL`, params: [] };
     default:
-      return { text: 'TRUE', params: [] };
+      // Refused before this by assertFilterFields.
+      throw new Error(`Unknown filter operator: ${String(pred.operator)}`);
   }
 }
 
@@ -104,8 +103,8 @@ function logicalPredicateToSql(pred: LogicalPredicate, offset: number): SqlFragm
   if (pred.and && pred.and.length > 0) {
     return composeFragments(pred.and, 'AND', offset);
   }
-  if (pred.or && pred.or.length > 0) {
-    return composeFragments(pred.or, 'OR', offset);
+  if (pred.or) {
+    return pred.or.length > 0 ? composeFragments(pred.or, 'OR', offset) : { text: 'FALSE', params: [] };
   }
   if (pred.not) {
     const inner = filterToSql(pred.not, offset);

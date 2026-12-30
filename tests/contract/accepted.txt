@@ -18,6 +18,30 @@ packs of the last release: Field ConsentInput.decision changed type from String 
 packs of the last release: Field ConsentResult.decision changed type from String! to ConsentDecision!.
 pack.nhs-acute.events.nhs.acute.patient.registered.triageCategory removed
 packs of the last release: Field ToolDescriptor.reversible was removed.
+graphql: Field DischargeRecordFilter.patient changed type from PatientFilter to IDFilter.
+graphql: Field DischargeRecordFilter.ward changed type from WardFilter to IDFilter.
+graphql: Field TransferFilter.patient changed type from PatientFilter to IDFilter.
+graphql: Field TransferFilter.fromWard changed type from WardFilter to IDFilter.
+graphql: Field TransferFilter.toWard changed type from WardFilter to IDFilter.
+graphql: Field PurchaseOrderFilter.supplier changed type from SupplierFilter to IDFilter.
+graphql: Field PurchaseOrderFilter.product changed type from ProductFilter to IDFilter.
+graphql: Field ShipmentFilter.order changed type from PurchaseOrderFilter to IDFilter.
+graphql: Field ShipmentFilter.origin changed type from FacilityFilter to IDFilter.
+graphql: Field ShipmentFilter.destination changed type from FacilityFilter to IDFilter.
+graphql: Field InventoryRecordFilter.product changed type from ProductFilter to IDFilter.
+graphql: Field InventoryRecordFilter.facility changed type from FacilityFilter to IDFilter.
+packs of the last release: Field DischargeRecordFilter.patient changed type from PatientFilter to IDFilter.
+packs of the last release: Field DischargeRecordFilter.ward changed type from WardFilter to IDFilter.
+packs of the last release: Field TransferFilter.patient changed type from PatientFilter to IDFilter.
+packs of the last release: Field TransferFilter.fromWard changed type from WardFilter to IDFilter.
+packs of the last release: Field TransferFilter.toWard changed type from WardFilter to IDFilter.
+packs of the last release: Field PurchaseOrderFilter.supplier changed type from SupplierFilter to IDFilter.
+packs of the last release: Field PurchaseOrderFilter.product changed type from ProductFilter to IDFilter.
+packs of the last release: Field ShipmentFilter.order changed type from PurchaseOrderFilter to IDFilter.
+packs of the last release: Field ShipmentFilter.origin changed type from FacilityFilter to IDFilter.
+packs of the last release: Field ShipmentFilter.destination changed type from FacilityFilter to IDFilter.
+packs of the last release: Field InventoryRecordFilter.product changed type from ProductFilter to IDFilter.
+packs of the last release: Field InventoryRecordFilter.facility changed type from FacilityFilter to IDFilter.
 # The packs of v0.4.5, moved over by `odl migrate` and settled by answers.mjs, and how they differ from ours. Other permissions, and objects that have to belong together:
 meaning.actions.AssignAlertToCase.access.investigationCase: "viewer", and ours "can_review"
 meaning.actions.SubmitReport.access.investigationCase: "viewer", and ours "can_close"

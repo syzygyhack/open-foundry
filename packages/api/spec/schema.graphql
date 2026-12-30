@@ -1223,8 +1223,8 @@ type DischargeRecordEdge {
 
 input DischargeRecordFilter {
   id: IDFilter
-  patient: PatientFilter
-  ward: WardFilter
+  patient: IDFilter
+  ward: IDFilter
   destination: DischargeDestinationFilter
   dischargeDate: DateTimeFilter
   notes: StringFilter
@@ -1274,9 +1274,9 @@ type TransferEdge {
 
 input TransferFilter {
   id: IDFilter
-  patient: PatientFilter
-  fromWard: WardFilter
-  toWard: WardFilter
+  patient: IDFilter
+  fromWard: IDFilter
+  toWard: IDFilter
   transferDate: DateTimeFilter
   reason: StringFilter
   AND: [TransferFilter!]
@@ -1505,8 +1505,8 @@ input PurchaseOrderFilter {
   id: IDFilter
   orderNumber: StringFilter
   status: OrderStatusFilter
-  supplier: SupplierFilter
-  product: ProductFilter
+  supplier: IDFilter
+  product: IDFilter
   quantity: IntFilter
   unitCost: FloatFilter
   currency: StringFilter
@@ -1574,9 +1574,9 @@ input ShipmentFilter {
   departureDate: DateTimeFilter
   estimatedArrival: DateTimeFilter
   actualArrival: DateTimeFilter
-  order: PurchaseOrderFilter
-  origin: FacilityFilter
-  destination: FacilityFilter
+  order: IDFilter
+  origin: IDFilter
+  destination: IDFilter
   AND: [ShipmentFilter!]
   OR: [ShipmentFilter!]
   NOT: ShipmentFilter
@@ -1633,8 +1633,8 @@ input InventoryRecordFilter {
   reservedQuantity: IntFilter
   stockLevel: StockLevelFilter
   lastCountDate: DateTimeFilter
-  product: ProductFilter
-  facility: FacilityFilter
+  product: IDFilter
+  facility: IDFilter
   AND: [InventoryRecordFilter!]
   OR: [InventoryRecordFilter!]
   NOT: InventoryRecordFilter

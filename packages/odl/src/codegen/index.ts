@@ -160,7 +160,7 @@ function generateConnection(typeName: string): string {
   ].join('\n');
 }
 
-function generateFilter(obj: ObjectType): string {
+function generateFilter(obj: ObjectType, enums: ReadonlySet<string>): string {
   const lines: string[] = [];
   lines.push(`input ${obj.name}Filter {`);
 
@@ -170,9 +170,9 @@ function generateFilter(obj: ObjectType): string {
     if (BUILTIN_SCALARS.has(typeName)) {
       lines.push(`  ${field.name}: ${typeName}Filter`);
     }
-    // Enum fields get their own filter
+    // An enum has its own filter. A field that refers to an object holds its ID.
     if (!BUILTIN_SCALARS.has(typeName) && !field.type.isList) {
-      lines.push(`  ${field.name}: ${typeName}Filter`);
+      lines.push(`  ${field.name}: ${enums.has(typeName) ? typeName : 'ID'}Filter`);
     }
   }
 
@@ -539,12 +539,15 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   sections.push(generateSharedTypes());
 
   // 4. Scalar filter types
+  const filterEnums = collectFilterEnumNames(schema);
   const usedScalarFilters = new Set<string>();
   for (const obj of schema.objectTypes) {
     const scalarFields = getScalarFields(obj.fields);
     for (const field of scalarFields) {
       if (BUILTIN_SCALARS.has(field.type.name)) {
         usedScalarFilters.add(field.type.name);
+      } else if (!field.type.isList && !filterEnums.has(field.type.name)) {
+        usedScalarFilters.add('ID');
       }
     }
   }
@@ -553,7 +556,6 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   }
 
   // 5. Enum filter types
-  const filterEnums = collectFilterEnumNames(schema);
   for (const name of filterEnums) {
     sections.push(generateEnumFilter(name));
   }
@@ -562,7 +564,7 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   for (const obj of schema.objectTypes) {
     sections.push(generateObjectType(obj));
     sections.push(generateConnection(obj.name));
-    sections.push(generateFilter(obj));
+    sections.push(generateFilter(obj, filterEnums));
     sections.push(generateOrderBy(obj));
     sections.push(generateChangeEvent(obj.name));
   }

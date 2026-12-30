@@ -17,6 +17,7 @@
 
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
 import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ObjectSetDefinition } from '@openfoundry/spi';
+import { OpenFoundryError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
@@ -37,6 +38,7 @@ import { paginateWithConsent } from '../consent-pagination.js';
 import {
   consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates,
 } from '../consent/subjects.js';
+import { checkSavedSet, changeSavedSet, isGiven, limitedTo } from '../object-sets.js';
 
 // ─── Helpers ───
 
@@ -109,16 +111,19 @@ function parseQueryFilter(
 ): FilterExpression | undefined {
   const predicates: FilterExpression[] = [];
 
+  const refuse = (message: string): never => {
+    throw new OpenFoundryError({ code: 'INVALID_FILTER', category: 'validation', message });
+  };
   const addPredicate = (fieldName: string, value: unknown): void => {
-    const fieldValue = Array.isArray(value) ? value[0] : value;
-    if (fieldValue == null) return;
-    predicates.push({ field: fieldName, operator: 'eq', value: fieldValue as string });
+    if (typeof value !== 'string') refuse(`filter[${fieldName}] takes one value, which the field must be equal to.`);
+    predicates.push({ field: fieldName, operator: 'eq', value });
   };
 
   // Express's default (qs) query parser turns `filter[specialty]=x` into a
   // nested object: req.query.filter = { specialty: 'x' }. Handle that form...
   const nested = query['filter'];
-  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+  if (nested !== undefined && (typeof nested !== 'object' || nested === null || Array.isArray(nested))) refuse('A filter names its field: filter[name]=value.');
+  if (nested) {
     for (const [fieldName, value] of Object.entries(nested as Record<string, unknown>)) {
       addPredicate(fieldName, value);
     }
@@ -126,11 +131,10 @@ function parseQueryFilter(
 
   // ...and the flat form `filter[specialty]` as a literal key (simple parsers).
   for (const [key, value] of Object.entries(query)) {
-    if (value == null) continue;
-    const match = key.match(/^filter\[(\w+)\]$/);
-    if (match && match[1]) {
-      addPredicate(match[1], value);
-    }
+    if (value == null || !key.startsWith('filter[')) continue;
+    const field = /^filter\[(\w+)\]$/.exec(key)?.[1];
+    if (field === undefined) refuse(`"${key}" is not a filter. It is written filter[name]=value.`);
+    else addPredicate(field, value);
   }
 
   if (predicates.length === 0) return undefined;
@@ -190,14 +194,14 @@ function buildAuthFilter(
   const allAuthorized = allowedIds.length === 1 && allowedIds[0] === '*';
   if (allAuthorized) {
     const passThrough: FilterExpression = { field: '_deleted_at', operator: 'exists', value: false };
-    return userFilter ? { and: [passThrough, userFilter] } : passThrough;
+    return isGiven(userFilter) ? { and: [passThrough, userFilter] } : passThrough;
   }
   const idFilter: FilterExpression = {
     field: '_id',
     operator: 'in',
     value: allowedIds,
   };
-  return userFilter ? { and: [idFilter, userFilter] } : idFilter;
+  return isGiven(userFilter) ? { and: [idFilter, userFilter] } : idFilter;
 }
 
 // ─── Public API ───
@@ -717,7 +721,7 @@ function generateAggregateRoute(
         }
 
         const primary = obj.fields.find((f) => isPrimaryField(f))?.name;
-        const combinedFilter = buildAuthFilter(allowedIds, userFilter ? mapPrimaryField(userFilter, primary) : undefined);
+        const combinedFilter = buildAuthFilter(allowedIds, isGiven(userFilter) ? mapPrimaryField(userFilter, primary) : undefined);
 
         const query: AggregateQuery = {
           fields,
@@ -1041,6 +1045,7 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
             });
           }
           const body = (req.body ?? {}) as Record<string, unknown>;
+          checkSavedSet(schema, body);
           const def = await deps.objectSetManager.create(
             {
               name: body['name'] as string,
@@ -1048,7 +1053,7 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
               objectType: body['objectType'] as string,
               filter: body['filter'] as FilterExpression | undefined,
               orderBy: body['orderBy'] as { field: string; direction: 'asc' | 'desc' }[] | undefined,
-              limit: body['limit'] as number | undefined,
+              limit: (body['limit'] ?? undefined) as number | undefined,
               aggregation: body['aggregation'] as AggregateQuery | undefined,
               isPublic: (body['isPublic'] as boolean) ?? false,
               createdBy: ctx.user.id,
@@ -1086,7 +1091,7 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
               updates[key] = value;
             }
           }
-          const def = await deps.objectSetManager.update(id, updates, ctx.requestContext);
+          const def = await changeSavedSet(schema, deps.objectSetManager, id, updates, ctx.requestContext);
           return { status: 200, body: { data: objectSetToRest(def) } };
         } catch (err) {
           return wrapErrorToRest(err, ctx.requestContext.traceId);
@@ -1193,12 +1198,13 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
             };
           }
 
-          const { offset, limit } = parsePagination(req.query);
+          const { offset, limit: pageSize } = parsePagination(req.query);
+          const { limit, cut } = limitedTo(def.limit, offset, pageSize);
 
           // Inject auth filter into the object set's saved filter (its primary
           // field, e.g. id, is stored as _id; see mapPrimaryField)
           const setPrimary = obj.fields.find((f) => isPrimaryField(f))?.name;
-          const authFilter = buildAuthFilter(allowedIds, def.filter ? mapPrimaryField(def.filter, setPrimary) : undefined);
+          const authFilter = buildAuthFilter(allowedIds, isGiven(def.filter) ? mapPrimaryField(def.filter, setPrimary) : undefined);
           const setOrderBy = mapPrimarySort(def.orderBy, setPrimary);
           const mapAndRedact = (objs: OntologyObject[]): Record<string, unknown>[] =>
             deps.authorizationService
@@ -1247,10 +1253,9 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
             body: {
               data: items,
               pagination: {
-                totalCount,
-                limit,
+                ...cut(totalCount, hasNextPage),
+                limit: pageSize,
                 offset,
-                hasNextPage,
                 hasPreviousPage: offset > 0,
               },
             },
@@ -1351,9 +1356,9 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
           const setPrimary = schema.objectTypes
             .find((o) => o.name === def.objectType)
             ?.fields.find((f) => isPrimaryField(f))?.name;
-          const savedFilter = def.filter ? mapPrimaryField(def.filter, setPrimary) : undefined;
+          const savedFilter = isGiven(def.filter) ? mapPrimaryField(def.filter, setPrimary) : undefined;
           const authFilter = buildAuthFilter(allowedIds, savedFilter);
-          if (aggregation.filter) {
+          if (isGiven(aggregation.filter)) {
             aggregation.filter = { and: [authFilter, mapPrimaryField(aggregation.filter, setPrimary)] };
           } else {
             aggregation.filter = authFilter;

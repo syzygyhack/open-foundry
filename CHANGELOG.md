@@ -20,6 +20,14 @@ are called out under **Breaking changes**.
   loaded. The `version` of a pack in the chart is gone; nothing read it.
 - **A consent request has to state its `decision`,** `GRANT` or `DENY`. In GraphQL it is the enum
   `ConsentDecision`: a variable for it alone is a `ConsentDecision!`, and it is written without quotes in a query.
+- **A filter on a field that refers to an object takes an ID:** `purchaseOrders(filter: { supplier: { eq: "..." } })`. It
+  had the fields of the supplier, which did nothing: every order came back.
+- **A filter that cannot be understood in full is refused** with `INVALID_FILTER`, in GraphQL, REST and saved
+  sets: an unknown or missing `operator`, `and` beside `or`, `exists` with anything but `true` or `false`, an operator whose value is `null`, and in GraphQL a field without any operator, as when its variable was left out. See *Fixed*. To find
+  what has no value in REST, state it: `{ "field": "x", "operator": "eq", "value": null }`. In GraphQL leave
+  the condition out if there is nothing to compare with.
+- **A saved set is refused when it is saved** if it names a type, field or function that does not exist, or if its `limit` is
+  not a whole number above 0. One that was saved before is refused when it is run, as far as its filter is wrong.
 - **`GET /admin/packs` needs a login with the role `admin`.** It answered anybody.
 - **An action is refused if a rule in it cannot be evaluated.** An effect whose
   `condition` failed to evaluate was skipped while the rest was applied, and a
@@ -394,6 +402,11 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **No part of a filter is passed over.** With PostgreSQL an unknown operator, a condition without one, or an `or` beside an `and` was
+  dropped, and the rest found more than was asked for, up to every object that the caller may see. In GraphQL the same
+  happened to `{ eq: $id }` if the variable was null or left out. (Beside another operator on the same field, one
+  whose variable is left out is still not there: that is a rule of GraphQL.) An empty `or` finds nothing now, nor does an empty `NOT`.
+- **A saved set keeps to its `limit` when it is run.** It gave everything. Its aggregation counts all that match, as before.
 - **`spec:all` keeps to `DOMAIN_PACKS`,** as its guide says. It wrote the API documents for all packs,
   with the CDM queries even if no pack declares `cdm`.
 - **The chart takes `emptyDir: {}` as a volume for packs,** as its documentation said. It refused it.

@@ -8,10 +8,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import type { ParsedSchema } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { ObjectManager, LinkManager, EngineEventEmitter } from '@openfoundry/engine';
+import { ObjectManager, LinkManager, EngineEventEmitter, InMemoryObjectSetStore, ObjectSetManager } from '@openfoundry/engine';
 import type { OntologyObject } from '@openfoundry/spi';
 import { generateRestRoutes } from '../rest/route-generator.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
+import { createGraphQLServer } from '../graphql/server.js';
 import { toOntologySchema } from '../storage-schema.js';
 import type { RestRequest, RestRoute } from '../rest/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
@@ -28,6 +29,12 @@ type Patient @objectType {
 type Ward @objectType {
   id: ID! @primary
   name: String!
+}
+
+type Note @objectType {
+  id: ID! @primary
+  text: String!
+  about: Patient!
 }
 
 type Badge @objectType {
@@ -306,6 +313,114 @@ describe('filters and schema errors, end to end on the memory provider', () => {
         route('POST', '/api/v1/patients/aggregate').handler(request({ method: 'POST', body: b }), ctx);
       expect((await post(body('total', 'name'))).status).toBe(403);
       expect((await post(body('name', 'name'))).status).toBe(403);
+    });
+  });
+
+  describe('what a caller asks for is not passed over', () => {
+    // Through the schema, as a client does.
+    const ask = async (query: string, variables = {}): Promise<AnyBody> => {
+      const { server } = createGraphQLServer({ schema: parsed, deps });
+      const res = await server.executeOperation({ query, variables }, { contextValue: ctx });
+      return (res.body as AnyBody).singleResult;
+    };
+    const saved = (method: string, body: object, id = '') =>
+      route(method, method === 'POST' ? '/api/v1/object-sets' : '/api/v1/object-sets/:id').handler(request({ method, params: { id }, body }), ctx) as Promise<AnyBody>;
+
+    beforeEach(async () => {
+      (deps as AnyBody).objectSetManager = new ObjectSetManager(new InMemoryObjectSetStore(), deps.objectManager);
+      const bob = (await deps.objectManager.query('Patient', { field: 'name', operator: 'eq', value: 'Bob' }, {}, ctx.requestContext)).items[0]!;
+      for (const [text, about] of [['a1', alice._id], ['a2', alice._id], ['b1', bob._id]]) await deps.objectManager.create('Note', { text, about }, ctx.requestContext);
+    });
+
+    it('a field that refers to an object is filtered by its ID', async () => {
+      const notes = (filter: string) => ask(`{ notes(filter: ${filter}) { totalCount } noteAggregate(filter: ${filter}, fields: [{ field: "*", fn: COUNT, alias: "n" }]) { groups { values } } }`);
+      const { data } = await notes(`{ about: { eq: "${alice._id}" } }`);
+      expect([data.notes.totalCount, data.noteAggregate.groups[0].values.n]).toEqual([2, 2]);
+      expect((await notes('{ about: { in: ["nobody"] } }')).data.notes.totalCount).toBe(0);
+      // It was valid, and gave every note.
+      expect((await notes('{ about: { id: { eq: "nobody" } } }')).errors[0].message).toMatch(/"IDFilter" not to include unknown field "id"/);
+    });
+
+    it('a variable without a value does not find everybody', async () => {
+      const query = 'query ($name: String) { patients(filter: { name: { eq: $name } }) { totalCount } }';
+      expect((await ask(query, { name: 'Bob' })).data.patients.totalCount).toBe(1);
+      const { errors } = await ask(query, { name: null });
+      expect(errors[0]).toMatchObject({ message: 'The filter on "name" has no value for "eq".', extensions: { code: 'INVALID_FILTER' } });
+      expect((await ask('{ patients(filter: { NOT: { OR: [{ name: { in: null } }] } }) { totalCount } }')).errors[0].message).toMatch(/"in"/);
+      // Left out altogether, GraphQL takes the operator away with it.
+      expect((await ask(query, {})).errors[0]).toMatchObject({ message: 'The filter on "name" has no condition.', extensions: { code: 'INVALID_FILTER' } });
+      // Nothing is asked here.
+      expect((await ask('{ patients(filter: { name: null, AND: [] }) { totalCount } }')).data.patients.totalCount).toBe(2);
+      expect((await ask('{ patients(filter: { OR: [] }) { totalCount } }')).data.patients.totalCount).toBe(0);
+      expect((await ask('{ patients(filter: { OR: [{ name: { eq: "Bob" } }, {}] }) { totalCount } }')).data.patients.totalCount).toBe(2);
+      for (const not of ['{}', '{ AND: [] }']) expect((await ask(`{ patients(filter: { NOT: ${not} }) { totalCount } }`)).data.patients.totalCount, not).toBe(0);
+    });
+
+    it('a filter in a URL has one plain value', async () => {
+      const list = (query: object) => route('GET', '/api/v1/patients').handler(request({ query: query as never }), ctx) as Promise<AnyBody>;
+      expect((await list({ filter: { name: 'Bob' } })).body.pagination.totalCount).toBe(1);
+      for (const query of [{ filter: { name: { ne: 'Bob' } } }, { filter: { name: ['Bob', 'Alice'] } }, { filter: 'name' }, { 'filter[name][ne]': 'Bob' }]) {
+        const res = await list(query);
+        expect([res.status, res.body.error?.code], JSON.stringify(query)).toEqual([400, 'INVALID_FILTER']);
+      }
+      expect((await list({ filter: 'name' })).body.error.message).toBe('A filter names its field: filter[name]=value.');
+    });
+
+    it('a saved set keeps to its limit, page by page', async () => {
+      const { body } = await saved('POST', { name: 'two', objectType: 'Note', limit: 2, orderBy: [{ field: 'text', direction: 'asc' }] });
+      const run = async (query: Record<string, string>) => {
+        const res = await route('GET', '/api/v1/object-sets/:id/execute').handler(request({ params: { id: body.data.id }, query }), ctx) as AnyBody;
+        return [res.body.data.map((n: { text: string }) => n.text), res.body.pagination.totalCount, res.body.pagination.hasNextPage];
+      };
+      expect(await run({})).toEqual([['a1', 'a2'], 2, false]);
+      expect(await run({ limit: '1' })).toEqual([['a1'], 2, true]);
+      expect(await run({ limit: '5', offset: '1' })).toEqual([['a2'], 2, false]);
+      expect(await run({ offset: '2' })).toEqual([[], 2, false]);
+    });
+
+    it('an aggregate over all objects takes no part that is not a filter', async () => {
+      const count = (filter: unknown) => route('POST', '/api/v1/patients/aggregate').handler(request({ method: 'POST', body: { fields: [{ field: '*', fn: 'COUNT' }], filter } }), ctx);
+      for (const filter of [{ or: [{ field: 'name', operator: 'eq', value: 'Bob' }, []] }, { and: [null] }, { not: [] }, [], 'Bob', '', false, 0]) expect(await count(filter), JSON.stringify(filter)).toMatchObject({ status: 400, body: { error: { code: 'INVALID_FILTER' } } });
+    });
+
+    it('a set saved before with something that is no filter does not give everything', async () => {
+      const fields = [{ field: '*', fn: 'COUNT' }];
+      const run = async (what: string, set: object) => {
+        const { id } = await (deps as AnyBody).objectSetManager.create({ name: 'old', objectType: 'Note', ...set }, ctx.requestContext);
+        return route('GET', `/api/v1/object-sets/:id/${what}`).handler(request({ params: { id } }), ctx);
+      };
+      const refused = { status: 400, body: { error: { code: 'INVALID_FILTER' } } };
+      expect(await run('execute', { filter: false })).toMatchObject(refused);
+      expect(await run('aggregate', { filter: false, aggregation: { fields } })).toMatchObject(refused);
+      expect(await run('aggregate', { aggregation: { fields, filter: false } })).toMatchObject(refused);
+      // None at all is not wrong.
+      expect(await run('aggregate', { filter: null, aggregation: { fields, filter: null } })).toMatchObject({ status: 200 });
+    });
+
+    it('a saved set is refused if it could not be run', async () => {
+      const wrong: [object, RegExp][] = [
+        [{ objectType: 'Nobody' }, /"Nobody"/], [{ name: ' ' }, /"name"/],
+        [{ filter: { field: 'nope', operator: 'eq', value: 1 } }, /nope/], [{ filter: { field: 'text', operator: 'like', value: 1 } }, /like/],
+        [{ filter: { or: [{ field: 'text', operator: 'eq', value: 'a1' }, []] } }, /\[\] is not a filter/], [{ filter: { not: null } }, /null is not a filter/], [{ filter: { and: [null] } }, /null is not a filter/],
+        [{ orderBy: [{ field: 'nope', direction: 'asc' }] }, /"nope"/], [{ orderBy: [{ field: 'text', direction: 'up' }] }, /"asc" or "desc"/], [{ orderBy: { field: 'text' } }, /"orderBy"/],
+        [{ limit: 0 }, /"limit"/], [{ limit: 1.5 }, /"limit"/], [{ limit: '5' }, /"limit"/],
+        [{ aggregation: { fields: [] } }, /"aggregation"/], [{ aggregation: { fields: [{ field: 'nope', fn: 'SUM' }] } }, /"nope"/],
+        [{ aggregation: { fields: [{ field: '*', fn: 'SUM' }] } }, /"\*"/], [{ aggregation: { fields: [{ field: 'text', fn: 'MEDIAN' }] } }, /MEDIAN/],
+        [{ aggregation: { fields: [{ field: '*', fn: 'COUNT' }], groupBy: ['nope'] } }, /"nope"/], [{ aggregation: { fields: [{ field: '*', fn: 'COUNT' }], groupBy: ['id'] } }, /"id"/],
+        [{ aggregation: { fields: [{ field: '*', fn: 'COUNT', alias: 'n' }], groupBy: ['about'], orderBy: [{ field: 'text', direction: 'asc' }] } }, /"text".*about, n/],
+        [{ aggregation: { fields: [{ field: '*', fn: 'COUNT' }], filter: { field: 'nope', operator: 'eq', value: 1 } } }, /nope/],
+      ];
+      const good = { name: 'good', objectType: 'Note', filter: { field: 'id', operator: 'eq', value: 'x' }, orderBy: [{ field: 'id', direction: 'desc' }, { field: '_createdAt', direction: 'asc' }], limit: null, aggregation: { fields: [{ field: '*', fn: 'COUNT' }], groupBy: ['about'], orderBy: [{ field: 'COUNT_*', direction: 'desc' }] } };
+      const { status, body: { data: { id } } } = await saved('POST', good);
+      expect(status).toBe(201);
+      for (const [change, message] of wrong) {
+        const refused = { status: 400, body: { error: { category: 'validation', message: expect.stringMatching(message) } } };
+        expect(await saved('POST', { ...good, ...change }), JSON.stringify(change)).toMatchObject(refused);
+        if (!('objectType' in change)) expect(await saved('PUT', change, id), JSON.stringify(change)).toMatchObject(refused);
+      }
+      expect((await saved('PUT', { limit: 3 }, id)).body.data.limit).toBe(3);
+      expect((await ask('mutation { createObjectSet(input: { name: "x", objectType: "Note", limit: 0 }) { id } }')).errors[0].message).toMatch(/"limit"/);
+      expect((await ask(`mutation { updateObjectSet(id: "${id}", input: { limit: 0 }) { id } }`)).errors[0].message).toMatch(/"limit"/);
     });
   });
 

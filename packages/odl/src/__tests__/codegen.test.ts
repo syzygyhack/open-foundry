@@ -174,6 +174,13 @@ describe('GraphQL schema codegen', () => {
   });
 
   describe('Filter inputs', () => {
+    it('has the filter for a reference, if no type has a field of type ID', () => {
+      const parsed = parseOdl('type A @objectType {\n  code: String! @primary\n}\n\ntype B @objectType {\n  code: String! @primary\n  a: A!\n}\n');
+      const sdl = generateGraphQLSchema(parsed);
+      expect(extractTypeBlock(sdl, 'input BFilter')).toContain('a: IDFilter');
+      expect(() => buildSDL(sdl)).not.toThrow();
+    });
+
     it('generates PatientFilter with scalar fields and combinators', () => {
       const sdl = getSchema();
       expect(sdl).toContain('input PatientFilter {');

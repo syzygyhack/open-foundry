@@ -11,11 +11,11 @@
  *   typo returned an empty page on the memory provider, and on Postgres a
  *   pg "column does not exist" error that the API reported as a retryable 500.
  *
- * Guards apply only once a schema has been applied: a provider used without
- * one (some unit tests do) keeps accepting any type.
+ * Names are checked only once a schema has been applied: a provider used without
+ * one (some unit tests do) keeps accepting any type. The form of a filter always is.
  */
 
-import type { FilterExpression, OntologySchema } from './ontology.js';
+import type { FieldPredicate, FilterExpression, OntologySchema } from './ontology.js';
 import type { ErrorCategory, ErrorCode } from './errors.js';
 
 /** An Error carrying a platform error code, as the API's error mapping reads it. */
@@ -105,9 +105,46 @@ export function filterFields(filter: FilterExpression | undefined): string[] {
   return out;
 }
 
+const OPERATORS: ReadonlySet<unknown> = new Set<FieldPredicate['operator']>(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'in', 'contains', 'startsWith', 'exists']);
+/** Null is a value to these: the field is not set. */
+const TAKE_NULL: ReadonlySet<unknown> = new Set<FieldPredicate['operator']>(['eq', 'neq']);
+
 /**
- * Throws INVALID_FILTER if the filter names a field that is neither a declared
- * property of the type nor a system field. Assumes the type itself is known.
+ * What is wrong with the form of a filter. A part that nobody understands must not be passed
+ * over: what is left of the filter finds more than was asked for, up to everything.
+ */
+function filterProblem(filter: unknown): string | undefined {
+  if (typeof filter !== 'object' || filter === null || Array.isArray(filter)) return `${JSON.stringify(filter)} is not a filter`;
+  const node = filter as Record<string, unknown>;
+  const keys = Object.keys(node);
+  if ('field' in node) {
+    const { field, operator, value } = node;
+    if (typeof field !== 'string') return '"field" must be the name of a field';
+    if (!OPERATORS.has(operator)) return operator === undefined ? `"${field}" has no "operator"` : `there is no operator ${JSON.stringify(operator)}; there are ${[...OPERATORS].join(', ')}`;
+    const extra = keys.find((key) => !['field', 'operator', 'value'].includes(key));
+    if (extra !== undefined) return `"${extra}" cannot stand beside "field"`;
+    if (operator === 'in' && !Array.isArray(value)) return `"in" on "${field}" needs a list`;
+    if (operator === 'exists' && typeof value !== 'boolean') return `"exists" on "${field}" needs true or false`;
+    if (operator !== 'exists' && (value === undefined || (value === null && !TAKE_NULL.has(operator)))) return `"${operator as string}" on "${field}" has no value`;
+    return undefined;
+  }
+  if (keys.length > 1) return `${keys.map((key) => `"${key}"`).join(' and ')} cannot stand side by side; put them in one "and"`;
+  const [key] = keys;
+  if (key === undefined) return undefined;
+  if (key === 'not') return filterProblem(node['not']);
+  if (key !== 'and' && key !== 'or') return `"${key}" is not a part of a filter; it has "field", "and", "or" or "not"`;
+  const members = node[key];
+  if (!Array.isArray(members)) return `"${key}" needs a list of filters`;
+  for (const member of members) {
+    const problem = filterProblem(member);
+    if (problem) return problem;
+  }
+  return undefined;
+}
+
+/**
+ * Throws INVALID_FILTER if a part of the filter cannot be understood, or names a field that is
+ * neither a declared property of the type nor a system field. Assumes the type itself is known.
  */
 export function assertFilterFields(
   schema: OntologySchema | undefined,
@@ -115,7 +152,10 @@ export function assertFilterFields(
   type: string,
   filter: FilterExpression | undefined,
 ): void {
-  if (!hasSchema(schema) || !filter) return;
+  if (filter === undefined || filter === null) return;
+  const problem = filterProblem(filter);
+  if (problem) throw new SchemaGuardError('INVALID_FILTER', `Filter on ${type}: ${problem}`);
+  if (!hasSchema(schema)) return;
   const def =
     kind === 'object'
       ? schema.objectTypes.find((t) => t.name === type)
