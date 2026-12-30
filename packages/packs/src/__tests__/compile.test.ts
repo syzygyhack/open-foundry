@@ -78,6 +78,7 @@ describe('compiling packs', () => {
     ['a rule that can never hold', inLibrary('actions/lend.yaml', "book.status == 'IN'", "book.status == 'INN'"), 'library/actions/lend.yaml', 3, /"INN" is not a value of BookStatus/],
     ['a constraint that follows a link', inLibrary(odl, 'size(this.title) > 0', 'this.borrower == null'), `library/${odl}`, 7, /this\.borrower is a link/],
     ['a value without its quotes', inLibrary('actions/lend.yaml', `status: "'OUT'"`, 'status: OUT'), 'library/actions/lend.yaml', 9, /^"OUT" is not a name here/],
+    ['a restricted field that is copied to where everybody sees it', inLibrary('actions/lend.yaml', '    to: member\n', '    to: member\n    properties: { note: member.email }\n'), 'library/actions/lend.yaml', 14, /member\.email gives away email of a Member.*"note" of a BorrowedBy/],
     ['a condition that is no question', inLibrary('actions/lend.yaml', '    target: book\n', '    target: book\n    condition: book.title\n'), 'library/actions/lend.yaml', 8, /yes or no, and book\.title is a String/],
     ['permission rules that cannot be read', inLibrary('permissions/library.fga', 'define can_lend: viewer', 'define can_lend: viewr'), 'library/permissions/library.fga', 9, /viewr/],
     ['permission rules for no type', inLibrary('permissions/library.fga', 'type member', 'type membre'), 'library/permissions/library.fga', 11, /no object type for "membre"/],
@@ -138,6 +139,20 @@ describe('compiling packs', () => {
         'branches/actions/lend.yaml:1 This pack has no action type "Lend".',
         `library/${odl}:20 The action type "Lend" has no manifest.`,
       ]);
+    });
+
+    it('for the settings of its webhooks, in the address and in headers', () => {
+      const hook = (url: string, header = 'x') => `sideEffects:\n  - name: tell\n    type: webhook\n    object: book\n    config:\n      url: "${url}"\n      headers: { Authorization: "${header}" }\n      body: { id: book.id }\n`;
+      const library = changed(LIBRARY, 'actions/lend.yaml', '    to: member\n', `    to: member\n${hook('${LIB_WEBHOOK_URL}/lent', '${LIB_WEBHOOK_TOKEN}')}${hook('${LIB_WEBHOOK_URL}/told').replace('sideEffects:\n', '')}`);
+      const branches = (url: string, header?: string) => {
+        const files = adding('actions', 'actions/close.yaml', `action: Close\n${hook(url, header)}`).branches;
+        return { ...files, 'schema/branches.odl': `${files['schema/branches.odl']}type Close @actionType {\n  book: Book! @param\n}\n` };
+      };
+      expect(load({ library, branches: branches('${BRANCH_WEBHOOK_URL}') }).packs).toHaveLength(2);
+      for (const [url, header, name, line] of [['${LIB_WEBHOOK_URL}', 'x', 'LIB_WEBHOOK_URL', 19], ['https://example.org', 'Bearer ${LIB_WEBHOOK_TOKEN}', 'LIB_WEBHOOK_TOKEN', 20]] as const) {
+        expect(only({ library, branches: branches(url, header) })).toMatch(new RegExp(`:${line} The packs "branches" and "library" both use the setting "${name}"`));
+      }
+      expect(problemsOf(() => load({ library, branches: branches('${LIB_WEBHOOK_URL}', '${LIB_WEBHOOK_TOKEN}') })).map((p) => p.line)).toEqual([19, 20]);
     });
 
     it('for who sees its fields', () => {

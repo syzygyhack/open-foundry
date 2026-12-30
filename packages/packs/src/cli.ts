@@ -57,6 +57,13 @@ program
     try {
       const { packs } = compilePacks(findPacks({ dirs: paths }));
       process.stdout.write(`${packs.map((p) => `${p.name} ${p.version}`).join(', ')}: nothing wrong.\n`);
+      for (const { name, sends } of packs) {
+        if (sends.length === 0) continue;
+        const lines = sends.map(({ action, by, paths, restricted }) => (
+          `  ${action}, ${by}: ${paths.map((path) => (restricted.includes(path) ? `!${path}` : path)).join(', ') || 'no field'}\n`
+        ));
+        process.stdout.write(`\n${name} sends or copies, "!" marks what not everybody may see:\n${lines.join('')}`);
+      }
     } catch (err) {
       if (!(err instanceof PackError)) throw err;
       process.stderr.write(`${err.message}\n`);

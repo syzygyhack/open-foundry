@@ -150,6 +150,14 @@ are called out under **Breaking changes**.
   - Create one object of each type in an action, and none with the name of a parameter.
   - Remove `version`, `reversible`, `rollback`, `retries`, `method`, and `active` of a
     `filter`.
+- **A manifest has to say which restricted fields it gives away.** An action could send a
+  field that not everybody may see, or copy it to where others see it, and nobody who
+  installed the pack was told. List the paths under `discloses` of the effect, event or
+  webhook; a missing one is refused. Of the shipped packs, `FreezeAccount` sends the
+  number of the account to the core banking system.
+- **Two packs cannot use the same `WEBHOOK` setting,** and events of a pack cannot have a
+  type that begins with `openfoundry.`, in small or capital letters. Subscribers took such an event for a change of an
+  object.
 - **An event or webhook that cannot be sent no longer undoes the action.** With
   `ROLLBACK_ALL`, a second transaction tried to put everything back, after others had
   seen the change. The failure is logged. No shipped pack used it but the library
@@ -183,6 +191,8 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **`odl validate` lists what the actions of each pack send,** and where, with the
+  restricted fields marked.
 - **`deleteLink` takes a `condition`,** as updates and new links do.
 - **The chart takes a Secret with the settings of webhooks,** in
   `webhooks.existingSecret`.

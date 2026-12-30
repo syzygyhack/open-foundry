@@ -1308,7 +1308,35 @@ In `url` and `headers`, `${NAME}` is replaced by the environment variable of tha
 
 Side effects are sent once the effects are committed. A webhook is tried three times. An event that the broker does not take goes to its dead-letter topic. What cannot be sent at all is logged, and does not undo the action.
 
-**What a manifest names is sent, whoever runs the action.** Field permissions say what users see, and do not apply to events and webhooks: another system may need a field that the user cannot see. All packs of a gateway can use its `WEBHOOK` settings. Before installing a pack, read what its side effects send, and where.
+**What a manifest names is sent, whoever runs the action.** Field permissions say what users see, and do not apply to events and webhooks: another system may need a field that the user cannot see. Section 5.1.3 says how a manifest shows it.
+
+Two packs cannot use the same `WEBHOOK` setting: one could send away the token that the other was given. The type of an event cannot begin with `openfoundry.`, in small or capital letters, as those of the platform do.
+
+#### 5.1.3 Restricted Fields
+
+A field is *restricted* if its type has field permissions that do not list it under `alwaysVisible`. An effect, event or webhook that gives such a field to people who may not see it has to say so:
+
+```yaml
+sideEffects:
+  - name: requestCoreBankingFreeze
+    type: webhook
+    object: "account"
+    discloses: ["account.accountNumber"]
+    config:
+      url: "${COREBANKING_WEBHOOK_URL}"
+      body:
+        accountNumber: "account.accountNumber"
+```
+
+The gateway does not start if a path is missing from `discloses`:
+
+1. **Events, webhooks and `evidence`** need it for every restricted field.
+2. **A copy to another object or link** needs it unless nobody can see the field written to. The same roles on another object are other people.
+3. **A copy within the object that is updated** needs it if a role sees the field written to, but not the one read from.
+
+What counts is the first stored field on the path: `record.patient.id` gives away `patient` of the record. An entry that is not among the values is refused. One that is not needed is accepted, so a pack can let everybody see a field without breaking the packs that declare it.
+
+`discloses` has no effect when the action runs. `odl validate` lists what every action sends, and the copies that it declares, so that whoever installs a pack can see it. None of this covers types without field permissions, what a user types into a parameter, or what the answer of a precondition or condition gives away. A pack can declare whatever it likes, so install only packs that you trust.
 
 ### 5.2 Expression Language
 

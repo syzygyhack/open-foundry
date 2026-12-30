@@ -14,6 +14,8 @@ export interface UpdateObjectEffect {
   target: string;
   set: Record<string, Value>;
   condition?: string;
+  /** The restricted fields that this gives to people who may not see them, as paths. It shows them to whoever installs the pack. */
+  discloses?: string[];
 }
 
 export interface CreateLinkEffect {
@@ -23,6 +25,7 @@ export interface CreateLinkEffect {
   to: string;
   properties?: Record<string, Value>;
   condition?: string;
+  discloses?: string[];
 }
 
 export interface DeleteLinkEffect {
@@ -39,6 +42,7 @@ export interface CreateObjectEffect {
   type: 'createObject';
   objectType: string;
   properties: Record<string, Value>;
+  discloses?: string[];
 }
 
 /** What a person said, or somebody for them. An answer that may be yes or no takes one effect for each. */
@@ -49,6 +53,7 @@ export interface RecordConsentEffect {
   decision: 'GRANT' | 'DENY';
   evidence?: Value;
   condition?: string;
+  discloses?: string[];
 }
 
 export type ActionEffect = UpdateObjectEffect | CreateLinkEffect | DeleteLinkEffect | CreateObjectEffect | RecordConsentEffect;
@@ -60,9 +65,10 @@ export interface Precondition {
 }
 
 /** What is told to others once the effects are stored. `object` is what it is about. */
-export type SideEffect =
+export type SideEffect = { discloses?: string[] } & (
   | { type: 'event'; name: string; object: string; config: { type: string; data?: Record<string, Value> } }
-  | { type: 'webhook'; name: string; object: string; config: { url: string; headers?: Record<string, string>; body: Record<string, Value> } };
+  | { type: 'webhook'; name: string; object: string; config: { url: string; headers?: Record<string, string>; body: Record<string, Value> } }
+);
 
 export interface ActionManifest {
   /** The name of the action type. */

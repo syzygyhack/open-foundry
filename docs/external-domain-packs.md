@@ -111,6 +111,8 @@ node packages/packs/dist/cli.js validate path/to/my-pack domain-packs/core
 
 This runs every check that the gateway runs when it starts, and prints everything
 that is wrong with its file and line. Name the packs that yours depends on as well.
+If nothing is wrong, it lists what the actions of each pack send and where. Read that
+before you install a pack.
 
 ### ODL Schema Files
 
@@ -196,6 +198,10 @@ effects:
 Action names must match an `@actionType` declared in the pack's ODL schema. A value is a
 path, such as `widget.name` or `params.reason`, or a text in quotes of its own, as above.
 Paths, types and required fields are checked when the pack loads.
+
+If an action sends a field that not everybody may see, or copies it to where others see
+it, list the path under `discloses` of that effect, event or webhook. The
+[specification](open-foundry-spec-v2.md#513-restricted-fields) says when.
 
 ### Connector Configs
 

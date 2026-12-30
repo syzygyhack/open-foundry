@@ -27,6 +27,8 @@ sideEffects:
   - name: notifyCorebanking
     type: webhook
     object: "account"
+    # The core banking system knows accounts by their number.
+    discloses: ["account.accountNumber"]
     config:
       url: "${COREBANKING_WEBHOOK_URL}"
       body:

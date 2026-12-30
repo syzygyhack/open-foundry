@@ -22,6 +22,15 @@ export interface CompiledPack extends PackYaml {
   dir: string;
   /** How many types of each kind it defines. */
   types: { objectTypes: number; linkTypes: number; actionTypes: number; enums: number };
+  sends: Sent[];
+}
+
+/** An event or webhook of an action, or an effect that copies a restricted field to where others see it. */
+export interface Sent {
+  action: string;
+  by: string;
+  paths: string[];
+  restricted: string[];
 }
 
 /** Who sees which fields of an object or link type. A field that is not named here is hidden. */

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import type { ActionManifest } from '@openfoundry/actions';
 import { parse } from 'yaml';
+import type { FieldPermissions } from '../types.js';
 import { checkManifest } from '../values.js';
 
 const schema = parseOdl(`
@@ -211,6 +212,14 @@ describe('a side effect', () => {
     expect(side(`type: event, object: ${object}, config: { type: t }`)).toEqual([expect.stringMatching(message)]);
   });
 
+  it.each(['openfoundry.object.updated', 'openfoundry.anything', 'OpenFoundry.object.updated'])('cannot pass for an event of the platform: %s', (type) => {
+    expect(side(`type: event, object: patient, config: { type: ${type} }`)).toEqual([expect.stringMatching(/begin with "openfoundry\."/)]);
+  });
+
+  it('can have a type that only resembles one', () => {
+    expect(side('type: event, object: patient, config: { type: openfoundryish.patient.seen }')).toEqual([]);
+  });
+
   it('goes to an address that is known, with settings that are meant for it', () => {
     expect(webhook('url: "https://example.org/in", body: { x: 1 }')).toEqual([]);
     expect(webhook('url: "${EPR_WEBHOOK_URL}/in", headers: { Authorization: "Bearer ${EPR_WEBHOOK_TOKEN}" }, body: { x: 1 }')).toEqual([]);
@@ -224,3 +233,104 @@ describe('a side effect', () => {
     expect(webhook('url: "https://example.org", headers: { X-Key: "${POSTGRES_PASSWORD}" }, body: { x: 1 }')).toEqual([expect.stringMatching(/"POSTGRES_PASSWORD"/)]);
   });
 });
+
+describe('a restricted field', () => {
+  const own = parseOdl(`
+type Patient @objectType {
+  id: ID! @primary
+  name: String
+  complaint: String
+  summary: String
+  secret: String
+  details: JSON
+  relative: Patient
+  ward: Ward @link(type: "In", direction: OUTBOUND)
+}
+type Ward @objectType { id: ID! @primary  name: String!  code: String  phone: String }
+type Alert @objectType { id: ID! @primary  text: String  complaint: String  secret: String }
+type Note @objectType { id: ID! @primary  text: String }
+type In @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE) { id: ID! @primary  reason: String  why: String  secret: String }
+type Act @actionType { patient: Patient! @param  other: Patient! @param  alert: Alert! @param  ward: Ward! @param  text: String @param }`);
+  const permissions: FieldPermissions[] = [
+    { objectType: 'Patient', alwaysVisible: ['id', 'name'], fieldsByRole: { clinician: ['complaint', 'summary', 'details', 'relative'], nurse: ['summary'] } },
+    { objectType: 'Ward', alwaysVisible: ['id', 'name'], fieldsByRole: { clinician: ['code', 'phone'] } },
+    { objectType: 'Alert', alwaysVisible: ['id', 'text'], fieldsByRole: { clinician: ['complaint'] } },
+    { objectType: 'In', alwaysVisible: ['id', 'reason'], fieldsByRole: { clinician: ['why'] } },
+  ];
+  const run = (rest: string): string[] => checkManifest(
+    own, { preconditions: [], effects: [], sideEffects: [], ...parse(`action: Act\n${rest}`) as Pick<ActionManifest, 'action'> }, permissions,
+  ).map(({ at, message }) => `${at.join('.')}: ${message}`);
+  const write = (target: string, field: string, value: string, more = ''): string[] => (
+    run(`effects:\n  - { type: updateObject, target: ${target}, set: { ${field}: ${value} }${more} }\n`)
+  );
+  const send = (value: string, more = ''): string[] => run(`sideEffects:\n  - { name: tell, type: event, object: patient, config: { type: t, data: { x: ${value} } }${more} }\n`);
+
+  it.each(['patient.id', 'patient.name', 'patient.ward.name', 'patient.ward.id', 'params.text', 'alert.text'])('is not %s, which can be sent', (value) => {
+    expect(send(value)).toEqual([]);
+  });
+
+  it.each([
+    ['patient.complaint', 'complaint of a Patient'], ['patient.secret', 'secret of a Patient'], ['patient.details.diagnosis', 'details of a Patient'],
+    ['patient.relative.id', 'relative of a Patient'], ['patient.ward.code', 'code of a Ward'],
+  ])('is sent only if the manifest says so: %s', (value, what) => {
+    expect(send(value)).toEqual([`sideEffects.0.config.data.x: ${value} gives away ${what}, which not everybody may see, to whoever gets this. If that is meant, add "${value}" to "discloses".`]);
+    expect(send(value, `, discloses: [${value}]`)).toEqual([]);
+  });
+
+  it('is named also in the body of a webhook', () => {
+    const hook = (more = '') => run(`sideEffects:\n  - { name: tell, type: webhook, object: patient, config: { url: "https://example.org", body: { a: patient.complaint, b: ward.code } }${more} }\n`);
+    expect(hook().map((p) => p.split(':')[0])).toEqual(['sideEffects.0.config.body.a', 'sideEffects.0.config.body.b']);
+    expect(hook(', discloses: [patient.complaint]').map((p) => p.split(':')[0])).toEqual(['sideEffects.0.config.body.b']);
+    expect(hook(', discloses: [ward.code, patient.complaint]')).toEqual([]);
+  });
+
+  it.each([
+    ['to fewer readers of the same object', 'patient', 'complaint', 'patient.summary'],
+    ['to the same readers of the same object', 'patient', 'relative', 'patient.relative'],
+    ['of a linked object to itself', 'patient.ward', 'phone', 'patient.ward.code'],
+    ['to where nobody can see it', 'alert', 'secret', 'patient.complaint'],
+    ['from where everybody can see it', 'alert', 'text', 'patient.name'],
+  ])('can be copied %s', (_name, target, field, value) => {
+    expect(write(target, field, value)).toEqual([]);
+  });
+
+  it.each([
+    ['to more readers of the same object', 'patient', 'summary', 'patient.complaint'],
+    ['to everybody', 'patient', 'name', 'patient.complaint'],
+    ['from where nobody can see it', 'patient', 'complaint', 'patient.secret'],
+    ['to the same roles of another object, who are other people', 'other', 'complaint', 'patient.complaint'],
+    ['to the same roles of another type', 'alert', 'complaint', 'patient.complaint'],
+    ['from a linked object', 'patient', 'complaint', 'patient.ward.code'],
+  ])('is copied only if the manifest says so: %s', (_name, target, field, value) => {
+    expect(write(target, field, value)).toEqual([expect.stringMatching(new RegExp(`^effects\\.0\\.set\\.${field}: ${value} gives away .* to those who may see "${field}" of `))]);
+    expect(write(target, field, value, `, discloses: [${value}]`)).toEqual([]);
+  });
+
+  it('is told of also in new objects, links and evidence of consent', () => {
+    const create = '{ type: createObject, objectType: Note, properties: { text: patient.complaint } }';
+    const link = (field: string) => `{ type: createLink, linkType: In, from: patient, to: ward, properties: { ${field}: patient.complaint } }`;
+    const consent = '{ type: recordConsent, subject: note, purpose: P, decision: GRANT, evidence: patient.complaint }';
+    const places = run(`effects:\n${[create, link('reason'), link('why'), link('secret'), consent].map((e) => `  - ${e}\n`).join('')}`).map((p) => p.split(':')[0]);
+    expect(places).toEqual(['effects.0.properties.text', 'effects.1.properties.reason', 'effects.2.properties.why', 'effects.4.evidence']);
+    const said = [create, link('reason'), link('why'), consent].map((e) => `  - ${e.slice(0, -2)}, discloses: [patient.complaint] }\n`).join('');
+    expect(run(`effects:\n${said}`)).toEqual([]);
+  });
+
+  it('is told of also if an earlier effect has made the object', () => {
+    const effects = 'effects:\n  - { type: createObject, objectType: Note, properties: {} }\n  - { type: updateObject, target: note, set: { text: patient.complaint } }\n';
+    expect(run(effects)).toEqual([expect.stringMatching(/^effects\.1\.set\.text: /)]);
+  });
+
+  it.each([['is not among the values', 'patient.secret'], ['does not exist', 'patient.complain'], ['is a text', "\"'x'\""]])('is not disclosed by a path that %s', (_name, path) => {
+    expect(send('patient.name', `, discloses: [${path}]`)).toEqual([`sideEffects.0.discloses.0: "${path.replaceAll('"', '')}" is not among the values here.`]);
+  });
+
+  it('can still be named once everybody may see it, so that its own pack can allow that', () => {
+    expect(send('patient.name', ', discloses: [patient.name]')).toEqual([]);
+  });
+
+  it('can be named where that is not needed, so that the rule can become milder', () => {
+    expect(write('patient', 'complaint', 'patient.summary', ', discloses: [patient.summary]')).toEqual([]);
+  });
+});
+

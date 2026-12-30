@@ -24,7 +24,8 @@ import { PackError } from './problems.js';
 import type { Problem } from './problems.js';
 import { readYaml } from './read.js';
 import { checkRule } from './rule-types.js';
-import { checkManifest } from './values.js';
+import { sentBy } from './disclosures.js';
+import { checkManifest, settingsOf } from './values.js';
 import type { Content, Kind } from './read.js';
 import type { CompiledPack, CompiledPacks, FieldPermissions, PackYaml, SeedLink, SeedObject } from './types.js';
 
@@ -83,22 +84,23 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     }
     if (problems.length > 0) return [];
     for (const { file, content: { value: { action }, lineOf } } of packs.flatMap((pack) => pack.actions)) {
-      for (const { at, message } of checkManifest(schema, manifests.get(action)!)) report(problems, file, lineOf(at), message);
+      for (const { at, message } of checkManifest(schema, manifests.get(action)!, fieldPermissionsOf(packs))) report(problems, file, lineOf(at), message);
     }
+    checkSettings(packs, manifests, problems);
     return checkRules(packs, owners, manifests, schema, problems);
   });
 
   return {
-    packs: packs.map(({ yaml, dir, odl }): CompiledPack => ({ ...yaml.value, dir, types: countTypes(odl) })),
+    packs: packs.map(({ yaml, dir, odl, actions }): CompiledPack => (
+      { ...yaml.value, dir, types: countTypes(odl), sends: actions.flatMap((f) => sentBy(schema, manifests.get(f.content.value.action)!, fieldPermissionsOf(packs))) }
+    )),
     schema,
     manifests,
     rules,
     permissionRules: packs.flatMap((pack) => pack.permissions.filter((f) => f.content.length > 0).map((f) => (
       `${[...HEADER, ...f.content.flatMap(writeRuleType).map((l) => l.text)].join('\n')}\n`
     ))),
-    fieldPermissions: packs.flatMap((pack) => pack.fieldPermissions.flatMap((f) => (
-      f.content.value.map(({ objectType, alwaysVisible = [], fieldsByRole = {} }) => ({ objectType, alwaysVisible: ['id', ...alwaysVisible], fieldsByRole }))
-    ))),
+    fieldPermissions: fieldPermissionsOf(packs),
     seeds: packs.flatMap((pack) => pack.seeds.map(({ content: { value: { objects = [], links = [] } } }) => (
       { packName: pack.yaml.value.name, objects, links }
     ))),
@@ -106,6 +108,12 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
       { packName: pack.yaml.value.name, connector: value.connector, config: value as Record<string, unknown> }
     ))),
   };
+}
+
+function fieldPermissionsOf(packs: readonly Pack[]): FieldPermissions[] {
+  return packs.flatMap((pack) => pack.fieldPermissions.flatMap((f) => (
+    f.content.value.map(({ objectType, alwaysVisible = [], fieldsByRole = {} }) => ({ objectType, alwaysVisible: ['id', ...alwaysVisible], fieldsByRole }))
+  )));
 }
 
 function stage<T>(run: (problems: Problem[]) => T): T {
@@ -424,6 +432,23 @@ function checkSeeds(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, 
 }
 
 // ─── What it means ───
+
+/** Otherwise a pack could send the token that another was given to an address of its own. */
+function checkSettings(packs: readonly Pack[], manifests: ReadonlyMap<string, ActionManifest>, problems: Problem[]): void {
+  const users = new Map<string, Pack>();
+  for (const pack of packs) {
+    const said = new Set<string>();
+    for (const { file, content: { value: { action }, lineOf } } of pack.actions) {
+      for (const { name, at } of settingsOf(manifests.get(action)!)) {
+        const user = users.get(name) ?? pack;
+        users.set(name, user);
+        if (user === pack || said.has(name)) continue;
+        said.add(name);
+        report(problems, file, lineOf(at), `The packs "${user.yaml.value.name}" and "${pack.yaml.value.name}" both use the setting "${name}". Give each its own, so that none sends away what another was given.`);
+      }
+    }
+  }
+}
 
 function checkRules(
   packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, manifests: ReadonlyMap<string, ActionManifest>, schema: ParsedSchema, problems: Problem[],

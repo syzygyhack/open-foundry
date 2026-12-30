@@ -7,9 +7,11 @@ import { WEBHOOK_SETTING, createdName, namesOfAction } from '@openfoundry/action
 import type { ActionEffect, ActionManifest, SideEffect, Value } from '@openfoundry/actions';
 import type { RuleType } from '@openfoundry/engine';
 import type { FieldDefinition, ParsedSchema } from '@openfoundry/odl';
+import { checkDisclosures } from './disclosures.js';
 import { wrongConstant } from './fields.js';
 import { describe, lookAtPath } from './rule-types.js';
 import type { Known } from './rule-types.js';
+import type { FieldPermissions } from './types.js';
 
 export interface ManifestProblem {
   /** Where it is in the manifest. */
@@ -21,11 +23,11 @@ type Names = Readonly<Record<string, RuleType>>;
 type At = ManifestProblem['at'];
 
 /** The effects must name types that exist. */
-export function checkManifest(schema: ParsedSchema, manifest: ActionManifest): ManifestProblem[] {
+export function checkManifest(schema: ParsedSchema, manifest: ActionManifest, permissions: readonly FieldPermissions[] = []): ManifestProblem[] {
   const checker = new ManifestChecker(schema, manifest);
   manifest.effects.forEach((effect, i) => checker.effect(effect, i));
   manifest.sideEffects.forEach((effect, i) => checker.sideEffect(effect, ['sideEffects', i]));
-  return checker.problems;
+  return [...checker.problems, ...checkDisclosures(schema, manifest, permissions, namesOfAction(manifest, schema))];
 }
 
 class ManifestChecker {
@@ -79,6 +81,11 @@ class ManifestChecker {
       this.report([...at, 'object'], `"${object}" must be one object: a parameter of the action, or an object that it creates.`);
     } else if (parameter && !parameter.type.nonNull && !this.created.has(object)) {
       this.report([...at, 'object'], `The parameter "${object}" can be left out, so nobody would know what this is about. Name one that is required.`);
+    }
+
+    // The gateway tells subscribers of these.
+    if (effect.type === 'event' && /^openfoundry\./i.test(effect.config.type)) {
+      this.report([...at, 'config', 'type'], 'Events whose type begin with "openfoundry." are those of the platform. Use a name of your own.');
     }
 
     const said = effect.type === 'event' ? ['data', effect.config.data ?? {}] as const : ['body', effect.config.body] as const;
@@ -221,10 +228,20 @@ class ManifestChecker {
   }
 
   private settings(text: string, at: At): void {
-    for (const [, name = ''] of text.matchAll(/\$\{([^}]*)\}/g)) {
+    for (const name of settingsIn(text)) {
       if (!WEBHOOK_SETTING.test(name)) this.report(at, `A pack cannot read the setting "${name}"; its name must contain WEBHOOK.`);
     }
   }
+}
+
+const settingsIn = (text: string): string[] => [...text.matchAll(/\$\{([^}]*)\}/g)].map(([, name = '']) => name);
+
+/** The settings of the gateway that the webhooks of a manifest name, and where. */
+export function settingsOf({ sideEffects }: ActionManifest): { name: string; at: At }[] {
+  return sideEffects.flatMap(({ type, config }, i) => (type !== 'webhook' ? [] : [
+    ...settingsIn(config.url).map((name) => ({ name, at: ['sideEffects', i, 'config', 'url'] })),
+    ...Object.entries(config.headers ?? {}).flatMap(([key, text]) => settingsIn(text).map((name) => ({ name, at: ['sideEffects', i, 'config', 'headers', key] }))),
+  ]));
 }
 
 const a = (type: string): string => `${/^[AEIO]/.test(type) ? 'an' : 'a'} ${type}`;
