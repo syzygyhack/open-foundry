@@ -10,6 +10,8 @@ preconditions:
     error: "Patient is already on the destination ward"
   - expr: "toBed == null || toBed.status == 'AVAILABLE'"
     error: "Selected bed is not available"
+  - expr: "toBed == null || (toBed.ward != null && toBed.ward.id == toWard.id)"
+    error: "Selected bed is not in this ward"
 
 effects:
   # Record the transfer first, while patient.currentWard is still the origin

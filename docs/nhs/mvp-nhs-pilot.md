@@ -356,6 +356,8 @@ preconditions:
     error: "Patient is already admitted to a ward"
   - expr: "bed == null || bed.status == 'AVAILABLE'"
     error: "Selected bed is not available"
+  - expr: "bed == null || (bed.ward != null && bed.ward.id == ward.id)"
+    error: "Selected bed is not in this ward"
 
 effects:
   - type: updateObject
@@ -502,6 +504,8 @@ preconditions:
     error: "Patient is already on the destination ward"
   - expr: "toBed == null || toBed.status == 'AVAILABLE'"
     error: "Selected bed is not available"
+  - expr: "toBed == null || (toBed.ward != null && toBed.ward.id == toWard.id)"
+    error: "Selected bed is not in this ward"
 
 effects:
   # Reset old bed status (uses immutable snapshot, so patient.currentBed

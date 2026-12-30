@@ -528,7 +528,7 @@ describe('AML Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('submit-report.yaml'));
       const m = result;
       expect(m.action).toBe('SubmitReport');
-      expect(m.preconditions).toHaveLength(1);
+      expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(2);
       expect(m.sideEffects).toHaveLength(2);
     });

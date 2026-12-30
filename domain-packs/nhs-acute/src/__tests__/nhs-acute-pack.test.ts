@@ -365,7 +365,7 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('admit-patient.yaml'));
       const m = result;
       expect(m.action).toBe('AdmitPatient');
-      expect(m.preconditions).toHaveLength(2);
+      expect(m.preconditions).toHaveLength(3);
       expect(m.effects).toHaveLength(5);
       expect(m.sideEffects).toHaveLength(1);
     });
@@ -403,7 +403,7 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('transfer-ward.yaml'));
       const m = result;
       expect(m.action).toBe('TransferWard');
-      expect(m.preconditions).toHaveLength(4);
+      expect(m.preconditions).toHaveLength(5);
       expect(m.effects).toHaveLength(7);
     });
 

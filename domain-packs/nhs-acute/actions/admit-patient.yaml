@@ -6,6 +6,8 @@ preconditions:
     error: "Patient is already admitted to a ward"
   - expr: "bed == null || bed.status == 'AVAILABLE'"
     error: "Selected bed is not available"
+  - expr: "bed == null || (bed.ward != null && bed.ward.id == ward.id)"
+    error: "Selected bed is not in this ward"
 
 effects:
   - type: updateObject

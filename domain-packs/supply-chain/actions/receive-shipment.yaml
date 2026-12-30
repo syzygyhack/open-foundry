@@ -4,6 +4,14 @@ action: ReceiveShipment
 preconditions:
   - expr: "shipment.status == 'IN_TRANSIT' || shipment.status == 'DELAYED'"
     error: "Shipment must be in transit or delayed to receive"
+  - expr: "shipment.order.id == order.id"
+    error: "The shipment is for another order"
+  - expr: "shipment.destination.id == destination.id"
+    error: "The shipment goes to another destination"
+  - expr: "product == null || product.id == order.product.id"
+    error: "The order is for another product"
+  - expr: "inventoryRecord == null || (inventoryRecord.product.id == order.product.id && inventoryRecord.facility.id == destination.id)"
+    error: "The stock record is for another product or place"
 
 effects:
   - type: updateObject

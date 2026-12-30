@@ -170,6 +170,11 @@ are called out under **Breaking changes**.
   the case, so it needs `can_close` on it, and `AssignAlertToCase` needs `can_review`. For
   a stock record, `ReceiveShipment` needs `can_adjust`, which a `warehouse_manager` of the
   record has too. A bed that is chosen needs `editor`: the same people as before.
+- **Shipped actions refuse objects that do not belong together.** `SubmitReport` closed any
+  case that the caller named with the report. `AdmitPatient` and `TransferWard` took a bed
+  in another ward, and now also refuse one in no ward. `ReceiveShipment` marked any order as
+  delivered and wrote to any stock record. In all of them the caller needed `viewer` on
+  what was changed.
 - **No permission rule can be called `none`.**
 - **`odl generate openfga` is gone,** with the rules that it made up.
 - **A manifest has to say which restricted fields it gives away.** An action could send a

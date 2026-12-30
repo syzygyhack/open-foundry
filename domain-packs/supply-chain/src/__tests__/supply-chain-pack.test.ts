@@ -468,7 +468,7 @@ describe('Supply Chain Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('receive-shipment.yaml'));
       const m = result;
       expect(m.action).toBe('ReceiveShipment');
-      expect(m.preconditions).toHaveLength(1);
+      expect(m.preconditions).toHaveLength(5);
       expect(m.effects).toHaveLength(3);
       expect(m.sideEffects).toHaveLength(2);
     });

@@ -4,6 +4,8 @@ action: SubmitReport
 preconditions:
   - expr: "sar.status == 'DRAFT'"
     error: "Only draft SARs can be submitted"
+  - expr: "sar.caseRef == investigationCase.id"
+    error: "The report belongs to another case"
 
 effects:
   - type: updateObject
