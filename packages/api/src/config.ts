@@ -40,16 +40,54 @@ export function parsePostgresUrl(url: string): PostgresStorageConfig {
 // OpenFGA client adapter
 // ---------------------------------------------------------------------------
 
-export async function createFgaClient(apiUrl: string, storeId: string): Promise<OpenFgaClientInterface> {
+/** A client that asks by one set of rules: without its ID, OpenFGA takes the latest that anybody wrote. */
+export async function createFgaClient(apiUrl: string, storeId: string, authorizationModelId: string): Promise<OpenFgaClientInterface> {
   // Dynamic import to avoid pulling @openfga/sdk in dev mode
   const { OpenFgaClient } = await import('@openfga/sdk');
-  const client = new OpenFgaClient({ apiUrl, storeId });
+  const client = new OpenFgaClient({ apiUrl, storeId, authorizationModelId });
   return {
     check: (body) => client.check(body),
     listObjects: (body) => client.listObjects(body),
     writeTuples: (tuples) => client.writeTuples(tuples),
     deleteTuples: (tuples) => client.deleteTuples(tuples),
   };
+}
+
+function modelIdIn(text: string): string | undefined {
+  try {
+    const id = (JSON.parse(text) as { authorization_model_id?: unknown } | null)?.authorization_model_id;
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Writes the permission rules to the store and gives their ID. Without that the gateway must
+ * not start: OpenFGA would answer by the rules of another version. One that is still
+ * starting is waited for.
+ */
+export async function writeAccessModel(
+  apiUrl: string, storeId: string, model: object, { attempts = 15, waitMs = 2000 }: { attempts?: number; waitMs?: number } = {},
+): Promise<string> {
+  for (let attempt = 1; ; attempt += 1) {
+    let reason: string;
+    let final = false;
+    try {
+      const response = await fetch(`${apiUrl}/stores/${storeId}/authorization-models`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(model), signal: AbortSignal.timeout(10_000),
+      });
+      const text = await response.text();
+      const id = response.ok ? modelIdIn(text) : undefined;
+      if (id) return id;
+      final = response.status >= 400 && response.status < 500 && response.status !== 429;
+      reason = `${response.status} ${text}`;
+    } catch (err) {
+      reason = err instanceof Error ? err.message : 'unknown';
+    }
+    if (final || attempt >= attempts) throw new Error(`The permission rules could not be written to OpenFGA: ${reason}`);
+    await new Promise((resolve) => { setTimeout(resolve, waitMs); });
+  }
 }
 
 // ---------------------------------------------------------------------------

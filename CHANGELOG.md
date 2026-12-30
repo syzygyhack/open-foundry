@@ -175,6 +175,9 @@ are called out under **Breaking changes**.
   in another ward, and now also refuse one in no ward. `ReceiveShipment` marked any order as
   delivered and wrote to any stock record. In all of them the caller needed `viewer` on
   what was changed.
+- **The gateway does not start if OpenFGA does not take the permission rules.** It logged a
+  warning and went on, with the rules of the version before. It waits half a minute for
+  an OpenFGA that is still starting.
 - **No permission rule can be called `none`.**
 - **`odl generate openfga` is gone,** with the rules that it made up.
 - **A manifest has to say which restricted fields it gives away.** An action could send a
@@ -278,6 +281,9 @@ are called out under **Breaking changes**.
 - **An action whose first parameter is a list of objects checks each of them.** It asked
   once, about all IDs as if they were one, so more than one was always refused. An
   optional first object that was left out was refused too. No shipped action has either.
+- **A gateway keeps to the permission rules that it started with.** It asked by the latest
+  in OpenFGA, so during an upgrade a gateway of the other version could change what this
+  one allowed.
 - **An action looks up whose consent it needs only after the permission check.**
   Records were read first, for callers without permission too. They were not
   returned.

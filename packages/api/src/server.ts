@@ -66,6 +66,7 @@ import {
   createFgaClient,
   createSecurityLayer,
   extractUser,
+  writeAccessModel,
   REQUIRED_PROD_VARS,
 } from './config.js';
 import { isExternal, loadPacks } from './packs.js';
@@ -331,12 +332,14 @@ async function main(): Promise<void> {
   });
 
   // ── Authorization (OpenFGA) ──
+  // The relationship grant API needs it in development too.
+  const fgaModelJson = fgaDslToJson(permissionRules);
   let fgaClient: OpenFgaClientInterface;
   if (!isDev && process.env['OPENFGA_URL'] && process.env['OPENFGA_STORE_ID']) {
-    fgaClient = await createFgaClient(
-      process.env['OPENFGA_URL'],
-      process.env['OPENFGA_STORE_ID'],
-    );
+    const [url, store] = [process.env['OPENFGA_URL'], process.env['OPENFGA_STORE_ID']];
+    // Another version of the gateway may write other rules to the same store.
+    fgaClient = await createFgaClient(url, store, await writeAccessModel(url, store, fgaModelJson));
+    logger.info(`Authorization: permission rules written to OpenFGA (${fgaModelJson.type_definitions.length} types)`);
     logger.info(`Authorization: OpenFGA @ ${process.env['OPENFGA_URL']}`);
   } else if (isDev) {
     // Dev stub: allow everything.
@@ -358,8 +361,6 @@ async function main(): Promise<void> {
       'FATAL: production authorization requires OPENFGA_URL and OPENFGA_STORE_ID',
     );
   }
-  // The relationship grant API needs it in development too.
-  const fgaModelJson = fgaDslToJson(permissionRules);
   // Allowlist of directly-grantable [user] relations (e.g. patient.clinician,
   // ward.assigned) for the /api/v1/relationships grant API (Epic A1).
   const grantAllowlist = buildGrantAllowlist(fgaModelJson);
@@ -406,37 +407,12 @@ async function main(): Promise<void> {
   const fhirEnabled = packCapabilities.has('fhir');
   logger.info(`Capabilities: cdm=${cdmEnabled} fhir=${fhirEnabled} (declared by loaded packs)`);
 
-  // ── OpenFGA Authorization Model Sync ──
-  // Push the merged model to OpenFGA so all pack types are authorized.
   let linkTupleMap: LinkTupleMap | undefined;
   if (!isDev && process.env['OPENFGA_URL'] && process.env['OPENFGA_STORE_ID']) {
-    try {
-      const modelJson = fgaModelJson;
-      // Derive which ontology links map to ReBAC tuples, so the action pipeline
-      // can mint them on link create/delete (only links whose snake(linkType)
-      // relation exists in the merged model are synced).
-      linkTupleMap = buildLinkTupleMap(schema, modelJson);
-      if (linkTupleMap.size > 0) {
-        logger.info(`Authorization: ${linkTupleMap.size} link type(s) sync ReBAC tuples (${[...linkTupleMap.keys()].join(', ')})`);
-      }
-      const storeId = process.env['OPENFGA_STORE_ID'];
-      const fgaUrl = process.env['OPENFGA_URL'];
-      const resp = await fetch(
-        `${fgaUrl}/stores/${storeId}/authorization-models`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(modelJson),
-        },
-      );
-      if (resp.ok) {
-        logger.info(`Authorization: OpenFGA model synced (${modelJson.type_definitions.length} types)`);
-      } else {
-        const body = await resp.text();
-        logger.warn(`Authorization: OpenFGA model sync failed (${resp.status}): ${body}`);
-      }
-    } catch (err) {
-      logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Authorization: OpenFGA model sync failed');
+    // Which links the action pipeline has to tell OpenFGA of.
+    linkTupleMap = buildLinkTupleMap(schema, fgaModelJson);
+    if (linkTupleMap.size > 0) {
+      logger.info(`Authorization: ${linkTupleMap.size} link type(s) sync ReBAC tuples (${[...linkTupleMap.keys()].join(', ')})`);
     }
   }
 
