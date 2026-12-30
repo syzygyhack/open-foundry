@@ -208,6 +208,9 @@ are called out under **Breaking changes**.
   consent check. Use another link.
 - **`ConsentManager` in the SPI takes the type of a person with the ID,** and
   `checkConsentBatch` gives a list. `DataPurpose` has no built-in values.
+- **`RegisterPatient` no longer sends the triage category in its event.** It did so also for a
+  patient who had just refused consent. Subscribers get the ID as before; read the category
+  from the API, which asks for permission and consent.
 - **The shipped actions check roles first,** with `@actionType(roles: ...)`. The answer to
   a user without the role is `AUTHORIZATION_DENIED`, which was `PRECONDITION_FAILED`, and is
   in the audit. The roles are the same.

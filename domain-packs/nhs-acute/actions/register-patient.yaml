@@ -36,6 +36,8 @@ effects:
     evidence: "'Recorded at registration'"
     condition: "params.consent == false"
 
+# Sent also if the patient has just refused, so it says that there is a new patient and
+# nothing of their health.
 sideEffects:
   - name: emitRegistrationEvent
     type: event
@@ -44,4 +46,3 @@ sideEffects:
       type: "nhs.acute.patient.registered"
       data:
         patientId: "patient.id"
-        triageCategory: "params.triageCategory"

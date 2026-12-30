@@ -13,3 +13,4 @@ setting of api: DEFAULT_CONSENT_PURPOSE removed
 setting of api: CONSENT_PURPOSES removed
 setting of api: CONSENT_SUBJECT_TYPES removed
 setting of api: CONSENT_EXEMPTION_PURPOSE removed
+pack.nhs-acute.events.nhs.acute.patient.registered.triageCategory removed

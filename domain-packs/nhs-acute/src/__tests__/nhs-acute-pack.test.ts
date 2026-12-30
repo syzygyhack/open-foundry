@@ -473,6 +473,11 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
         { subject: 'patient', purpose: 'DIRECT_CARE', decision: 'DENY', condition: 'params.consent == false' },
       ]);
     });
+
+    it('tells subscribers who was registered, and nothing of their health: they may just have refused', () => {
+      const { sideEffects } = readManifest(readAction('register-patient.yaml'));
+      expect(sideEffects).toEqual([expect.objectContaining({ config: { type: 'nhs.acute.patient.registered', data: { patientId: 'patient.id' } } })]);
+    });
   });
 });
 
