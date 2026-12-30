@@ -1,0 +1,74 @@
+/**
+ * What an action does, as its manifest says. The files are read and checked by
+ * `@openfoundry/packs`; see schemas/action.schema.json there.
+ */
+
+/**
+ * A text is a path, such as `patient.id` or `params.reason`, or a text of its own in
+ * quotes: `'CLOSED'`. Everything else stands for itself.
+ */
+export type Value = string | number | boolean | null;
+
+export interface UpdateObjectEffect {
+  type: 'updateObject';
+  target: string;
+  set: Record<string, Value>;
+  condition?: string;
+}
+
+export interface CreateLinkEffect {
+  type: 'createLink';
+  linkType: string;
+  from: string;
+  to: string;
+  properties?: Record<string, Value>;
+  condition?: string;
+}
+
+export interface DeleteLinkEffect {
+  type: 'deleteLink';
+  linkType: string;
+  /** At least one of them. */
+  filter: { from?: string; to?: string };
+  /** ONE, unless it says otherwise: any other number of links fails the action. */
+  expect?: 'ONE' | 'ALL';
+  condition?: string;
+}
+
+export interface CreateObjectEffect {
+  type: 'createObject';
+  objectType: string;
+  properties: Record<string, Value>;
+}
+
+/** What a person said, or somebody for them. An answer that may be yes or no takes one effect for each. */
+export interface RecordConsentEffect {
+  type: 'recordConsent';
+  subject: string;
+  purpose: string;
+  decision: 'GRANT' | 'DENY';
+  evidence?: Value;
+  condition?: string;
+}
+
+export type ActionEffect = UpdateObjectEffect | CreateLinkEffect | DeleteLinkEffect | CreateObjectEffect | RecordConsentEffect;
+
+/** A rule that has to hold, and what the caller is told if it does not. */
+export interface Precondition {
+  expr: string;
+  error: string;
+}
+
+/** What is told to others once the effects are stored. `object` is what it is about. */
+export type SideEffect =
+  | { type: 'event'; name: string; object: string; config: { type: string; data?: Record<string, Value> } }
+  | { type: 'webhook'; name: string; object: string; config: { url: string; headers?: Record<string, string>; body: Record<string, Value> } };
+
+export interface ActionManifest {
+  /** The name of the action type. */
+  action: string;
+  preconditions: Precondition[];
+  /** Applied in order, all or none. */
+  effects: ActionEffect[];
+  sideEffects: SideEffect[];
+}

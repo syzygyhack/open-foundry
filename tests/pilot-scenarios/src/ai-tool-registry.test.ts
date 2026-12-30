@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { ToolRegistry, parseActionManifest } from '@openfoundry/actions';
+import { ToolRegistry } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
 
 import {
@@ -19,19 +19,8 @@ import {
   ADMIT_PATIENT_YAML,
   DISCHARGE_PATIENT_YAML,
   TRANSFER_WARD_YAML,
+  readManifest,
 } from './fixtures.js';
-
-// ---------------------------------------------------------------------------
-// Parse manifests (extract .manifest from ManifestValidationResult)
-// ---------------------------------------------------------------------------
-
-function mustParseManifest(yaml: string): ActionManifest {
-  const result = parseActionManifest(yaml);
-  if (!result.valid || !result.manifest) {
-    throw new Error(`Failed to parse manifest: ${result.errors.map(e => e.message).join(', ')}`);
-  }
-  return result.manifest;
-}
 
 // ---------------------------------------------------------------------------
 // Setup
@@ -41,9 +30,9 @@ let registry: ToolRegistry;
 
 beforeEach(() => {
   const manifests = new Map<string, ActionManifest>();
-  manifests.set('AdmitPatient', mustParseManifest(ADMIT_PATIENT_YAML));
-  manifests.set('DischargePatient', mustParseManifest(DISCHARGE_PATIENT_YAML));
-  manifests.set('TransferWard', mustParseManifest(TRANSFER_WARD_YAML));
+  manifests.set('AdmitPatient', readManifest(ADMIT_PATIENT_YAML));
+  manifests.set('DischargePatient', readManifest(DISCHARGE_PATIENT_YAML));
+  manifests.set('TransferWard', readManifest(TRANSFER_WARD_YAML));
 
   registry = new ToolRegistry({
     schema: NHS_SCHEMA,

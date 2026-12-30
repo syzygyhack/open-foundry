@@ -7,8 +7,6 @@
 # recorded as a grant and a no as a refusal. If it is left out, nothing is recorded:
 # nobody asked, and the patient is undecided.
 action: RegisterPatient
-version: 1
-reversible: false
 
 preconditions:
   - expr: "actor.hasRole('receptionist') || actor.hasRole('clinician') || actor.hasRole('nurse_in_charge')"
@@ -25,7 +23,7 @@ effects:
       given: "params.given"
       dateOfBirth: "params.dateOfBirth"
       nhsNumber: "params.nhsNumber"
-      status: "DISCHARGED"
+      status: "'DISCHARGED'"
       triageCategory: "params.triageCategory"
       presentingComplaint: "params.presentingComplaint"
 
@@ -46,11 +44,9 @@ effects:
 sideEffects:
   - name: emitRegistrationEvent
     type: event
+    object: "patient"
     config:
       type: "nhs.acute.patient.registered"
       data:
         patientId: "patient.id"
         triageCategory: "params.triageCategory"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

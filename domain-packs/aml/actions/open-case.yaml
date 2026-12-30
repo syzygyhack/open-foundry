@@ -1,7 +1,5 @@
 # actions/open-case.yaml
 action: OpenCase
-version: 1
-reversible: false
 
 preconditions:
   - expr: "actor.hasRole('compliance_analyst') || actor.hasRole('compliance_officer')"
@@ -12,7 +10,7 @@ effects:
     objectType: "Case"
     properties:
       caseNumber: "params.caseNumber"
-      status: "OPEN"
+      status: "'OPEN'"
       priority: "params.priority"
       assignedAnalyst: "params.assignedAnalyst"
       summary: "params.summary"
@@ -21,12 +19,10 @@ effects:
 sideEffects:
   - name: emitCaseOpenedEvent
     type: event
+    object: "case"
     config:
       type: "aml.case.opened"
       data:
         caseNumber: "params.caseNumber"
         priority: "params.priority"
         assignedAnalyst: "params.assignedAnalyst"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

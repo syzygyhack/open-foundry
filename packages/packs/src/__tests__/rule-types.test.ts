@@ -43,6 +43,7 @@ type Act @actionType {
   day: Date @param
   time: DateTime @param
   days: [Date!] @param
+  place: GeoPoint @param
   times: [DateTime!] @param
   yes: Boolean @param
   count: Int @param
@@ -74,7 +75,7 @@ const ALLOWED = [
   "patient.site != 'https://example.org'", 'patient.age > 3', 'patient.age * 2 + 1 <= params.count', 'patient.weight >= 1.5', 'patient.age == patient.weight', 'double(patient.age) / 2.0 > 1.0', 'patient.weight * double(patient.age) > 10.5', 'patient.weight * 2.0 > 10.0', 'patient.age % 2 == 1', '-patient.age < 0',
   "(has(patient.age) ? patient.age : 0) != 30", "(has(patient.weight) ? patient.weight : 0) < 30", "(has(patient.name) ? patient.name : '') != 'x'", "(has(patient.status) ? patient.status : 'GONE') == 'ACTIVE'",
   '(has(patient.kin) ? patient.kin : patient).id != actor.id', "string(patient.status) != params.text", 'params.tags + [params.text] != []', "others[size(others) - 1].name != ''", "timestamp(patient.seen) != timestamp(params.data.seen)", 'params.data.n + 1.0 > 0', 'int(params.data.n) + 1 > 0', 'params.data.n > 3', "params.data.seen + 'x' != ''",
-  "timestamp(now).getHours('Europe/London') >= 0", "timestamp(now).getHours('+01:00') >= 0", "timestamp(now) > timestamp(params.data.seen)", "int('3') == patient.age", "(params.yes ? params.data.s : '') != 'x'", '(params.yes ? params.data.n : 0) > 3', '(params.yes ? params.data.n : 0.0) + 1.0 > 0.0', '-(params.yes ? params.data.n : patient.weight) < 0', '(params.yes ? patient.alone : params.data.no)', 'params.days == [params.day]', 'timestamp(params.times[0]) == timestamp(params.time)',
+  "timestamp(now).getHours('Europe/London') >= 0", "timestamp(now).getHours('+01:00') >= 0", "timestamp(now) > timestamp(params.data.seen)", "int('3') == patient.age", "(params.yes ? params.data.s : '') != 'x'", '(params.yes ? params.data.n : 0) > 3', '(params.yes ? params.data.n : 0.0) + 1.0 > 0.0', '-(params.yes ? params.data.n : patient.weight) < 0', '(params.yes ? patient.alone : params.data.no)', 'params.days == [params.day]', 'timestamp(params.times[0]) == timestamp(params.time)', 'params.place != null', 'has(params.place)',
   "timestamp('2026-01-31T10:00:00.123456Z') == timestamp('2026-01-31T10:00:00.123Z')", "timestamp('2026-01-31T10:00:00.123456Z') == timestamp(params.data.exact)",
   'params.yes', '!params.yes || params.yes == true', 'params.yes != false', 'params.yes ? patient.alone : false',
   "actor.hasRole('admin')", "'admin' in actor.roles", "actor.type == 'user'", 'actor.id != params.text', "actor.roles.exists(r, r.startsWith('a'))",
@@ -176,6 +177,18 @@ describe('a rule', () => {
     ["(params.yes ? params.data.stay : patient.stay) == 'PT26H'", /write duration\(\) around both/],
     ['(params.yes ? params.data.n : 0) + 1.0 > 0', /do not go together/],
     ["(params.yes ? params.data.s : patient.status) != 'ACTVE'", /"ACTVE" is not a value of Status/],
+    ['params.place.lat > 0.0', /has no fields: it is a GeoPoint/],
+    ["params.place['lat'] > 0.0", /is a GeoPoint/],
+    ["([params.place] + params.data)[0]['lat'] > 0.0", /is a GeoPoint/],
+    ["(params.data + [patient])[0].ward != null", /are of different types, an object and JSON|are of different types, JSON and an object/],
+    ["([patient.status] + params.data)[0] != 'ACTVE'", /"ACTVE" is not a value of Status/],
+    ['params.place == params.place', /can only be compared with null/],
+    ['params.data != params.place', /can only be compared with null/],
+    ['params.place in [params.data]', /can only be compared with null/],
+    ["'lat' in params.place", /is not a list: it is a GeoPoint/],
+    ['size(params.place) > 0', /size cannot take params\.place, which is a GeoPoint/],
+    ['params.place < params.place', /cannot be more or less/],
+    ["params.place.exists(k, k == 'lat')", /only go through a list/],
     ['timestamp(now) in params.data.list', /write timestamp\(\) around it/],
     ['patient.seen != params.data.seen', /write timestamp\(\) around both/],
     ['params.data.n + 1 > 0', /numbers in JSON are Floats/],
@@ -213,7 +226,7 @@ describe('a rule', () => {
       site: 'https://example.org', age: 41, weight: 60, alone: true, data: { a: { b: { x: 1 } } }, kin: 'p2', doctor: 'd1',
     };
     const ward = { id: 'w1', name: 'A', lead: 'd1', parent: { id: 'w2', name: 'B', lead: null } };
-    const params = { text: 'x', kind: 'OTHER', status: 'GONE', tags: ['x'], day: new Date(2026, 0, 31), days: [new Date(2026, 0, 31)], time: '2026-01-31T11:00:00+01:00', times: [new Date('2026-01-31T10:00:00Z')], yes: true, count: 3, data: { list: [{ y: 'z' }], seen: '2026-01-31T10:00:00Z', exact: '2026-01-31T10:00:00.123999Z', n: 4, s: 'y', no: false } };
+    const params = { text: 'x', kind: 'OTHER', status: 'GONE', tags: ['x'], place: { lat: 51.5, lon: -0.1 }, day: new Date(2026, 0, 31), days: [new Date(2026, 0, 31)], time: '2026-01-31T11:00:00+01:00', times: [new Date('2026-01-31T10:00:00Z')], yes: true, count: 3, data: { list: [{ y: 'z' }], seen: '2026-01-31T10:00:00Z', exact: '2026-01-31T10:00:00.123999Z', n: 4, s: 'y', no: false } };
     const values = {
       ...params, patient: { ...patient, ward }, ward, others: [{ ...patient, ward: null }], params,
       actor: { id: 'u', type: 'user', roles: ['admin'] }, now: '2026-02-01T00:00:00.000Z',

@@ -71,13 +71,14 @@ describe('compiling packs', () => {
     ['an action without a manifest', { library: without(changed(LIBRARY, 'pack.yaml', 'actions:\n  - actions/lend.yaml\n', ''), 'actions/lend.yaml') }, `library/${odl}`, 20, /"Lend" has no manifest/],
     ['a manifest for no action', inLibrary('actions/lend.yaml', 'action: Lend', 'action: Lent'), 'library/actions/lend.yaml', 1, /no action type "Lent"/],
     ['two manifests for one action', { library: { ...changed(LIBRARY, 'pack.yaml', '  - actions/lend.yaml\n', '  - actions/lend.yaml\n  - actions/lend2.yaml\n'), 'actions/lend2.yaml': LIBRARY['actions/lend.yaml']! } }, 'library/actions/lend2.yaml', 1, /"Lend" has a manifest already/],
-    ['an effect on a link type that does not exist', inLibrary('actions/lend.yaml', 'linkType: BorrowedBy', 'linkType: LentTo'), 'library/actions/lend.yaml', 13, /LentTo/],
-    ['a rule that cannot be compiled', inLibrary('actions/lend.yaml', "book.status == 'IN'", 'book.status =='), 'library/actions/lend.yaml', 5, /Syntax error/i],
+    ['an effect on a link type that does not exist', inLibrary('actions/lend.yaml', 'linkType: BorrowedBy', 'linkType: LentTo'), 'library/actions/lend.yaml', 11, /LentTo/],
+    ['a rule that cannot be compiled', inLibrary('actions/lend.yaml', "book.status == 'IN'", 'book.status =='), 'library/actions/lend.yaml', 3, /Syntax error/i],
     ['a constraint that cannot be compiled', inLibrary(odl, 'size(this.title) > 0', 'size(this.title) >'), `library/${odl}`, 7, /Syntax error/i],
-    ['a rule about a field that does not exist', inLibrary('actions/lend.yaml', "book.status == 'IN'", "book.state == 'IN'"), 'library/actions/lend.yaml', 5, /^Lend, precondition 1: .*Book has no field "state"/],
-    ['a rule that can never hold', inLibrary('actions/lend.yaml', "book.status == 'IN'", "book.status == 'INN'"), 'library/actions/lend.yaml', 5, /"INN" is not a value of BookStatus/],
+    ['a rule about a field that does not exist', inLibrary('actions/lend.yaml', "book.status == 'IN'", "book.state == 'IN'"), 'library/actions/lend.yaml', 3, /^Lend, precondition 1: .*Book has no field "state"/],
+    ['a rule that can never hold', inLibrary('actions/lend.yaml', "book.status == 'IN'", "book.status == 'INN'"), 'library/actions/lend.yaml', 3, /"INN" is not a value of BookStatus/],
     ['a constraint that follows a link', inLibrary(odl, 'size(this.title) > 0', 'this.borrower == null'), `library/${odl}`, 7, /this\.borrower is a link/],
-    ['a condition that is no question', inLibrary('actions/lend.yaml', '    target: book\n', '    target: book\n    condition: book.title\n'), 'library/actions/lend.yaml', 10, /yes or no, and book\.title is a String/],
+    ['a value without its quotes', inLibrary('actions/lend.yaml', `status: "'OUT'"`, 'status: OUT'), 'library/actions/lend.yaml', 9, /^"OUT" is not a name here/],
+    ['a condition that is no question', inLibrary('actions/lend.yaml', '    target: book\n', '    target: book\n    condition: book.title\n'), 'library/actions/lend.yaml', 8, /yes or no, and book\.title is a String/],
     ['permission rules that cannot be read', inLibrary('permissions/library.fga', 'define can_lend: viewer', 'define can_lend: viewr'), 'library/permissions/library.fga', 9, /viewr/],
     ['permission rules for no type', inLibrary('permissions/library.fga', 'type member', 'type membre'), 'library/permissions/library.fga', 11, /no object type for "membre"/],
     ['permission rules for the type of another pack', { library: LIBRARY, branches: changed(BRANCHES, 'permissions/branches.fga', 'type branch\n', 'type book\n  relations\n    define viewer: [user]\ntype branch\n') }, 'branches/permissions/branches.fga', 6, /"book" belongs to the pack "library"/],
@@ -159,9 +160,9 @@ describe('compiling packs', () => {
       const alone: Files = {
         'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nschema:\n  - schema/a.odl\nactions:\n  - actions/buy.yaml\n',
         'schema/a.odl': 'type Buy @actionType {\n  title: String! @param\n}\n',
-        'actions/buy.yaml': 'action: Buy\nversion: 1\neffects:\n  - type: createObject\n    objectType: Book\n    properties: { title: title }\n',
+        'actions/buy.yaml': 'action: Buy\neffects:\n  - type: createObject\n    objectType: Book\n    properties: { title: title }\n',
       };
-      expect(only({ library: LIBRARY, branches: alone })).toMatch(/^branches\/actions\/buy\.yaml:5 "Book" belongs to the pack "library"/);
+      expect(only({ library: LIBRARY, branches: alone })).toMatch(/^branches\/actions\/buy\.yaml:4 "Book" belongs to the pack "library"/);
       const seeds = adding('seeds', 'seeds/a.yaml', 'objects:\n  - type: Book\n    fields: { title: Emma, status: IN }\n');
       expect(load(seeds).seeds).toHaveLength(2);
       const seedsOnly = { 'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nseeds:\n  - seeds/a.yaml\n', 'seeds/a.yaml': seeds.branches['seeds/a.yaml']! };

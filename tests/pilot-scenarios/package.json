@@ -20,7 +20,8 @@
     "@openfoundry/security": "workspace:*",
     "@openfoundry/spi": "workspace:*",
     "@openfoundry/storage-memory": "workspace:*",
-    "@openfoundry/sync": "workspace:*"
+    "@openfoundry/sync": "workspace:*",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "vitest": "^5.1.0"

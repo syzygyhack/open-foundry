@@ -5,6 +5,7 @@
  * security, consent, CEL evaluation, audit, and result types.
  */
 
+import type { SideEffect } from '../manifest.js';
 import type { AuditRecord, DataPurpose, StorageProvider, RequestContext } from '@openfoundry/spi';
 
 // ---------------------------------------------------------------------------
@@ -66,13 +67,19 @@ export interface PermissionResult {
 
 /** Executes side effects (webhooks, events) after effects commit. */
 export interface SideEffectHandler {
+  /** The values in `config` are worked out. Nothing else of the action is passed on. */
   execute(
     name: string,
-    type: string,
+    type: SideEffect['type'],
     config: Record<string, unknown>,
-    context: Record<string, unknown>,
-    retries?: number,
+    about: SideEffectSubject,
   ): Promise<SideEffectResult>;
+}
+
+/** The action that a side effect belongs to, and the object that it is about. */
+export interface SideEffectSubject {
+  action: string;
+  object: { type: string; id: string };
 }
 
 export interface SideEffectResult {

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import type { RequestContext } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { parseActionManifest } from '../../parser/index.js';
+import { readManifest } from './read-manifest.js';
 import { executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
@@ -19,8 +19,8 @@ type CloseAll @actionType { cases: [Case!]! @param }
 `);
 
 const manifest = (action: string, effects: string) =>
-  parseActionManifest(`action: ${action}\nversion: 1\nreversible: false\neffects:\n${effects}`).manifest!;
-const CLOSE = manifest('CloseCase', '  - type: updateObject\n    target: "case"\n    set:\n      status: "CLOSED"\n');
+  readManifest(`action: ${action}\neffects:\n${effects}`);
+const CLOSE = manifest('CloseCase', '  - type: updateObject\n    target: "case"\n    set:\n      status: "\'CLOSED\'"\n');
 
 const ctx: RequestContext = { tenantId: 't1', actorId: 'u1' };
 
@@ -45,6 +45,13 @@ describe('object parameters', () => {
     const c = await storage.createObject(ctx, 'Case', { status: 'OPEN' });
     expect((await run(CLOSE, { case: c._id })).errors).toEqual([]);
     expect((await storage.getObject(ctx, 'Case', c._id))!.status).toBe('CLOSED');
+  });
+
+  it('refuses a value that is neither in quotes nor a name', async () => {
+    const c = await storage.createObject(ctx, 'Case', { status: 'OPEN' });
+    const r = await run(manifest('CloseCase', '  - type: updateObject\n    target: case\n    set: { status: CLOSED }\n'), { case: c._id });
+    expect(r.errors[0]!.message).toContain('"CLOSED" is not a name here');
+    expect((await storage.getObject(ctx, 'Case', c._id))!.status).toBe('OPEN');
   });
 
   it('refuses an object given in place of an ID, which could redirect the write', async () => {

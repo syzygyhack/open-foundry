@@ -5,7 +5,7 @@
  */
 import { resolve } from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActionExecutor, parseActionManifest } from '@openfoundry/actions';
+import { ActionExecutor } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
 import {
   EngineEventEmitter, InMemoryEventBus, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager,
@@ -201,8 +201,9 @@ type Call @actionType { patients: [Patient!]! @param }
 type Edit @actionType { note: Note! @param  text: String! @param }
 type Paint @actionType { room: Room! @param  text: String! @param }
 `);
-  const manifest = (action: string, target: string, field: string, value: string) =>
-    [action, parseActionManifest(`action: ${action}\nversion: 1\nreversible: false\neffects:\n  - type: updateObject\n    target: "${target}"\n    set:\n      ${field}: "${value}"\n`).manifest!] as const;
+  const manifest = (action: string, target: string, field: string, value: string): [string, ActionManifest] => (
+    [action, { action, preconditions: [], effects: [{ type: 'updateObject', target, set: { [field]: value } }], sideEffects: [] }]
+  );
   const manifests = new Map<string, ActionManifest>([
     manifest('Merge', 'drop', 'name', "'merged'"), manifest('Edit', 'note', 'text', 'params.text'),
     manifest('Paint', 'room', 'name', 'params.text'),

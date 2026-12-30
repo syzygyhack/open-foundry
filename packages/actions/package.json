@@ -26,14 +26,14 @@
     "@openfoundry/engine": "workspace:*",
     "@openfoundry/observability": "workspace:*",
     "@openfoundry/odl": "workspace:*",
-    "@openfoundry/spi": "workspace:*",
-    "yaml": "^2.9.1"
+    "@openfoundry/spi": "workspace:*"
   },
   "devDependencies": {
     "@openfoundry/cel-evaluator": "workspace:*",
     "@openfoundry/storage-memory": "workspace:*",
     "@types/node": "^24.19.4",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.0",
+    "yaml": "^2.9.1"
   }
 }

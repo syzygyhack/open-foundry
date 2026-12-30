@@ -1069,7 +1069,6 @@ function generateAvailableToolsResolver(
       returnType,
       requiredPermissions: [`action:${action.name}`],
       dryRunSupported: false,
-      reversible: false,
       tags: [] as string[],
     };
   });

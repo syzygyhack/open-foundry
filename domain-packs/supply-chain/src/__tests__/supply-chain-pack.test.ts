@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseOdl, validateSchema } from '@openfoundry/odl';
-import { parseActionManifest } from '@openfoundry/actions';
+import type { ActionManifest } from '@openfoundry/actions';
 import { parse as parseYaml } from 'yaml';
 import type { ParsedSchema, FieldDirective } from '@openfoundry/odl';
 
@@ -29,6 +29,11 @@ function readOdl(filename: string): string {
 function readAction(filename: string): string {
   return readFileSync(resolve(PACK_ROOT, 'actions', filename), 'utf-8');
 }
+
+/** A manifest as the packs give it. Whether it is right is checked there. */
+const readManifest = (text: string): ActionManifest => (
+  { preconditions: [], effects: [], sideEffects: [], ...parseYaml(text) as Pick<ActionManifest, 'action'> }
+);
 
 function findDirective<K extends FieldDirective['kind']>(
   directives: FieldDirective[],
@@ -415,61 +420,42 @@ describe('Supply Chain Domain Pack — Individual ODL Files', () => {
 });
 
 describe('Supply Chain Domain Pack — Action Manifests', () => {
-  const actionFiles = ['create-order.yaml', 'ship-order.yaml', 'receive-shipment.yaml', 'cancel-order.yaml'];
-
-  for (const file of actionFiles) {
-    describe(file, () => {
-      it('parses without errors', () => {
-        const yaml = readAction(file);
-        const result = parseActionManifest(yaml);
-        expect(result.errors).toEqual([]);
-        expect(result.valid).toBe(true);
-        expect(result.manifest).toBeDefined();
-      });
-    });
-  }
-
   describe('create-order.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('create-order.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('create-order.yaml'));
+      const m = result;
       expect(m.action).toBe('CreateOrder');
-      expect(m.version).toBe(1);
-      expect(m.reversible).toBe(false);
       expect(m.preconditions).toHaveLength(3);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(1);
-      expect(m.rollback!.onSideEffectFailure).toBe('LOG_AND_CONTINUE');
     });
 
     it('effects have correct types', () => {
-      const result = parseActionManifest(readAction('create-order.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('create-order.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['createObject']);
     });
   });
 
   describe('ship-order.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('ship-order.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('ship-order.yaml'));
+      const m = result;
       expect(m.action).toBe('ShipOrder');
-      expect(m.version).toBe(1);
-      expect(m.reversible).toBe(false);
       expect(m.preconditions).toHaveLength(4);
       expect(m.effects).toHaveLength(2);
       expect(m.sideEffects).toHaveLength(1);
     });
 
     it('effects have correct types', () => {
-      const result = parseActionManifest(readAction('ship-order.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('ship-order.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['updateObject', 'createObject']);
     });
 
     it('creates Shipment object', () => {
-      const result = parseActionManifest(readAction('ship-order.yaml'));
-      const createObj = result.manifest!.effects.find(e => e.type === 'createObject');
+      const result = readManifest(readAction('ship-order.yaml'));
+      const createObj = result.effects.find(e => e.type === 'createObject');
       expect(createObj).toBeDefined();
       if (createObj?.type === 'createObject') {
         expect(createObj.objectType).toBe('Shipment');
@@ -479,46 +465,40 @@ describe('Supply Chain Domain Pack — Action Manifests', () => {
 
   describe('receive-shipment.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('receive-shipment.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('receive-shipment.yaml'));
+      const m = result;
       expect(m.action).toBe('ReceiveShipment');
-      expect(m.version).toBe(1);
-      expect(m.reversible).toBe(false);
       expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(3);
       expect(m.sideEffects).toHaveLength(2);
     });
 
     it('effects have correct types', () => {
-      const result = parseActionManifest(readAction('receive-shipment.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('receive-shipment.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['updateObject', 'updateObject', 'updateObject']);
     });
 
-    it('includes webhook side effect with retries', () => {
-      const result = parseActionManifest(readAction('receive-shipment.yaml'));
-      const webhook = result.manifest!.sideEffects.find(se => se.type === 'webhook');
+    it('includes webhook side effect', () => {
+      const result = readManifest(readAction('receive-shipment.yaml'));
+      const webhook = result.sideEffects.find(se => se.type === 'webhook');
       expect(webhook).toBeDefined();
-      expect(webhook!.retries).toBe(3);
     });
   });
 
   describe('cancel-order.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('cancel-order.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('cancel-order.yaml'));
+      const m = result;
       expect(m.action).toBe('CancelOrder');
-      expect(m.version).toBe(1);
-      expect(m.reversible).toBe(false);
       expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(1);
-      expect(m.rollback!.onSideEffectFailure).toBe('LOG_AND_CONTINUE');
     });
 
     it('effects have correct types', () => {
-      const result = parseActionManifest(readAction('cancel-order.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('cancel-order.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['updateObject']);
     });
   });

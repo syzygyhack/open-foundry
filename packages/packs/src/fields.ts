@@ -103,8 +103,19 @@ function wrongDefault(value: ValueNode, type: string): string | undefined {
   }
 }
 
+/** What is wrong with a constant of a manifest that goes into a field of this type, which is no enum. */
+export function wrongConstant(value: string | number | boolean, type: string): string | undefined {
+  if (type === 'JSON') return typeof value === 'string' ? 'is JSON, and cannot be a text by itself' : undefined;
+  if (type === 'GeoPoint') return 'is a GeoPoint, which cannot be written here';
+  if (type === 'Duration') return typeof value === 'string' && /^P(?=\d|T\d)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$/.test(value) ? undefined : 'must be a duration such as PT2H or P1DT12H';
+  if (typeof value === 'string') return wrongDefault({ kind: Kind.STRING, value }, type === 'ID' ? 'String' : type);
+  if (typeof value === 'boolean') return wrongDefault({ kind: Kind.BOOLEAN, value }, type === 'ID' ? 'String' : type);
+  return wrongDefault({ kind: Number.isInteger(value) ? Kind.INT : Kind.FLOAT, value: String(value) }, type === 'ID' ? 'String' : type);
+}
+
 /** Whether a number keeps the digits that were written, once it is one of 64 bits. */
-function isKept(text: string): boolean {
+export function isKept(text: string): boolean {
+  if (!Number.isFinite(Number(text))) return false;
   const digits = (number: string): string => number.replace(/e.*/i, '').replace(/\D/g, '').replace(/^0+|0+$/g, '');
   return digits(String(Number(text))) === digits(text);
 }

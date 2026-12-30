@@ -5,38 +5,6 @@
  * action effects have been committed.
  */
 
-import type { RollbackPolicy } from '../parser/types.js';
-
-// ---------------------------------------------------------------------------
-// Webhook configuration
-// ---------------------------------------------------------------------------
-
-export interface WebhookConfig {
-  /** Target URL for the HTTP POST. */
-  url: string;
-  /** Optional custom headers. */
-  headers?: Record<string, string>;
-  /** Request body (JSON-serializable). */
-  body?: unknown;
-  /** Request timeout in milliseconds. Default: 10000. */
-  timeoutMs?: number;
-}
-
-// ---------------------------------------------------------------------------
-// CloudEvent configuration
-// ---------------------------------------------------------------------------
-
-export interface CloudEventConfig {
-  /** Event type (e.g. "nhs.patient.admitted"). */
-  type: string;
-  /** Event source URI. */
-  source: string;
-  /** Event subject (optional). */
-  subject?: string;
-  /** Event data payload. */
-  data?: unknown;
-}
-
 // ---------------------------------------------------------------------------
 // Event bus abstraction
 // ---------------------------------------------------------------------------
@@ -78,18 +46,6 @@ export interface HttpRequestOptions {
 }
 
 // ---------------------------------------------------------------------------
-// Side-effect execution result
-// ---------------------------------------------------------------------------
-
-export interface SideEffectExecutionResult {
-  name: string;
-  type: string;
-  success: boolean;
-  attempts: number;
-  error?: string;
-}
-
-// ---------------------------------------------------------------------------
 // Executor configuration
 // ---------------------------------------------------------------------------
 
@@ -98,6 +54,6 @@ export interface SideEffectExecutorConfig {
   httpClient: HttpClient;
   /** Event bus for CloudEvent emission. */
   eventBus?: EventBus;
-  /** Default rollback policy if not specified on the manifest. */
-  defaultPolicy?: RollbackPolicy;
+  /** Where `${NAME}` in a webhook is looked up. The environment, unless it is given. */
+  settings?: Readonly<Record<string, string | undefined>>;
 }

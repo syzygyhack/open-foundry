@@ -5,7 +5,7 @@
 import { afterAll } from 'vitest';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import type { ParsedSchema } from '@openfoundry/odl';
-import type { ActionManifest } from '../../parser/index.js';
+import type { ActionManifest } from '../../manifest.js';
 import { ActionExecutor } from '../action-executor.js';
 import { packRules } from '../rules.js';
 import type { ActionExecutorConfig } from '../types.js';

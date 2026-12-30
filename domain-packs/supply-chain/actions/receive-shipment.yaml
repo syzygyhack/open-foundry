@@ -1,7 +1,5 @@
 # actions/receive-shipment.yaml
 action: ReceiveShipment
-version: 1
-reversible: false
 
 preconditions:
   - expr: "shipment.status == 'IN_TRANSIT' || shipment.status == 'DELAYED'"
@@ -13,14 +11,14 @@ effects:
   - type: updateObject
     target: "shipment"
     set:
-      status: "DELIVERED"
+      status: "'DELIVERED'"
       actualArrival: "now"
 
   # Mark the purchase order as delivered
   - type: updateObject
     target: "order"
     set:
-      status: "DELIVERED"
+      status: "'DELIVERED'"
 
   # Update inventory at the destination facility
   - type: updateObject
@@ -34,6 +32,7 @@ effects:
 sideEffects:
   - name: emitShipmentReceivedEvent
     type: event
+    object: "shipment"
     config:
       type: "supply.chain.shipment.received"
       data:
@@ -44,15 +43,11 @@ sideEffects:
 
   - name: notifyStockLevelChange
     type: webhook
+    object: "shipment"
     config:
       url: "${INVENTORY_WEBHOOK_URL}"
-      method: POST
       body:
         productSku: "product.sku"
         facility: "destination.code"
         newQuantity: "params.receivedQuantity"
         stockLevel: "params.stockLevel"
-    retries: 3
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

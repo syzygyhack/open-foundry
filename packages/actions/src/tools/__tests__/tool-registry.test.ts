@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import type { ParsedSchema } from '@openfoundry/odl';
-import type { ActionManifest } from '../../parser/types.js';
+import type { ActionManifest } from '../../manifest.js';
 import { ToolRegistry } from '../tool-registry.js';
 import type { AgentContext, PolicyGuard, PolicyGuardResult } from '../types.js';
 
@@ -104,8 +104,6 @@ const NHS_SCHEMA: ParsedSchema = {
 
 const ADMIT_MANIFEST: ActionManifest = {
   action: 'AdmitPatient',
-  version: 1,
-  reversible: false,
   preconditions: [
     { expr: "patient.status != 'ACTIVE'", error: 'Patient already admitted' },
   ],
@@ -115,8 +113,6 @@ const ADMIT_MANIFEST: ActionManifest = {
 
 const DISCHARGE_MANIFEST: ActionManifest = {
   action: 'DischargePatient',
-  version: 1,
-  reversible: true,
   preconditions: [],
   effects: [],
   sideEffects: [],
@@ -124,8 +120,6 @@ const DISCHARGE_MANIFEST: ActionManifest = {
 
 const TRANSFER_MANIFEST: ActionManifest = {
   action: 'TransferWard',
-  version: 1,
-  reversible: false,
   preconditions: [],
   effects: [],
   sideEffects: [],
@@ -183,15 +177,6 @@ describe('ToolRegistry', () => {
       for (const tool of tools) {
         expect(tool.dryRunSupported).toBe(true);
       }
-    });
-
-    it('reflects reversible from manifest', () => {
-      const tools = registry.availableTools();
-      const admit = tools.find((t) => t.name === 'AdmitPatient')!;
-      const discharge = tools.find((t) => t.name === 'DischargePatient')!;
-
-      expect(admit.reversible).toBe(false);
-      expect(discharge.reversible).toBe(true);
     });
 
     it('includes required permissions', () => {

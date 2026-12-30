@@ -22,7 +22,7 @@ import type {
 } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
 
-import { parseActionManifest } from '../../parser/index.js';
+import { readManifest } from './read-manifest.js';
 import { logger, readLinkPages } from '../action-executor.js';
 import { executorWith } from './with-rules.js';
 import type {
@@ -205,8 +205,6 @@ const SPI_SCHEMA: OntologySchema = {
 
 const ADMIT_PATIENT_YAML = `
 action: AdmitPatient
-version: 1
-reversible: false
 
 preconditions:
   - expr: "patient.status != 'ACTIVE' || patient.currentWard == null"
@@ -218,7 +216,7 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "ACTIVE"
+      status: "'ACTIVE'"
 
   - type: createLink
     linkType: "AdmittedTo"
@@ -240,7 +238,7 @@ effects:
     target: "bed"
     condition: "bed != null"
     set:
-      status: "OCCUPIED"
+      status: "'OCCUPIED'"
 
   - type: createLink
     linkType: "OccupiesBed"
@@ -253,20 +251,17 @@ effects:
 sideEffects:
   - name: emitAdmissionEvent
     type: event
+    object: patient
     config:
       type: "nhs.acute.patient.admitted"
       data:
         patientId: "patient.id"
         status: "'admitted'"
 
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
 `;
 
 const DISCHARGE_PATIENT_YAML = `
 action: DischargePatient
-version: 1
-reversible: false
 
 preconditions:
   - expr: "patient.status == 'ACTIVE'"
@@ -276,27 +271,24 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "DISCHARGED"
+      status: "'DISCHARGED'"
 
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 
   - type: deleteLink
     linkType: "OccupiesBed"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: deleteLink
     linkType: "UnderCareOf"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: createObject
@@ -310,17 +302,14 @@ effects:
 sideEffects:
   - name: emitDischargeEvent
     type: event
+    object: patient
     config:
       type: "nhs.acute.patient.discharged"
 
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
 `;
 
 const TRANSFER_WARD_YAML = `
 action: TransferWard
-version: 1
-reversible: false
 
 preconditions:
   - expr: "patient.status == 'ACTIVE'"
@@ -331,14 +320,12 @@ effects:
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 
   - type: deleteLink
     linkType: "OccupiesBed"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: createLink
@@ -353,7 +340,7 @@ effects:
     target: "toBed"
     condition: "toBed != null"
     set:
-      status: "OCCUPIED"
+      status: "'OCCUPIED'"
 
   - type: createLink
     linkType: "OccupiesBed"
@@ -366,74 +353,15 @@ effects:
 sideEffects:
   - name: emitTransferEvent
     type: event
+    object: patient
     config:
       type: "nhs.acute.patient.transferred"
 
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
-`;
-
-// AdmitPatient variant with a ROLLBACK_ALL compensation policy. A single
-// object-update effect keeps the compensation assertion unambiguous: when the
-// downstream side effect fails, the committed status change must be reverted.
-const ADMIT_PATIENT_ROLLBACK_YAML = `
-action: AdmitPatient
-version: 1
-reversible: false
-
-effects:
-  - type: updateObject
-    target: "patient"
-    set:
-      status: "ACTIVE"
-
-sideEffects:
-  - name: emitAdmissionEvent
-    type: event
-    config:
-      type: "nhs.acute.patient.admitted"
-
-rollback:
-  onSideEffectFailure: ROLLBACK_ALL
-`;
-
-// AdmitPatient variant that both updates the patient AND creates a link, under
-// ROLLBACK_ALL. Exercises compensation of a CREATED link (must be removed via
-// deleteLink, not mis-routed to deleteObject).
-const ADMIT_PATIENT_ROLLBACK_LINK_YAML = `
-action: AdmitPatient
-version: 1
-reversible: false
-
-effects:
-  - type: updateObject
-    target: "patient"
-    set:
-      status: "ACTIVE"
-
-  - type: createLink
-    linkType: "AdmittedTo"
-    from: "patient"
-    to: "ward"
-    properties:
-      admissionDate: "now"
-      reason: "params.reason"
-
-sideEffects:
-  - name: emitAdmissionEvent
-    type: event
-    config:
-      type: "nhs.acute.patient.admitted"
-
-rollback:
-  onSideEffectFailure: ROLLBACK_ALL
 `;
 
 // Records what the caller said, and nothing if nobody asked.
 const RECORD_CONSENT_YAML = `
 action: RecordConsentProbe
-version: 1
-reversible: false
 
 effects:
   - type: recordConsent
@@ -608,11 +536,11 @@ describe('ActionExecutor', () => {
 
   describe('AdmitPatient', () => {
     it('admits a patient with bed assignment', async () => {
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
       expect(manifest).toBeDefined();
 
       const result = await executor.execute(
-        manifest!,
+        manifest,
         {
           patient: patient._id,
           ward: ward._id,
@@ -658,10 +586,10 @@ describe('ActionExecutor', () => {
     });
 
     it('admits a patient without bed (bed param is null)', async () => {
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
 
       const result = await executor.execute(
-        manifest!,
+        manifest,
         {
           patient: patient._id,
           ward: ward._id,
@@ -699,9 +627,9 @@ describe('ActionExecutor', () => {
   describe('DischargePatient', () => {
     it('discharges an admitted patient', async () => {
       // First admit the patient
-      const { manifest: admitManifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const admitManifest = readManifest(ADMIT_PATIENT_YAML);
       await executor.execute(
-        admitManifest!,
+        admitManifest,
         {
           patient: patient._id,
           ward: ward._id,
@@ -715,11 +643,11 @@ describe('ActionExecutor', () => {
       );
 
       // Now discharge
-      const { manifest: dischargeManifest } = parseActionManifest(DISCHARGE_PATIENT_YAML);
+      const dischargeManifest = readManifest(DISCHARGE_PATIENT_YAML);
       expect(dischargeManifest).toBeDefined();
 
       const result = await executor.execute(
-        dischargeManifest!,
+        dischargeManifest,
         {
           patient: patient._id,
           destination: 'HOME',
@@ -765,9 +693,9 @@ describe('ActionExecutor', () => {
   describe('TransferWard', () => {
     it('transfers a patient from one ward to another', async () => {
       // First admit to Ward A with bed
-      const { manifest: admitManifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const admitManifest = readManifest(ADMIT_PATIENT_YAML);
       await executor.execute(
-        admitManifest!,
+        admitManifest,
         {
           patient: patient._id,
           ward: ward._id,
@@ -781,11 +709,11 @@ describe('ActionExecutor', () => {
       );
 
       // Transfer to Ward B with bed2
-      const { manifest: transferManifest } = parseActionManifest(TRANSFER_WARD_YAML);
+      const transferManifest = readManifest(TRANSFER_WARD_YAML);
       expect(transferManifest).toBeDefined();
 
       const result = await executor.execute(
-        transferManifest!,
+        transferManifest,
         {
           patient: patient._id,
           toWard: ward2._id,
@@ -820,9 +748,9 @@ describe('ActionExecutor', () => {
 
     it('transfers a patient without assigning a new bed', async () => {
       // Admit without bed
-      const { manifest: admitManifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const admitManifest = readManifest(ADMIT_PATIENT_YAML);
       await executor.execute(
-        admitManifest!,
+        admitManifest,
         {
           patient: patient._id,
           ward: ward._id,
@@ -835,10 +763,10 @@ describe('ActionExecutor', () => {
         NHS_SCHEMA,
       );
 
-      const { manifest: transferManifest } = parseActionManifest(TRANSFER_WARD_YAML);
+      const transferManifest = readManifest(TRANSFER_WARD_YAML);
 
       const result = await executor.execute(
-        transferManifest!,
+        transferManifest,
         {
           patient: patient._id,
           toWard: ward2._id,
@@ -870,9 +798,9 @@ describe('ActionExecutor', () => {
   describe('precondition failures', () => {
     it('rejects admission when patient is already active', async () => {
       // First, admit the patient
-      const { manifest: admitManifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const admitManifest = readManifest(ADMIT_PATIENT_YAML);
       await executor.execute(
-        admitManifest!,
+        admitManifest,
         {
           patient: patient._id,
           ward: ward._id,
@@ -894,7 +822,7 @@ describe('ActionExecutor', () => {
       await storage.updateObject(REQ_CTX, 'Patient', patient._id, { currentWard: ward._id });
 
       const result = await executor.execute(
-        admitManifest!,
+        admitManifest,
         {
           patient: patient._id,
           ward: ward2._id,
@@ -915,10 +843,10 @@ describe('ActionExecutor', () => {
 
     it('rejects discharge when patient is not active', async () => {
       // Patient starts with status 'WAITING', not 'ACTIVE'
-      const { manifest: dischargeManifest } = parseActionManifest(DISCHARGE_PATIENT_YAML);
+      const dischargeManifest = readManifest(DISCHARGE_PATIENT_YAML);
 
       const result = await executor.execute(
-        dischargeManifest!,
+        dischargeManifest,
         {
           patient: patient._id,
           destination: 'HOME',
@@ -948,10 +876,10 @@ describe('ActionExecutor', () => {
         auditWriter,
       });
 
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
 
       const result = await denyExecutor.execute(
-        manifest!,
+        manifest,
         {
           patient: patient._id,
           ward: ward._id,
@@ -981,22 +909,20 @@ describe('ActionExecutor', () => {
       // hits a condition that cannot be evaluated (causing rollback)
       const failYaml = `
 action: AdmitPatient
-version: 1
-reversible: false
 
 effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "ACTIVE"
+      status: "'ACTIVE'"
 
   - type: updateObject
     target: "patient"
     condition: "patient.missing != null"
     set:
-      status: "FAILED"
+      status: "'FAILED'"
 `;
-      const { manifest } = parseActionManifest(failYaml);
+      const manifest = readManifest(failYaml);
 
       const failExecutor = executorWith({
         storage,
@@ -1010,7 +936,7 @@ effects:
 
       // Provide all required params for AdmitPatient
       const result = await failExecutor.execute(
-        manifest!,
+        manifest,
         {
           patient: patient._id,
           ward: ward._id,
@@ -1040,15 +966,13 @@ effects:
     const seen: Array<[string, Values]> = [];
     beforeEach(() => { seen.length = 0; });
     const run = async (schema: ParsedSchema, condition?: string, evaluate?: () => Promise<boolean>) => {
-      const { manifest } = parseActionManifest(`
+      const manifest = readManifest(`
 action: AdmitPatient
-version: 1
-reversible: false
 effects:
   - type: updateObject
     target: "patient"
 ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
-      status: "ACTIVE"
+      status: "'ACTIVE'"
 `);
       const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter }, (rules) => ({
         evaluate: async (id, values, question) => {
@@ -1056,7 +980,7 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
           return evaluate ? evaluate() : rules.evaluate(id, values, question);
         },
       })).execute(
-        manifest!, { patient: patient._id, ward: ward._id, consultant: consultant._id }, ACTOR, ACTION_CTX, schema,
+        manifest, { patient: patient._id, ward: ward._id, consultant: consultant._id }, ACTOR, ACTION_CTX, schema,
       );
       return { result, status: (await storage.getObject(REQ_CTX, 'Patient', patient._id))!.status };
     };
@@ -1171,14 +1095,14 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
 
   describe('what a failure tells the client', () => {
     const failWith = async (err: Error) => {
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
       vi.spyOn(storage, 'beginTransaction').mockImplementation(async () => {
         const txn = await MemoryStorageProvider.prototype.beginTransaction.call(storage, REQ_CTX);
         txn.updateObject = async () => { throw err; };
         return txn;
       });
       const result = await executor.execute(
-        manifest!, { patient: patient._id, ward: ward._id, consultant: consultant._id }, ACTOR, ACTION_CTX, NHS_SCHEMA,
+        manifest, { patient: patient._id, ward: ward._id, consultant: consultant._id }, ACTOR, ACTION_CTX, NHS_SCHEMA,
       );
       expect(result.success).toBe(false);
       return result.errors[0]!;
@@ -1234,11 +1158,19 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
   });
 
   describe('deleteLink filter resolution', () => {
+    it.each([[true, 0], [false, 1]])('leaves the links if the condition is not met: %s', async (yes, left) => {
+      await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
+      const schema = { ...NHS_SCHEMA, actionTypes: parseOdl('type End @actionType { patient: Patient! @param  yes: Boolean! @param }').actionTypes };
+      const manifest = readManifest('action: End\neffects:\n  - { type: deleteLink, linkType: AdmittedTo, filter: { from: patient }, condition: params.yes }\n');
+      expect((await executor.execute(manifest, { patient: patient._id, yes }, ACTOR, ACTION_CTX, schema)).errors).toEqual([]);
+      expect((await storage.getLinks(REQ_CTX, patient._id, 'AdmittedTo', 'outbound')).items).toHaveLength(left);
+    });
+
     it('expect: ONE succeeds when exactly one link matches', async () => {
       // Admit patient (creates one AdmittedTo link)
-      const { manifest: admitManifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const admitManifest = readManifest(ADMIT_PATIENT_YAML);
       await executor.execute(
-        admitManifest!,
+        admitManifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
         ACTOR,
         ACTION_CTX,
@@ -1248,18 +1180,16 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
       // Create a manifest that deletes with expect: ONE
       const deleteOneYaml = `
 action: DischargePatient
-version: 1
 effects:
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 `;
-      const { manifest } = parseActionManifest(deleteOneYaml);
+      const manifest = readManifest(deleteOneYaml);
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id },
         ACTOR,
         ACTION_CTX,
@@ -1275,18 +1205,16 @@ effects:
       // Patient has no AdmittedTo links
       const deleteOneYaml = `
 action: DischargePatient
-version: 1
 effects:
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 `;
-      const { manifest } = parseActionManifest(deleteOneYaml);
+      const manifest = readManifest(deleteOneYaml);
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id },
         ACTOR,
         ACTION_CTX,
@@ -1340,19 +1268,17 @@ effects:
 
       const yaml = `
 action: TransferWard
-version: 1
 effects:
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
       to: "toWard"
-      active: true
     expect: ONE
 `;
-      const { manifest } = parseActionManifest(yaml);
+      const manifest = readManifest(yaml);
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, toWard: ward._id },
         ACTOR,
         ACTION_CTX,
@@ -1370,17 +1296,15 @@ effects:
       await seedLinks(1001);
       const yaml = `
 action: DischargePatient
-version: 1
 effects:
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 `;
-      const { manifest } = parseActionManifest(yaml);
-      const result = await executor.execute(manifest!, { patient: patient._id }, ACTOR, ACTION_CTX, NHS_SCHEMA);
+      const manifest = readManifest(yaml);
+      const result = await executor.execute(manifest, { patient: patient._id }, ACTOR, ACTION_CTX, NHS_SCHEMA);
 
       expect(result.success).toBe(true);
       const left = await storage.getLinks(REQ_CTX, patient._id, 'AdmittedTo', 'outbound');
@@ -1406,19 +1330,17 @@ effects:
 
       const yaml = `
 action: TransferWard
-version: 1
 effects:
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
       to: "toWard"
-      active: true
     expect: ONE
 `;
-      const { manifest } = parseActionManifest(yaml);
+      const manifest = readManifest(yaml);
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, toWard: ward._id },
         ACTOR,
         ACTION_CTX,
@@ -1445,19 +1367,17 @@ effects:
 
       const yaml = `
 action: TransferWard
-version: 1
 effects:
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
       to: "toWard"
-      active: true
     expect: ONE
 `;
-      const { manifest } = parseActionManifest(yaml);
+      const manifest = readManifest(yaml);
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, toWard: ward._id },
         ACTOR,
         ACTION_CTX,
@@ -1473,18 +1393,16 @@ effects:
       // Patient has no OccupiesBed links
       const deleteAllYaml = `
 action: DischargePatient
-version: 1
 effects:
   - type: deleteLink
     linkType: "OccupiesBed"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 `;
-      const { manifest } = parseActionManifest(deleteAllYaml);
+      const manifest = readManifest(deleteAllYaml);
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id },
         ACTOR,
         ACTION_CTX,
@@ -1501,10 +1419,10 @@ effects:
 
   describe('audit records', () => {
     it('writes audit record on successful action', async () => {
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
 
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Audit test' },
         ACTOR,
         ACTION_CTX,
@@ -1532,9 +1450,9 @@ effects:
         auditWriter,
       });
 
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
       const result = await denyExecutor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
         ACTOR,
         ACTION_CTX,
@@ -1573,9 +1491,9 @@ effects:
         consentSubjectId: patient._id,
       };
 
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
       const result = await consentExecutor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
         ACTOR, ctxWithConsent, NHS_SCHEMA,
       );
@@ -1598,10 +1516,10 @@ effects:
 
   describe('side effects', () => {
     it('executes side effects after successful action', async () => {
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
 
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
         ACTOR,
         ACTION_CTX,
@@ -1615,10 +1533,10 @@ effects:
     });
 
     it('interpolates event data against the action context (resolved IDs, not literal expressions)', async () => {
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
 
       await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
         ACTOR,
         ACTION_CTX,
@@ -1634,119 +1552,24 @@ effects:
     });
   });
 
-  // -------------------------------------------------------------------------
-  // ROLLBACK_ALL compensation (CQ-24)
-  // -------------------------------------------------------------------------
-
-  describe('ROLLBACK_ALL compensation', () => {
-    it('reverts committed object effects when a side effect fails', async () => {
-      // The patient starts WAITING; the action commits status=ACTIVE, then the
-      // downstream side effect fails. With onSideEffectFailure: ROLLBACK_ALL the
-      // executor must run a compensating transaction that restores the prior
-      // status — otherwise the store is left in a half-applied state.
-      const failingSideEffectHandler: SideEffectHandler = {
-        async execute() {
-          return { success: false, error: 'downstream broker unavailable' };
-        },
-      };
-      const rollbackExecutor = executorWith({
-        storage,
-        security: createAllowAllSecurity(),
-        auditWriter,
-        sideEffectHandler: failingSideEffectHandler,
+  describe('a side effect that fails', () => {
+    it.each([
+      ['cannot be sent', 'patient'],
+      ['is about an object that the action does not have', 'nobody'],
+    ])('does not undo the action if it %s', async (_name, object) => {
+      const { calls } = sideEffectHandler;
+      const failing = executorWith({
+        storage, security: createAllowAllSecurity(), auditWriter,
+        sideEffectHandler: { execute: async (...args) => { await sideEffectHandler.execute(...args); return { success: false, error: 'no broker' }; } },
       });
-
-      // Precondition: the fixture patient is WAITING.
-      const before = await storage.getObject(REQ_CTX, 'Patient', patient._id);
-      expect(before?.['status']).toBe('WAITING');
-
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_ROLLBACK_YAML);
-      const result = await rollbackExecutor.execute(
-        manifest!,
-        { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
-        ACTOR,
-        ACTION_CTX,
-        NHS_SCHEMA,
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
+      const result = await failing.execute(
+        { ...manifest, sideEffects: manifest.sideEffects.map((effect) => ({ ...effect, object })) },
+        { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' }, ACTOR, ACTION_CTX, NHS_SCHEMA,
       );
-
-      expect(result.success).toBe(false);
-      expect(result.errors?.[0]?.code).toBe('SIDE_EFFECT_FAILURE');
-      expect(result.errors?.[0]?.message).toContain('Compensating transaction');
-      // The reason is logged, not returned: it can name internal hosts.
-      expect(result.errors?.[0]?.message).not.toContain('downstream');
-
-      // The committed status change was reverted by the compensating transaction.
-      const after = await storage.getObject(REQ_CTX, 'Patient', patient._id);
-      expect(after?.['status']).toBe('WAITING');
-    });
-
-    it('removes a created link during compensation (deleteLink, not deleteObject)', async () => {
-      // Regression: the compensation loop discriminated links from objects via
-      // beforeStates.has('link:<type>:<id>'), which is only populated for DELETED
-      // links — so a CREATED link was mis-routed through the object branch
-      // (deleteObject) and left dangling. It must be removed via deleteLink.
-      const failingSideEffectHandler: SideEffectHandler = {
-        async execute() {
-          return { success: false, error: 'downstream broker unavailable' };
-        },
-      };
-      const rollbackExecutor = executorWith({
-        storage,
-        security: createAllowAllSecurity(),
-        auditWriter,
-        sideEffectHandler: failingSideEffectHandler,
-      });
-
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_ROLLBACK_LINK_YAML);
-      const result = await rollbackExecutor.execute(
-        manifest!,
-        { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
-        ACTOR,
-        ACTION_CTX,
-        NHS_SCHEMA,
-      );
-
-      expect(result.success).toBe(false);
-      expect(result.errors?.[0]?.code).toBe('SIDE_EFFECT_FAILURE');
-
-      // Object effect reverted...
-      const after = await storage.getObject(REQ_CTX, 'Patient', patient._id);
-      expect(after?.['status']).toBe('WAITING');
-      // ...and the created AdmittedTo link was removed (not left dangling).
-      const admittedLinks = await storage.getLinks(REQ_CTX, patient._id, 'AdmittedTo', 'outbound');
-      expect(admittedLinks.items).toHaveLength(0);
-    });
-
-    it('does NOT compensate under the default LOG_AND_CONTINUE policy', async () => {
-      // Contrast: the stock AdmitPatient manifest uses LOG_AND_CONTINUE, so a
-      // failed side effect must NOT roll back the committed admission — it logs
-      // and the action still reports failure-free effects.
-      const failingSideEffectHandler: SideEffectHandler = {
-        async execute() {
-          return { success: false, error: 'downstream broker unavailable' };
-        },
-      };
-      const logExecutor = executorWith({
-        storage,
-        security: createAllowAllSecurity(),
-        auditWriter,
-        sideEffectHandler: failingSideEffectHandler,
-      });
-
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
-      const result = await logExecutor.execute(
-        manifest!,
-        { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
-        ACTOR,
-        ACTION_CTX,
-        NHS_SCHEMA,
-      );
-
-      // LOG_AND_CONTINUE: the action succeeds despite the side-effect failure,
-      // and the committed status change is retained (no compensation).
       expect(result.success).toBe(true);
-      const after = await storage.getObject(REQ_CTX, 'Patient', patient._id);
-      expect(after?.['status']).toBe('ACTIVE');
+      expect((await storage.getObject(REQ_CTX, 'Patient', patient._id))?.['status']).toBe('ACTIVE');
+      expect(calls).toHaveLength(object === 'patient' ? 1 : 0);
     });
   });
 
@@ -1760,6 +1583,9 @@ effects:
       ['patient.ward.name', { linked: false }, undefined],
       ['params.note', {}, undefined],
       ["'Signed form'", {}, 'Signed form'],
+      ['params.data.form', {}, 'v2'],
+      ['params.data.constructor', {}, undefined],
+      ['params.data', {}, 'refused'],
     ])('takes evidence from %s, with %j', async (evidence, { linked }: { linked?: boolean }, expected) => {
       const recorded: unknown[] = [];
       const consentManager = {
@@ -1771,11 +1597,16 @@ effects:
       const schema = {
         ...NHS_SCHEMA,
         objectTypes: NHS_SCHEMA.objectTypes.map((o) => (o.name === 'Patient' ? { ...o, fields: [...o.fields, objectTypes[0]!.fields[1]!] } : o)),
-        actionTypes: parseOdl('type Probe @actionType { patient: Patient! @param  note: String @param }').actionTypes,
+        actionTypes: parseOdl('type Probe @actionType { patient: Patient! @param  note: String @param  data: JSON @param }').actionTypes,
       };
-      const yaml = `action: Probe\nversion: 1\neffects:\n  - {type: recordConsent, subject: patient, purpose: DIRECT_CARE, decision: GRANT, evidence: "${evidence}"}\n`;
+      const yaml = `action: Probe\neffects:\n  - {type: recordConsent, subject: patient, purpose: DIRECT_CARE, decision: GRANT, evidence: "${evidence}"}\n`;
       const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager })
-        .execute(parseActionManifest(yaml).manifest!, { patient: patient._id }, ACTOR, ACTION_CTX, schema);
+        .execute(readManifest(yaml), { patient: patient._id, data: { form: 'v2' } }, ACTOR, ACTION_CTX, schema);
+      if (expected === 'refused') {
+        expect(result.errors).toMatchObject([{ message: expect.stringContaining('evidence') }]);
+        expect(recorded).toEqual([]);
+        return;
+      }
       expect(result.errors).toEqual([]);
       expect(recorded).toEqual([expected === 'Ward A' ? ward['name'] : expected]);
     });
@@ -1792,7 +1623,7 @@ effects:
         recordConsent: async (...args: unknown[]) => { recorded.push(args.slice(0, 4)); },
       } as unknown as import('@openfoundry/spi').ConsentManager;
       const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager })
-        .execute(parseActionManifest(RECORD_CONSENT_YAML).manifest!, { patient: patient._id, ...params }, ACTOR, ACTION_CTX, {
+        .execute(readManifest(RECORD_CONSENT_YAML), { patient: patient._id, ...params }, ACTOR, ACTION_CTX, {
           ...NHS_SCHEMA,
           actionTypes: parseOdl('type RecordConsentProbe @actionType { patient: Patient! @param  consent: Boolean @param }').actionTypes,
         });
@@ -1818,9 +1649,9 @@ effects:
         security: createDenySecurity('No access'),
       }, () => ({ evaluate: async () => { preconditionEvaluated = true; return true; } }));
 
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
       const result = await denyExecutor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Test' },
         ACTOR,
         ACTION_CTX,
@@ -1839,10 +1670,10 @@ effects:
 
   describe('parameter validation', () => {
     it('rejects missing required parameters', async () => {
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
 
       const result = await executor.execute(
-        manifest!,
+        manifest,
         {
           // missing: patient, ward, consultant (all required)
         },
@@ -1863,10 +1694,10 @@ effects:
 
   describe('event publication', () => {
     it('publishes events for affected objects after action', async () => {
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
 
       const result = await executor.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: bed._id, reason: 'Events test' },
         ACTOR,
         ACTION_CTX,
@@ -1886,14 +1717,12 @@ effects:
   describe('recordConsent effect', () => {
     const REGISTER_YAML = `
 action: RegisterPatient
-version: 1
-reversible: false
 effects:
   - type: createObject
     objectType: Patient
     properties:
       name: "params.name"
-      status: "DISCHARGED"
+      status: "'DISCHARGED'"
   - type: recordConsent
     subject: "patient"
     purpose: "DIRECT_CARE"
@@ -1919,7 +1748,7 @@ effects:
     it('records consent for the just-created patient', async () => {
       const { exec, calls } = makeConsentExecutor();
       const result = await exec.execute(
-        parseActionManifest(REGISTER_YAML).manifest!,
+        readManifest(REGISTER_YAML),
         { name: 'Jane Doe', consent: true },
         ACTOR, ACTION_CTX,
         { ...NHS_SCHEMA, actionTypes: parseOdl('type RegisterPatient @actionType { name: String! @param  consent: Boolean @param }').actionTypes },
@@ -1961,10 +1790,10 @@ effects:
 
     it('writes the graph-derived tuple when a mapped link is created (AdmittedTo → admitted_to)', async () => {
       const { exec, calls } = makeTupleExecutor();
-      const { manifest } = parseActionManifest(ADMIT_PATIENT_YAML);
+      const manifest = readManifest(ADMIT_PATIENT_YAML);
 
       const result = await exec.execute(
-        manifest!,
+        manifest,
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Tuple test' },
         ACTOR,
         ACTION_CTX,
@@ -1987,12 +1816,12 @@ effects:
       // Admit first (writes the tuple), then discharge (should delete it).
       const { exec, calls } = makeTupleExecutor();
       await exec.execute(
-        parseActionManifest(ADMIT_PATIENT_YAML).manifest!,
+        readManifest(ADMIT_PATIENT_YAML),
         { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'x' },
         ACTOR, ACTION_CTX, NHS_SCHEMA,
       );
       await exec.execute(
-        parseActionManifest(DISCHARGE_PATIENT_YAML).manifest!,
+        readManifest(DISCHARGE_PATIENT_YAML),
         { patient: patient._id, destination: 'HOME' },
         ACTOR, ACTION_CTX, NHS_SCHEMA,
       );

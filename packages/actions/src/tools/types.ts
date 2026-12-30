@@ -28,8 +28,6 @@ export interface ToolDescriptor {
   requiredPermissions: string[];
   /** Whether this action supports dry-run mode. */
   dryRunSupported: boolean;
-  /** Whether this action is reversible (from manifest). */
-  reversible: boolean;
 }
 
 // ---------------------------------------------------------------------------

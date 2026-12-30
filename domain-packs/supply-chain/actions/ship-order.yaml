@@ -1,7 +1,5 @@
 # actions/ship-order.yaml
 action: ShipOrder
-version: 1
-reversible: false
 
 preconditions:
   - expr: "order.status == 'CONFIRMED' || order.status == 'IN_PRODUCTION'"
@@ -17,13 +15,13 @@ effects:
   - type: updateObject
     target: "order"
     set:
-      status: "SHIPPED"
+      status: "'SHIPPED'"
 
   - type: createObject
     objectType: "Shipment"
     properties:
       trackingNumber: "params.trackingNumber"
-      status: "IN_TRANSIT"
+      status: "'IN_TRANSIT'"
       transportMode: "params.transportMode"
       quantity: "order.quantity"
       departureDate: "now"
@@ -35,6 +33,7 @@ effects:
 sideEffects:
   - name: emitShipmentCreatedEvent
     type: event
+    object: "shipment"
     config:
       type: "supply.chain.shipment.created"
       data:
@@ -43,6 +42,3 @@ sideEffects:
         origin: "origin.name"
         destination: "destination.name"
         transportMode: "params.transportMode"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

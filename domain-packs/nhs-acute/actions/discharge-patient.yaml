@@ -1,7 +1,5 @@
 # actions/discharge-patient.yaml
 action: DischargePatient
-version: 1
-reversible: false
 
 preconditions:
   - expr: "patient.status == 'ACTIVE'"
@@ -15,7 +13,7 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "DISCHARGED"
+      status: "'DISCHARGED'"
 
   # Reset bed status before deleting the link (effects use immutable snapshot,
   # so patient.currentBed still resolves to the pre-effect bed)
@@ -23,27 +21,24 @@ effects:
     target: "patient.currentBed"
     condition: "patient.currentBed != null"
     set:
-      status: "CLEANING"
+      status: "'CLEANING'"
 
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 
   - type: deleteLink
     linkType: "OccupiesBed"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: deleteLink
     linkType: "UnderCareOf"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: createObject
@@ -58,12 +53,10 @@ effects:
 sideEffects:
   - name: emitDischargeEvent
     type: event
+    object: "patient"
     config:
       type: "nhs.acute.patient.discharged"
       data:
         patientId: "patient.id"
         ward: "patient.currentWard.name"
         destination: "params.destination"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

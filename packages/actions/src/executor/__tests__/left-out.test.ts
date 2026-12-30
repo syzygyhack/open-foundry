@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import type { AuditRecord } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { parseActionManifest } from '../../parser/index.js';
+import { readManifest } from './read-manifest.js';
 import { executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
@@ -55,8 +55,7 @@ describe('a parameter that the caller left out', () => {
   });
 
   const run = async (rest: string, params: Record<string, unknown> = {}) => {
-    const { manifest, errors } = parseActionManifest(`action: Change\nversion: 1\n${rest}`);
-    expect(errors).toEqual([]);
+    const manifest = readManifest(`action: Change\n${rest}`);
     return executorWith({
       storage,
       security: { checkPermission: async () => ({ allowed: true }) },
@@ -66,7 +65,7 @@ describe('a parameter that the caller left out', () => {
         publishLinkChange: async () => {},
       },
       sideEffectHandler: { execute: async (_name, _type, config) => { sent.push(config['data'] as Record<string, unknown>); return { success: true }; } },
-    }).execute(manifest!, { case: id, ...params }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
+    }).execute(manifest, { case: id, ...params }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
   };
   const stored = async () => (await storage.getObject(ctx, 'Case', id))!;
   const SET = 'effects:\n  - type: updateObject\n    target: case\n    set: { notes: params.notes, count: params.count, urgent: params.urgent }\n';
@@ -104,7 +103,7 @@ describe('a parameter that the caller left out', () => {
 
   it('writes nothing if nothing remains, and the action is audited and its events are sent', async () => {
     const { _version: before } = await stored();
-    const sideEffect = 'sideEffects:\n  - name: tell\n    type: event\n    config: { type: t, data: { notes: params.notes, id: case.id } }\n';
+    const sideEffect = 'sideEffects:\n  - name: tell\n    type: event\n    object: case\n    config: { type: t, data: { notes: params.notes, id: case.id } }\n';
     expect(await run(SET + sideEffect)).toMatchObject({ success: true, affectedObjects: [] });
     expect((await stored())._version).toBe(before);
     expect(changes).toEqual([]);
@@ -142,11 +141,11 @@ describe('an object of an action', () => {
     id = (await storage.createObject(ctx, 'Case', { title: 'A' }))._id;
   });
   const run = async (rest: string, params: Record<string, unknown>, sent: unknown[] = []) => {
-    const { manifest } = parseActionManifest(`action: Change\nversion: 1\n${rest}`);
+    const manifest = readManifest(`action: Change\n${rest}`);
     return executorWith({
       storage, security: { checkPermission: async () => ({ allowed: true }) },
       sideEffectHandler: { execute: async (_name, _type, config) => { sent.push(config['data']); return { success: true }; } },
-    }).execute(manifest!, { case: id, ...params }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
+    }).execute(manifest, { case: id, ...params }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
   };
 
   it('has to exist, also one that may be left out', async () => {
@@ -169,10 +168,10 @@ describe('an object of an action', () => {
   });
 
   it('is not looked for by an action that the schema does not have, which is refused', async () => {
-    const { manifest } = parseActionManifest('action: Unknown\nversion: 1\neffects:\n  - type: updateObject\n    target: case\n    set: { notes: params.notes }\n');
+    const manifest = readManifest('action: Unknown\neffects:\n  - type: updateObject\n    target: case\n    set: { notes: params.notes }\n');
     const checkPermission = vi.fn(async () => ({ allowed: true }));
     const { success, errors } = await executorWith({ storage, security: { checkPermission } })
-      .execute(manifest!, { case: id }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
+      .execute(manifest, { case: id }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
     expect(success).toBe(false);
     expect(errors).toMatchObject([{ code: 'UNKNOWN_ACTION' }]);
     expect(checkPermission).not.toHaveBeenCalled();
@@ -180,14 +179,14 @@ describe('an object of an action', () => {
 
   it('stands for its ID in an event, also in a list', async () => {
     const sent: unknown[] = [];
-    const rest = 'effects: []\nsideEffects:\n  - name: tell\n    type: event\n    config: { type: t, data: { case: case, others: others } }\n';
+    const rest = 'effects: []\nsideEffects:\n  - name: tell\n    type: event\n    object: case\n    config: { type: t, data: { case: case, others: others } }\n';
     expect(await run(rest, { others: [id] }, sent)).toMatchObject({ success: true });
     expect(sent).toEqual([{ case: id, others: [id] }]);
   });
 
   it('has its ID as `id`, also one that the action has just created', async () => {
     const sent: unknown[] = [];
-    const rest = "effects:\n  - type: createObject\n    objectType: Entry\n    properties: { caseRef: case.id }\nsideEffects:\n  - name: tell\n    type: event\n    config: { type: t, data: { entry: entry.id } }\n";
+    const rest = "effects:\n  - type: createObject\n    objectType: Entry\n    properties: { caseRef: case.id }\nsideEffects:\n  - name: tell\n    type: event\n    object: entry\n    config: { type: t, data: { entry: entry.id } }\n";
     const { affectedObjects } = await run(rest, {}, sent);
     expect(sent).toEqual([{ entry: affectedObjects[0]!.id }]);
   });

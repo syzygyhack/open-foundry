@@ -1,7 +1,5 @@
 # actions/admit-patient.yaml
 action: AdmitPatient
-version: 1
-reversible: false
 
 preconditions:
   - expr: "patient.status != 'ACTIVE' || patient.currentWard == null"
@@ -15,7 +13,7 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "ACTIVE"
+      status: "'ACTIVE'"
 
   - type: createLink
     linkType: "AdmittedTo"
@@ -37,7 +35,7 @@ effects:
     target: "bed"
     condition: "bed != null"
     set:
-      status: "OCCUPIED"
+      status: "'OCCUPIED'"
 
   - type: createLink
     linkType: "OccupiesBed"
@@ -50,12 +48,10 @@ effects:
 sideEffects:
   - name: emitAdmissionEvent
     type: event
+    object: "patient"
     config:
       type: "nhs.acute.patient.admitted"
       data:
         patientId: "patient.id"
         wardName: "ward.name"
         consultantName: "consultant.name"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

@@ -5,19 +5,12 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "action",
-    "version"
+    "action"
   ],
   "properties": {
     "action": {
       "type": "string",
       "minLength": 1
-    },
-    "version": {
-      "type": "integer"
-    },
-    "reversible": {
-      "type": "boolean"
     },
     "preconditions": {
       "type": "array",
@@ -82,22 +75,6 @@
           }
         ]
       }
-    },
-    "rollback": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "onSideEffectFailure"
-      ],
-      "properties": {
-        "onSideEffectFailure": {
-          "enum": [
-            "LOG_AND_CONTINUE",
-            "RETRY_INDEFINITELY",
-            "ROLLBACK_ALL"
-          ]
-        }
-      }
     }
   },
   "$defs": {
@@ -129,7 +106,8 @@
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/value"
-          }
+          },
+          "minProperties": 1
         },
         "condition": {
           "type": "string",
@@ -179,7 +157,8 @@
       "additionalProperties": false,
       "required": [
         "type",
-        "linkType"
+        "linkType",
+        "filter"
       ],
       "properties": {
         "type": {
@@ -200,17 +179,19 @@
             "to": {
               "type": "string",
               "minLength": 1
-            },
-            "active": {
-              "type": "boolean"
             }
-          }
+          },
+          "minProperties": 1
         },
         "expect": {
           "enum": [
             "ONE",
             "ALL"
           ]
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -243,7 +224,9 @@
       "additionalProperties": false,
       "required": [
         "type",
-        "subject"
+        "subject",
+        "purpose",
+        "decision"
       ],
       "properties": {
         "type": {
@@ -264,8 +247,7 @@
           ]
         },
         "evidence": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/value"
         },
         "condition": {
           "type": "string",
@@ -279,6 +261,7 @@
       "required": [
         "type",
         "name",
+        "object",
         "config"
       ],
       "properties": {
@@ -286,6 +269,10 @@
           "const": "event"
         },
         "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "object": {
           "type": "string",
           "minLength": 1
         },
@@ -316,6 +303,7 @@
       "required": [
         "type",
         "name",
+        "object",
         "config"
       ],
       "properties": {
@@ -326,19 +314,21 @@
           "type": "string",
           "minLength": 1
         },
+        "object": {
+          "type": "string",
+          "minLength": 1
+        },
         "config": {
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "url"
+            "url",
+            "body"
           ],
           "properties": {
             "url": {
               "type": "string",
               "minLength": 1
-            },
-            "method": {
-              "const": "POST"
             },
             "headers": {
               "type": "object",
@@ -350,13 +340,10 @@
               "type": "object",
               "additionalProperties": {
                 "$ref": "#/$defs/value"
-              }
+              },
+              "minProperties": 1
             }
           }
-        },
-        "retries": {
-          "type": "integer",
-          "minimum": 0
         }
       }
     }

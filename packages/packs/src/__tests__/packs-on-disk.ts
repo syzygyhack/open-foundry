@@ -63,8 +63,6 @@ type Lend @actionType {
 }
 `,
   'actions/lend.yaml': `action: Lend
-version: 1
-reversible: false
 preconditions:
   - expr: "book.status == 'IN'"
     error: "The book is out."
@@ -72,7 +70,7 @@ effects:
   - type: updateObject
     target: book
     set:
-      status: "OUT"
+      status: "'OUT'"
   - type: createLink
     linkType: BorrowedBy
     from: book

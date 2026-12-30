@@ -181,8 +181,6 @@ other packs that use it must list its namespace under `dependencies`.
 
 ```yaml
 action: ActivateWidget
-version: 1
-reversible: false
 
 preconditions:
   - expr: "widget.status == 'INACTIVE'"
@@ -192,10 +190,12 @@ effects:
   - type: updateObject
     target: "widget"
     set:
-      status: "ACTIVE"
+      status: "'ACTIVE'"
 ```
 
-Action names must match an `@actionType` declared in the pack's ODL schema.
+Action names must match an `@actionType` declared in the pack's ODL schema. A value is a
+path, such as `widget.name` or `params.reason`, or a text in quotes of its own, as above.
+Paths, types and required fields are checked when the pack loads.
 
 ### Connector Configs
 

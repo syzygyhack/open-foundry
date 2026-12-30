@@ -9,7 +9,9 @@
  * - Factory functions for actors, contexts, and objects
  */
 
-import { packRules, parseActionManifest } from '@openfoundry/actions';
+import { parse as parseYaml } from 'yaml';
+import { packRules } from '@openfoundry/actions';
+import type { ActionManifest } from '@openfoundry/actions';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type {
@@ -248,8 +250,6 @@ export const SPI_SCHEMA: OntologySchema = {
 
 export const ADMIT_PATIENT_YAML = `
 action: AdmitPatient
-version: 1
-reversible: true
 
 preconditions:
   - expr: "patient.status != 'ACTIVE' || patient.currentWard == null"
@@ -261,7 +261,7 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "ACTIVE"
+      status: "'ACTIVE'"
 
   - type: createLink
     linkType: "AdmittedTo"
@@ -283,7 +283,7 @@ effects:
     target: "bed"
     condition: "bed != null"
     set:
-      status: "OCCUPIED"
+      status: "'OCCUPIED'"
 
   - type: createLink
     linkType: "OccupiesBed"
@@ -296,17 +296,14 @@ effects:
 sideEffects:
   - name: emitAdmissionEvent
     type: event
+    object: patient
     config:
       type: "nhs.acute.patient.admitted"
 
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
 `;
 
 export const DISCHARGE_PATIENT_YAML = `
 action: DischargePatient
-version: 1
-reversible: true
 
 preconditions:
   - expr: "patient.status == 'ACTIVE'"
@@ -316,27 +313,24 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "DISCHARGED"
+      status: "'DISCHARGED'"
 
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 
   - type: deleteLink
     linkType: "OccupiesBed"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: deleteLink
     linkType: "UnderCareOf"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: createObject
@@ -351,17 +345,14 @@ effects:
 sideEffects:
   - name: emitDischargeEvent
     type: event
+    object: patient
     config:
       type: "nhs.acute.patient.discharged"
 
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
 `;
 
 export const TRANSFER_WARD_YAML = `
 action: TransferWard
-version: 1
-reversible: true
 
 preconditions:
   - expr: "patient.status == 'ACTIVE'"
@@ -372,14 +363,12 @@ effects:
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 
   - type: deleteLink
     linkType: "OccupiesBed"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: createLink
@@ -394,7 +383,7 @@ effects:
     target: "toBed"
     condition: "toBed != null"
     set:
-      status: "OCCUPIED"
+      status: "'OCCUPIED'"
 
   - type: createLink
     linkType: "OccupiesBed"
@@ -407,20 +396,24 @@ effects:
 sideEffects:
   - name: emitTransferEvent
     type: event
+    object: patient
     config:
       type: "nhs.acute.patient.transferred"
 
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
 `;
 
 // ---------------------------------------------------------------------------
 // Rules
 // ---------------------------------------------------------------------------
 
+/** A manifest as the packs give it. Whether it is right is checked there. */
+export const readManifest = (text: string): ActionManifest => (
+  { preconditions: [], effects: [], sideEffects: [], ...parseYaml(text) as Pick<ActionManifest, 'action'> }
+);
+
 /** The real evaluator, with the rules of the manifests above. */
 export function startRules(): Promise<RuleEvaluator> {
-  const manifests = [ADMIT_PATIENT_YAML, DISCHARGE_PATIENT_YAML, TRANSFER_WARD_YAML].map((yaml) => parseActionManifest(yaml).manifest!);
+  const manifests = [ADMIT_PATIENT_YAML, DISCHARGE_PATIENT_YAML, TRANSFER_WARD_YAML].map((yaml) => readManifest(yaml));
   return RuleEvaluator.start(packRules(NHS_SCHEMA, manifests), { limits: { threads: 1 } });
 }
 

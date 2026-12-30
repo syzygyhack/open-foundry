@@ -1,7 +1,5 @@
 # actions/cancel-order.yaml
 action: CancelOrder
-version: 1
-reversible: false
 
 preconditions:
   - expr: "order.status == 'DRAFT' || order.status == 'SUBMITTED' || order.status == 'CONFIRMED'"
@@ -13,17 +11,15 @@ effects:
   - type: updateObject
     target: "order"
     set:
-      status: "CANCELLED"
+      status: "'CANCELLED'"
 
 sideEffects:
   - name: emitOrderCancelledEvent
     type: event
+    object: "order"
     config:
       type: "supply.chain.order.cancelled"
       data:
         orderNumber: "order.orderNumber"
         previousStatus: "order.status"
         reason: "params.reason"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

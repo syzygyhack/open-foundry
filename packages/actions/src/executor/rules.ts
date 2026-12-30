@@ -4,13 +4,15 @@
 import type { ParsedSchema } from '@openfoundry/odl';
 import { constraintRules, ruleType, shapeOfField, shapeOfType } from '@openfoundry/engine';
 import type { Rule, RuleShape, RuleType } from '@openfoundry/engine';
-import type { ActionEffect, ActionManifest } from '../parser/types.js';
+import type { ActionEffect, ActionManifest } from '../manifest.js';
 
 export interface ActionRules {
   /** In the order of the manifest's preconditions. */
   preconditions: Rule[];
   /** The conditions of those effects that have one. */
   conditions: Map<ActionEffect, Rule>;
+  /** What can be named before each effect, and after the last. */
+  names: Readonly<Record<string, RuleType>>[];
 }
 
 const ACTOR: RuleType = {
@@ -49,6 +51,7 @@ function makeRules(manifest: ActionManifest, schema: ParsedSchema): ActionRules 
     { id: `${manifest.action}, precondition ${i + 1}`, expression: p.expr, variables, types }
   ));
   const conditions = new Map<ActionEffect, Rule>();
+  const names = [types];
   manifest.effects.forEach((effect, i) => {
     if ('condition' in effect && effect.condition) {
       conditions.set(effect, { id: `${manifest.action}, condition of effect ${i + 1}`, expression: effect.condition, variables, types });
@@ -60,9 +63,13 @@ function makeRules(manifest: ActionManifest, schema: ParsedSchema): ActionRules 
         types = { ...types, [name]: { name: effect.objectType, isList: false } };
       }
     }
+    names.push(types);
   });
-  return { preconditions, conditions };
+  return { preconditions, conditions, names };
 }
+
+/** What the effects of an action can name, before each of them and after the last. */
+export const namesOfAction = (manifest: ActionManifest, schema: ParsedSchema): ActionRules['names'] => rulesOfAction(manifest, schema).names;
 
 /** Every rule of the loaded packs, for the evaluator to compile. */
 export function packRules(schema: ParsedSchema, manifests: Iterable<ActionManifest>): Rule[] {
