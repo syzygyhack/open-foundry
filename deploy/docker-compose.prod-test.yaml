@@ -6,6 +6,7 @@ services:
   api-gateway:
     environment:
       NODE_ENV: production
+      DOMAIN_PACKS: "${DOMAIN_PACKS:-core,aml,nhs-acute,supply-chain}"
       OIDC_ISSUER: "http://localhost:8180/auth/realms/openfoundry"
       OIDC_CLIENT_ID: openfoundry
       OIDC_JWKS_URI: "http://keycloak:8080/auth/realms/openfoundry/protocol/openid-connect/certs"

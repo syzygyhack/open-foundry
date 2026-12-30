@@ -748,8 +748,9 @@ helm install nhs-pilot openfoundry/openfoundry \
   --set eventBus.redpanda.bootstrapServers=redpanda.internal:9092 \
   --set auth.oidc.issuer=https://am.nhsidentity.spineservices.nhs.uk \
   --set auth.oidc.clientId=$CIS2_CLIENT_ID \
+  --set auth.oidc.jwksUri=$CIS2_JWKS_URI \
+  --set authz.openfga.storeId=$OPENFGA_STORE_ID \
   --set domainPacks[0].name=nhs-acute \
-  --set domainPacks[0].version=0.1.0 \
   --set observability.otlp.endpoint=http://otel-collector.internal:4318 \
   --set sync.pas.dbUrl=$PAS_DB_URL
 ```

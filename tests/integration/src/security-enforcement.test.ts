@@ -170,7 +170,7 @@ describeMaybe('security enforcement (production mode)', () => {
     // 3. Bring the gateway up in production with the store id (+ the seed
     //    override so reference wards exist). It syncs the authz model into the
     //    store at boot, then seeds reference data under tenant `default`.
-    compose(FILES, 'up -d --wait', { OPENFGA_STORE_ID: storeId });
+    compose(FILES, 'up -d --wait', { OPENFGA_STORE_ID: storeId, DOMAIN_PACKS: 'core,nhs-acute,aml,supply-chain,integration-fixtures' });
     await waitForEndpoint(HEALTH_URL, 90, 3_000);
 
     // 4. Mint real tokens (clinician + admin) and capture dr-test's subject id.
@@ -212,6 +212,15 @@ describeMaybe('security enforcement (production mode)', () => {
       body: JSON.stringify({ nhsNumber: makeNhsNumber(1), name: 'X', dateOfBirth: '1990-01-01' }),
     });
     expect(res.status).toBe(401);
+  });
+
+  it('tells only an admin which packs are loaded', async () => {
+    const url = new URL('/admin/packs', CONFIG.restBaseUrl).toString();
+    expect((await fetch(url)).status).toBe(401);
+    expect((await fetch(url, { headers: auth(drToken) })).status).toBe(403);
+    const res = await fetch(url, { headers: auth(adminToken) });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { packs: { name: string }[] }).packs.map(({ name }) => name)).toContain('nhs-acute');
   });
 
   it('admits a valid token and performs an authorized action (RegisterPatient as clinician)', async () => {

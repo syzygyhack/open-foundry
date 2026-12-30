@@ -517,7 +517,7 @@ checked, and has no effect so far:
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `DOMAIN_PACKS` | Comma-separated pack names to activate. Omit to load all discovered packs. `core` is always included. | `core,nhs-acute,my-pack` |
+| `DOMAIN_PACKS` | Comma-separated pack names to activate. Production needs it; in development mode all discovered packs are loaded if it is left out. `core` is always included. | `core,nhs-acute,my-pack` |
 | `DOMAIN_PACKS_EXTRA_DIRS` | Path-separated directories to scan for external packs. Colon-separated on Linux, semicolon on Windows. Each entry is either a parent directory (subdirectories scanned) or a direct pack directory (containing `pack.yaml`). | `/external-packs:/opt/packs` |
 | `DOMAIN_PACKS_HOST_DIR` | Docker Compose only — host path mounted at `/external-packs` in the container. | `../../my-pack` |
 | `SEED_TENANT` | Tenant that `seeds:` bootstrap data is written under. Default `system`, which is isolated from request tenants — seeds are stored but **not** readable by API queries in another tenant. Set to your request tenant to make seeded reference data visible. | `default` |
@@ -564,7 +564,7 @@ docker compose up -d api-gateway
 Add the pack to `domainPacks` and its volume to `domainPacksExtra.sources` in your values:
 
 ```yaml
-# The packs to load. An empty list loads all that are found.
+# The packs to load.
 domainPacks:
   - name: nhs-acute
   - name: my-pack
@@ -594,7 +594,7 @@ When the api-gateway starts:
 
 1. **Discovery** — Scans primary `domain-packs/` and all `DOMAIN_PACKS_EXTRA_DIRS` paths for `pack.yaml` files. A folder that is not there, or has no packs, stops the start.
 
-2. **Filtering** — If `DOMAIN_PACKS` is set, only listed packs are loaded (`core` is always included). A name that is not found, or found twice, stops the start.
+2. **Filtering** — Only the packs in `DOMAIN_PACKS` are loaded (`core` is always included). A name that is not found, or found twice, stops the start.
 
 3. **Compilation** — Every file of the packs is read and checked: their structure, their references to each other, and every rule. If anything is wrong, the gateway lists all of it and exits before it has written anything.
 
@@ -614,10 +614,11 @@ When the api-gateway starts:
 
 ### GET /admin/packs
 
-Returns metadata about all loaded packs:
+Returns metadata about all loaded packs. It needs the role `admin`, which everybody has in
+development mode:
 
 ```bash
-curl http://localhost:4000/admin/packs | jq .
+curl -H "Authorization: Bearer $TOKEN" http://localhost:4000/admin/packs | jq .
 ```
 
 ```json
@@ -705,7 +706,7 @@ start if a dependency is not loaded or too old.
 |---------|-------|-----|
 | Pack not discovered | `DOMAIN_PACKS_EXTRA_DIRS` is not set | Set it to the folder of the pack, or of several packs |
 | "This folder of packs is not there" | A path in `DOMAIN_PACKS_EXTRA_DIRS` does not exist in the container | Check the mount |
-| Pack discovered but not loaded | `DOMAIN_PACKS` filter doesn't include the pack name | Add pack name to `DOMAIN_PACKS` or remove the filter |
+| Pack discovered but not loaded | `DOMAIN_PACKS` filter doesn't include the pack name | Add pack name to `DOMAIN_PACKS` |
 | The gateway exits with "The packs cannot be loaded" | Something in a pack is wrong or unknown | The message lists every problem with file and line; `odl validate` gives the same list |
 | "this is a pack for v0.4" | `pack.yaml` has no `format: 1` | [Move the pack over](migrating-packs.md) |
 | "odl migrate" left points to settle | `pack.yaml` still has the list `unsettled` | Go through it, then delete it |

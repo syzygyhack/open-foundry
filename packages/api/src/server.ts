@@ -6,9 +6,9 @@
  *
  * Configuration via environment variables:
  *   PORT                 — HTTP port (default: 4000)
- *   NODE_ENV             — 'production' enables real service wiring
+ *   NODE_ENV             — 'development' needs no login and allows everything; anything else, or nothing, is production
  *   DOMAIN_PACKS_DIR     — Path to domain-packs directory (auto-detected if omitted)
- *   DOMAIN_PACKS         — Comma-separated or JSON array of pack names to load
+ *   DOMAIN_PACKS         — Comma-separated or JSON array of pack names to load (needed in production)
  *   SEED_TENANT          — Tenant for domain-pack boot seeds (default: 'system', isolated from request tenants)
  *   OIDC_ISSUER          — OIDC provider issuer URL (matches Helm configmap)
  *   OIDC_CLIENT_ID       — OIDC client ID
@@ -69,10 +69,11 @@ import {
   consentExemptionsOf,
   linkTupleMapOf,
   writeAccessModel,
-  REQUIRED_PROD_VARS,
+  missingSettings,
 } from './config.js';
+import { settleMode } from './environment.js';
 import { fgaDslToJson } from './fga-model.js';
-import { isExternal, loadPacks } from './packs.js';
+import { isExternal, loadPacks, packsRoute } from './packs.js';
 import { toOntologySchema } from './storage-schema.js';
 import { InMemorySchemaRegistry } from '@openfoundry/odl';
 import type { SchemaRegistry } from '@openfoundry/odl';
@@ -87,36 +88,8 @@ import { logger } from './logger.js';
 
 const PORT = parseInt(process.env['PORT'] ?? '4000', 10);
 
-/**
- * Parse DOMAIN_PACKS env var which may be:
- *   - Comma-separated names: "nhs-acute,aml"
- *   - JSON array of objects from Helm: [{"name":"nhs-acute","version":"0.2.0"}]
- *   - undefined (returns undefined → auto-discover)
- */
-function parseDomainPacksEnv(raw?: string): string[] | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) {
-        return parsed
-          .map((item: unknown) => {
-            if (typeof item === 'string') return item;
-            if (item && typeof item === 'object' && 'name' in item) return String((item as { name: unknown }).name);
-            return '';
-          })
-          .filter(Boolean);
-      }
-    } catch {
-      // Fall through to comma-split
-    }
-  }
-  return trimmed.split(',').map(s => s.trim()).filter(Boolean);
-}
-
 async function main(): Promise<void> {
-  const isDev = process.env['NODE_ENV'] !== 'production';
+  const isDev = settleMode();
 
   // ── OpenTelemetry ──
   // Must be initialized before significant work starts so the global
@@ -126,9 +99,9 @@ async function main(): Promise<void> {
 
   // ── Validate production environment ──
   if (!isDev) {
-    const missing = REQUIRED_PROD_VARS.filter((k) => !process.env[k]);
+    const missing = missingSettings(process.env);
     if (missing.length > 0) {
-      logger.error(`FATAL: Production mode requires env vars: ${missing.join(', ')}`);
+      logger.error(`FATAL: Production mode requires env vars: ${missing.join(', ')}. To develop without a login and without permissions, set NODE_ENV=development.`);
       process.exit(1);
     }
   }
@@ -178,13 +151,10 @@ async function main(): Promise<void> {
   }
 
   // ── Schema (load from domain packs) ──
-  // DOMAIN_PACKS may be comma-separated names ("nhs-acute,aml") or JSON from Helm
-  // ([{"name":"nhs-acute","version":"0.2.0"}]). Handle both formats.
-  const packNames = parseDomainPacksEnv(process.env['DOMAIN_PACKS']);
   const {
     schema, packs, manifests: manifestRegistry, access, relations, dataSubjects, consentPurposes, rules: allRules,
     fieldPermissions, permissionRules, connectors: connectorManifests, seeds: seedManifests,
-  } = loadPacks(packNames);
+  } = loadPacks();
   // Whose consent counts, and for what, is said by the packs. The deployment decides only
   // whether the exemption that a pack names is in force (NHS s251 is the reference case).
   // Off unless it opts in; the NHS reference stack does (see docker-compose).
@@ -360,7 +330,7 @@ async function main(): Promise<void> {
     };
     logger.warn('Authorization: allow-all stub (development mode)');
   } else {
-    // Unreachable in normal operation: the REQUIRED_PROD_VARS guard above exits
+    // Unreachable in normal operation: the guard for missing settings above exits
     // the process if OPENFGA_URL/OPENFGA_STORE_ID are missing in production.
     // Defence in depth — fail closed rather than silently installing an
     // allow-all authorizer if that guard is ever weakened or bypassed.
@@ -779,28 +749,26 @@ async function main(): Promise<void> {
   }
 
   // GET /admin/packs — introspection of loaded domain packs
-  app.get('/admin/packs', (_req, res) => {
-    res.json({
-      packs: packs.map(pack => ({
-        name: pack.name,
-        version: pack.version,
-        namespace: pack.namespace,
-        description: pack.description ?? null,
-        external: isExternal(pack),
-        objectTypes: pack.types.objectTypes,
-        linkTypes: pack.types.linkTypes,
-        actionTypes: pack.types.actionTypes,
-        connectors: pack.connectors?.length ?? 0,
-        permissions: pack.permissions?.length ?? 0,
-      })),
-      totals: {
-        objectTypes: schema.objectTypes.length,
-        linkTypes: schema.linkTypes.length,
-        actionTypes: schema.actionTypes.length,
-        connectors: connectorManifests.length,
-      },
-    });
-  });
+  app.get('/admin/packs', packsRoute({
+    packs: packs.map(pack => ({
+      name: pack.name,
+      version: pack.version,
+      namespace: pack.namespace,
+      description: pack.description ?? null,
+      external: isExternal(pack),
+      objectTypes: pack.types.objectTypes,
+      linkTypes: pack.types.linkTypes,
+      actionTypes: pack.types.actionTypes,
+      connectors: pack.connectors?.length ?? 0,
+      permissions: pack.permissions?.length ?? 0,
+    })),
+    totals: {
+      objectTypes: schema.objectTypes.length,
+      linkTypes: schema.linkTypes.length,
+      actionTypes: schema.actionTypes.length,
+      connectors: connectorManifests.length,
+    },
+  }, (req) => extractUser(req, authenticator, isDev)));
 
   // ── GraphQL at /graphql ──
   app.use(

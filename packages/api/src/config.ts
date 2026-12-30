@@ -13,6 +13,7 @@ import type { ParsedSchema } from '@openfoundry/odl';
 import type { CompiledPacks } from '@openfoundry/packs';
 import type { Request } from 'express';
 import type { AuthenticatedUserInfo } from './graphql/types.js';
+import { packNames } from './packs.js';
 import { toSnakeCase } from './utils.js';
 
 // ---------------------------------------------------------------------------
@@ -197,10 +198,16 @@ export async function extractUser(
 // Required env vars for production
 // ---------------------------------------------------------------------------
 
-export const REQUIRED_PROD_VARS = [
+const REQUIRED_IN_PRODUCTION = [
   'OIDC_ISSUER',
   'OIDC_CLIENT_ID',
   'OPENFGA_URL',
   'OPENFGA_STORE_ID',
   'POSTGRES_URL',
+  'DOMAIN_PACKS',
 ] as const;
+
+/** What production needs and does not have. A list of packs that names none counts as missing. */
+export function missingSettings(env: Readonly<Record<string, string | undefined>>): string[] {
+  return REQUIRED_IN_PRODUCTION.filter((name) => (name === 'DOMAIN_PACKS' ? packNames(env[name]).length === 0 : !env[name]));
+}

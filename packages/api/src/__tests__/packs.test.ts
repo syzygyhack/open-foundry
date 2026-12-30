@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { delimiter, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 import { isExternal, loadPacks } from '../packs.js';
 
 const root = resolve(import.meta.dirname, '../../../..');
 const fixture = resolve(import.meta.dirname, 'fixtures/external-pack');
-const SETTINGS = ['DOMAIN_PACKS_DIR', 'DOMAIN_PACKS_EXTRA_DIRS'];
+const SETTINGS = ['DOMAIN_PACKS', 'DOMAIN_PACKS_DIR', 'DOMAIN_PACKS_EXTRA_DIRS'];
 
 describe('the packs of the gateway', () => {
   let before: Record<string, string | undefined>;
@@ -29,6 +32,20 @@ describe('the packs of the gateway', () => {
 
   it('are only those that are named', () => {
     expect(loadPacks(['nhs-acute', 'core']).packs.map((p) => p.name)).toEqual(['core', 'nhs-acute']);
+    // The gateway and the commands that write the API documents all leave it to the setting.
+    process.env['DOMAIN_PACKS'] = 'nhs-acute';
+    expect(loadPacks().packs.map((p) => p.name)).toEqual(['core', 'nhs-acute']);
+  });
+
+  it('decide what the written GraphQL schema has, as in the gateway', { timeout: 60_000 }, () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'spec-')), 'schema.graphql');
+    const written = (packs: string): string => {
+      execFileSync(process.execPath, [resolve(import.meta.dirname, '../../dist/spec/dump-schema.js'), file], { env: { ...process.env, DOMAIN_PACKS: packs } });
+      return readFileSync(file, 'utf-8');
+    };
+    expect(written('nhs-acute')).toContain('cdmRecord(');
+    // It does not declare the capability.
+    expect(written('aml')).not.toContain('cdmRecord(');
   });
 
   it('can come from further folders, with all that they hold', () => {

@@ -57,7 +57,7 @@ open http://localhost:4000/graphql
 **The shipped `docker-compose.yaml` runs every app service with
 `NODE_ENV=development`.** Dev mode exists for fast local iteration and
 **disables authorization**. In dev mode the api-gateway
-(`packages/api/src/server.ts`, where `isDev = NODE_ENV !== 'production'`):
+(`packages/api/src/environment.ts`):
 
 - **OpenFGA → allow-all stub** — every `check` returns `true`, `listObjects`
   returns the `['*']` "all authorized" sentinel.
@@ -66,6 +66,11 @@ open http://localhost:4000/graphql
 
 The roles of actions, and the rules of the packs (preconditions, conditions and
 constraints), are checked in both modes.
+
+Development has to be asked for by that name. With any other `NODE_ENV`, or none, the gateway is
+in production mode, and does not start until it has all that production needs: `OIDC_ISSUER`,
+`OIDC_CLIENT_ID`, `OPENFGA_URL`, `OPENFGA_STORE_ID`, `POSTGRES_URL` and `DOMAIN_PACKS`, the names of the packs
+to load.
 
 **Consequence:** a default `docker compose up` demonstrates none of the
 ReBAC enforcement the platform is built for. To evaluate or
@@ -79,7 +84,7 @@ In production the FGA client is only wired when `OPENFGA_STORE_ID` is non-empty
 `docker compose up -d` starts api-gateway *before* the init script runs — so the
 gateway would boot without a store ID.
 
-It **fails closed**: `OPENFGA_STORE_ID` is one of the `REQUIRED_PROD_VARS`
+It **fails closed**: `OPENFGA_STORE_ID` is one of the required settings
 (`packages/api/src/config.ts`), so with `NODE_ENV=production` the gateway logs
 `FATAL: Production mode requires env vars: …` and exits rather than starting
 without authorization. A production gateway therefore never silently degrades to
@@ -95,9 +100,12 @@ docker compose up -d postgresql openfga keycloak redis redpanda
 # 2. Create the OpenFGA store + write OPENFGA_STORE_ID, provision AGE
 ./init-services.sh
 
-# 3. Start api-gateway last, now that the store ID is available
-docker compose up -d api-gateway
+# 3. Start api-gateway last, now that the store ID is available. The base file asks for
+#    development mode; the second file asks for production, with the Keycloak of this stack
+docker compose -f docker-compose.yaml -f docker-compose.prod-test.yaml up -d api-gateway
 ```
+
+For another login provider, copy `docker-compose.prod-test.yaml` and change its `OIDC_*` settings.
 
 ### Redis rate limiting fails open while unavailable
 

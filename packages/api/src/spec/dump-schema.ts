@@ -20,8 +20,8 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const { schema: parsed } = loadPacks();
-  const sdl = generateGraphQLSchema(parsed);
+  const { schema: parsed, packs } = loadPacks();
+  const sdl = generateGraphQLSchema(parsed, { cdm: packs.some(({ capabilities }) => capabilities?.includes('cdm')) });
 
   mkdirSync(dirname(resolve(output)), { recursive: true });
   writeFileSync(output, sdl, 'utf-8');

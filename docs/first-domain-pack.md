@@ -352,8 +352,7 @@ docker compose -f docker-compose.yaml up -d --wait
 ```
 
 `DOMAIN_PACKS_HOST_DIR` is the host path mounted into the container;
-`DOMAIN_PACKS_EXTRA_DIRS` is where the gateway looks inside it. Omit
-`DOMAIN_PACKS` to load every pack it discovers.
+`DOMAIN_PACKS_EXTRA_DIRS` is where the gateway looks inside it.
 
 Check the boot log first — it reports what loaded and warns about anything
 missing:

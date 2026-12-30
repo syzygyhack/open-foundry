@@ -3211,7 +3211,7 @@ Cross-layer conformance tests validate API contracts and app-builder behaviour:
 
 > **Partly built.** Only the security suite runs in production mode. The other two use the development setup, which still checks tokens, hidden fields and consent, and evaluates rules.
 
-A development deployment (`NODE_ENV != production`) runs **allow-all stubs** for fast local iteration: the OpenFGA client and security layer permit everything, and an absent `Authorization` header yields a synthetic admin user. Functional tests that run in this mode therefore **do not** exercise authentication, ReBAC authorization, field redaction, or consent enforcement — those layers are inert.
+A development deployment (`NODE_ENV=development`; anything else is production) runs **allow-all stubs** for fast local iteration: the OpenFGA client and security layer permit everything, and an absent `Authorization` header yields a synthetic admin user. Functional tests that run in this mode therefore **do not** exercise authentication, ReBAC authorization, field redaction, or consent enforcement — those layers are inert.
 
 Conformance therefore REQUIRES a set of enforcement tests that run against `NODE_ENV=production` with real OIDC (token validation) and a real OpenFGA model loaded into a store. These verify the guarantees dev mode bypasses:
 
@@ -3273,7 +3273,7 @@ helm install my-instance oci://ghcr.io/syzygyhack/open-foundry/charts/openfoundr
 
 `--set` splits values on commas, so `KAFKA_BOOTSTRAP` is one `host:port`; give a broker list in a values file. `auth.oidc.jwksUri` is needed for any issuer other than Keycloak (the JWKS URL defaults to Keycloak's path under the issuer). `auth.oidc.existingSecret=` skips the chart's upgrade-time check for an `openfoundry-oidc` Secret, which nothing mounts.
 
-Domain packs are chosen by name, from the packs built into the gateway image and any mounted through `domainPacksExtra`; `core` is always loaded when present, and a mounted pack with the same name as a built-in one is skipped (the built-in pack wins). A `version` given in `domainPacks` is not used. The version loaded is the one in the pack's manifest, listed at `/admin/packs`. Federation settings are not in the chart yet.
+Domain packs are chosen by name, from the packs built into the gateway image and any mounted through `domainPacksExtra`. The gateway does not start in production if none is named. `core` is always loaded. Two packs with one name are refused. The version loaded is the one in the pack's manifest, listed for admins at `/admin/packs`. Federation settings are not in the chart yet.
 
 ### 12.3 Minimal Development Deployment
 

@@ -9,6 +9,7 @@ setting of api: DEFAULT_CONSENT_PURPOSE removed
 setting of api: CONSENT_PURPOSES removed
 setting of api: CONSENT_SUBJECT_TYPES removed
 setting of api: CONSENT_EXEMPTION_PURPOSE removed
+chart.domainPacks[nhs-acute].version removed
 pack.nhs-acute.events.nhs.acute.patient.registered.triageCategory removed
 packs of the last release: Field ToolDescriptor.reversible was removed.
 # The packs of v0.4.5, moved over by `odl migrate` and settled by answers.mjs, and how they differ from ours. Other permissions, and objects that have to belong together:

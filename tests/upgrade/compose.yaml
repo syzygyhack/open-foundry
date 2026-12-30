@@ -64,6 +64,8 @@ services:
       # The policy of the NHS reference stack.
       CONSENT_DIRECT_CARE_EXEMPTION: "true"
       SEED_TENANT: ${SEED_TENANT:-}
+      # In the order in which v0.4.5 found them, which its record of the tables depends on.
+      DOMAIN_PACKS: core,aml,nhs-acute,supply-chain${SEED_PACK:+,upgrade-fixture}
       DOMAIN_PACKS_EXTRA_DIRS: ${SEED_PACK:-}
     volumes:
       - ./seed-pack:/seed-pack:ro

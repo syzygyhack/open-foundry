@@ -12,6 +12,13 @@ are called out under **Breaking changes**.
 
 ### Breaking changes
 
+- **The gateway runs in production mode unless `NODE_ENV` is `development`.** Without the setting, or
+  with another value such as `staging`, it was in development mode: no login was needed, every permission was
+  granted, and with `POSTGRES_URL` set that was the real database. The Compose stack and
+  the chart set it, so they are not affected. If you run the image in another way, set it, and see *Security* below.
+- **In production `DOMAIN_PACKS` is required,** in the chart `domainPacks`. Without a name, every pack in the image was
+  loaded. The `version` of a pack in the chart is gone; nothing read it.
+- **`GET /admin/packs` needs a login with the role `admin`.** It answered anybody.
 - **An action is refused if a rule in it cannot be evaluated.** An effect whose
   `condition` failed to evaluate was skipped while the rest was applied, and a
   `@constraint` that failed was only logged. Both now fail the action, as a
@@ -300,6 +307,9 @@ are called out under **Breaking changes**.
 
 ### Security
 
+- **A gateway without `NODE_ENV` is no longer open to everybody.** If you ran the image by yourself, without the Compose
+  stack or the chart, look in its log for `Open Foundry API gateway [DEVELOPMENT]`. If it is there, everybody who could reach
+  it could read and change what was in it: check who could, and the audit records of `dev-user`.
 - **A restart no longer undoes a discharge or transfer of seeded data.** At every
   start the gateway made the links in a pack's seed data again and wrote their
   permissions. A seeded patient who had been discharged was admitted again, and
@@ -378,6 +388,8 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **`spec:all` keeps to `DOMAIN_PACKS`,** as its guide says. It wrote the API documents for all packs,
+  with the CDM queries even if no pack declares `cdm`.
 - **The chart takes `emptyDir: {}` as a volume for packs,** as its documentation said. It refused it.
 - **Numbers in packs are kept as written.** `9007199254740993` became
   `9007199254740992`. A number that cannot be kept is refused.
