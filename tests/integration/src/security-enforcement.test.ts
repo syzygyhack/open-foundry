@@ -335,10 +335,11 @@ describeMaybe('security enforcement (production mode)', () => {
         headers: { 'content-type': 'application/json', ...auth(drToken) },
         body: JSON.stringify({ patient: createdPatientId, ward: wardId, consultant: consultantId }),
       });
-      expect(res.status).toBe(200);
-      return ((await res.json()) as {
+      const { data } = (await res.json()) as {
         data: { success: boolean; errors: { code: string; message: string }[] | null };
-      }).data;
+      };
+      expect(res.status).toBe(data.success ? 200 : 403);
+      return data;
     };
 
     // The clinician may admit this patient, who consents: only the other

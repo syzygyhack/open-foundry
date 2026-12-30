@@ -59,10 +59,24 @@ const DEFAULT_LIMITS: Limits = {
 };
 
 const TOO_LATE = 'waited too long to be evaluated';
+const TOO_SLOW = 'the rule took too long';
 
 /** A rule that has no answer. */
 export class RuleError extends Error {
   override name = 'RuleError';
+}
+
+/**
+ * No answer, through no fault of the values: there is no thread, or no time. It has the
+ * form of a platform error, so that a caller is not told that its request was wrong.
+ */
+export class RulesUnavailableError extends RuleError {
+  readonly code: string;
+  readonly retryable = true;
+  constructor(message: string, readonly category: 'system' | 'timeout' = 'system') {
+    super(message);
+    this.code = category === 'timeout' ? 'OPERATION_TIMEOUT' : 'PROVIDER_ERROR';
+  }
 }
 
 /** Rules that cannot be used, all of them. */
@@ -184,9 +198,9 @@ export class RuleEvaluator {
     const rule = this.index.get(id);
     if (rule === undefined) throw new RuleError(`There is no rule "${id}"`);
     // While a thread is replaced, which takes a moment, questions wait.
-    if (this.closed || this.failing) throw new RuleError(`${id}: rules cannot be evaluated at the moment`);
+    if (this.closed || this.failing) throw new RulesUnavailableError(`${id}: rules cannot be evaluated at the moment`);
     if (this.waiting.length >= this.limits.questions) this.next();
-    if (this.waiting.length >= this.limits.questions) throw new RuleError(`${id}: too many rules are waiting`);
+    if (this.waiting.length >= this.limits.questions) throw new RulesUnavailableError(`${id}: too many rules are waiting`);
     let facts: Uint8Array;
     try {
       facts = writeFacts(values, this.rules[rule]!.variables, question.unknown ?? [], this.limits.questionBytes);
@@ -196,11 +210,11 @@ export class RuleEvaluator {
     }
     if (this.waitingBytes + facts.length > this.limits.waitingBytes) this.next();
     if (this.waitingBytes + facts.length > this.limits.waitingBytes) {
-      throw new RuleError(`${id}: too many rules are waiting`);
+      throw new RulesUnavailableError(`${id}: too many rules are waiting`);
     }
     const now = performance.now();
     const deadline = Math.min(question.deadline ?? Infinity, now + this.limits.waitMs);
-    if (deadline <= now) throw new RuleError(`${id}: there is no time left`);
+    if (deadline <= now) throw new RulesUnavailableError(`${id}: there is no time left`, 'timeout');
     return new Promise<boolean>((resolve, reject) => {
       this.waiting.push({ message: { question: this.questions++, rule, facts }, id, deadline, resolve, reject });
       this.waitingBytes += facts.length;
@@ -218,7 +232,7 @@ export class RuleEvaluator {
   }
 
   private refuseWaiting(reason: string): void {
-    for (const question of this.waiting.splice(0)) question.reject(new RuleError(`${question.id}: ${reason}`));
+    for (const question of this.waiting.splice(0)) question.reject(new RulesUnavailableError(`${question.id}: ${reason}`));
     this.waitingBytes = 0;
   }
 
@@ -249,11 +263,11 @@ export class RuleEvaluator {
       }
       this.waiting.splice(i, 1);
       this.waitingBytes -= question.message.facts.length;
-      question.reject(new RuleError(`${question.id}: ${TOO_LATE}`));
+      question.reject(new RulesUnavailableError(`${question.id}: ${TOO_LATE}`, 'timeout'));
     }
     // One that is being evaluated keeps its thread, but its answer no longer counts.
     for (const { current } of this.threads) {
-      if (current && current.deadline <= now) current.reject(new RuleError(`${current.id}: ${TOO_LATE}`));
+      if (current && current.deadline <= now) current.reject(new RulesUnavailableError(`${current.id}: ${TOO_LATE}`, 'timeout'));
       else if (current) first = Math.min(first, current.deadline);
     }
     if (first < Infinity) this.expiry = setTimeout(() => this.next(), Math.max(1, first - now));
@@ -267,7 +281,7 @@ export class RuleEvaluator {
       return;
     }
     this.log(`A rule took longer than ${this.limits.ruleMs} ms and was stopped: ${thread.current?.id}`);
-    this.stop(thread, 'the rule took too long');
+    this.stop(thread, TOO_SLOW);
     this.replace(0);
   }
 
@@ -283,9 +297,9 @@ export class RuleEvaluator {
     thread.current = undefined;
     const { value, error } = message.answer;
     if (error !== undefined) question.reject(new RuleError(`${question.id}: ${error}`));
-    else if (question.deadline <= performance.now()) question.reject(new RuleError(`${question.id}: ${TOO_LATE}`));
+    else if (question.deadline <= performance.now()) question.reject(new RulesUnavailableError(`${question.id}: ${TOO_LATE}`, 'timeout'));
     else if (typeof value === 'boolean') question.resolve(value);
-    else question.reject(new RuleError(`${question.id}: there was no answer`));
+    else question.reject(new RulesUnavailableError(`${question.id}: there was no answer`));
     if (message.memoryBytes > this.limits.threadBytes) {
       this.stop(thread, 'the thread was replaced');
       this.replace(0);
@@ -306,7 +320,7 @@ export class RuleEvaluator {
     thread.ready = false;
     this.threads.delete(thread);
     clearTimeout(thread.timer);
-    thread.current?.reject(new RuleError(`${thread.current.id}: ${reason}`));
+    thread.current?.reject(new RulesUnavailableError(`${thread.current.id}: ${reason}`, reason === TOO_SLOW ? 'timeout' : 'system'));
     thread.current = undefined;
     thread.port.close();
     const stopped = thread.worker.terminate()

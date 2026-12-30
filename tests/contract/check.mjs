@@ -199,8 +199,10 @@ try {
 
 const found = new Set(breaks);
 const accepted = new Set(now('tests/contract/accepted.txt').split('\n').filter((line) => line && !line.startsWith('#')));
-const unexpected = [...found].filter((line) => !accepted.has(line));
-const stale = [...accepted].filter((line) => !found.has(line));
+// `*` stands for one name, for what changed in the same way for every action or type.
+const matches = (entry, line) => entry === line || (entry.includes('*') && new RegExp(`^${entry.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('\\w+')}$`).test(line));
+const unexpected = [...found].filter((line) => !accepted.has(line) && ![...accepted].some((entry) => matches(entry, line)));
+const stale = [...accepted].filter((entry) => ![...found].some((line) => matches(entry, line)));
 for (const line of unexpected) console.error(`BREAKING  ${line}`);
 for (const line of stale) console.error(`NOT FOUND ${line}`);
 if (unexpected.length + stale.length > 0) {

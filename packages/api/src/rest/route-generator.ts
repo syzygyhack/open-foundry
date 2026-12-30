@@ -18,12 +18,12 @@
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
 import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ObjectSetDefinition } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
-import type { ActionActor, ActionContext } from '@openfoundry/actions';
+import type { ActionActor, ActionContext, ActionResult } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../graphql/types.js';
 import type { RestRequest, RestResponse, RestRoute } from './types.js';
-import { createRestErrorResponse, wrapErrorToRest } from './errors.js';
+import { createRestErrorResponse, mapErrorToHttpStatus, wrapErrorToRest } from './errors.js';
 import {
   aggregateSortSourceFields,
   lowerFirst,
@@ -311,7 +311,7 @@ function generateListRoute(
           );
           if (filterViolations.length > 0) {
             return createRestErrorResponse({
-              code: 'ACCESS_DENIED',
+              code: 'FORBIDDEN',
               category: 'authorization',
               message: `Cannot filter on redacted fields: ${filterViolations.join(', ')}`,
               retryable: false,
@@ -805,7 +805,7 @@ function generateSearchRoute(
           const searchViolations = restrictedSearchFieldNames(fields, visibleFields, obj.fields.find((f) => isPrimaryField(f))?.name);
           if (searchViolations.length > 0) {
             return createRestErrorResponse({
-              code: 'ACCESS_DENIED',
+              code: 'FORBIDDEN',
               category: 'authorization',
               message: `Cannot search on redacted fields: ${searchViolations.join(', ')}`,
               retryable: false,
@@ -893,6 +893,12 @@ function generateSearchRoute(
 
 // ─── Action routes ───
 
+/** 200, or by the reason: 403 permission or consent, 409 the state does not allow it, 422 the input is wrong. */
+export function actionStatus({ success, failure }: Pick<ActionResult, 'success' | 'failure'>): number {
+  if (success) return 200;
+  return failure === undefined || failure === 'validation' ? 422 : mapErrorToHttpStatus(failure);
+}
+
 /**
  * POST /api/v1/actions/{ActionName} — execute action.
  */
@@ -938,7 +944,7 @@ function generateActionRoute(
         );
 
         return {
-          status: 200,
+          status: actionStatus(result),
           body: {
             data: {
               success: result.success,
@@ -1155,8 +1161,8 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
           const obj = schema.objectTypes.find((o) => o.name === def.objectType);
           if (!obj) {
             return createRestErrorResponse({
-              code: 'SCHEMA_TYPE_NOT_FOUND',
-              category: 'system',
+              code: 'TYPE_NOT_FOUND',
+              category: 'not_found',
               message: `Object type "${def.objectType}" not found in schema`,
               retryable: false,
               traceId: ctx.requestContext.traceId,
@@ -1175,7 +1181,7 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
             );
             if (violations.length > 0) {
               return createRestErrorResponse({
-                code: 'ACCESS_DENIED',
+                code: 'FORBIDDEN',
                 category: 'authorization',
                 message: `Cannot filter or sort on redacted fields: ${violations.join(', ')}`,
                 retryable: false,
@@ -1308,8 +1314,8 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
           const setType = schema.objectTypes.find((o) => o.name === def.objectType);
           if (!setType) {
             return createRestErrorResponse({
-              code: 'SCHEMA_TYPE_NOT_FOUND',
-              category: 'system',
+              code: 'TYPE_NOT_FOUND',
+              category: 'not_found',
               message: `Object type "${def.objectType}" not found in schema`,
               retryable: false,
               traceId: ctx.requestContext.traceId,

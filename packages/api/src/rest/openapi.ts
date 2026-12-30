@@ -13,6 +13,7 @@
  *   POST /api/v1/actions/{ActionName}   — execute action
  */
 
+import { ERROR_CATEGORIES, ERROR_CODES } from '@openfoundry/spi';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
 
 // ─── Helpers ───
@@ -267,6 +268,17 @@ function objectPaths(obj: ObjectType): Record<string, unknown> {
   return paths;
 }
 
+const actionResult = (description: string) => ({
+  description,
+  content: { 'application/json': { schema: { $ref: '#/components/schemas/ActionResult' } } },
+});
+
+/** The action itself can say so, or what is around it. */
+const failed = (description: string) => ({
+  description,
+  content: { 'application/json': { schema: { oneOf: [{ $ref: '#/components/schemas/ActionResult' }, { $ref: '#/components/schemas/ErrorResponse' }] } } },
+});
+
 function actionPath(action: ActionType): Record<string, unknown> {
   return {
     [`/api/v1/actions/${action.name}`]: {
@@ -283,22 +295,13 @@ function actionPath(action: ActionType): Record<string, unknown> {
           },
         },
         responses: {
-          '200': {
-            description: 'Action result',
-            content: {
-              'application/json': {
-                schema: {
-                  type: 'object',
-                  properties: {
-                    success: { type: 'boolean' },
-                    data: { type: 'object' },
-                    warnings: { type: 'array', items: { type: 'object' }, nullable: true },
-                  },
-                },
-              },
-            },
-          },
-          '400': { description: 'Validation error or precondition failed' },
+          '200': actionResult('Done'),
+          '403': actionResult('Refused: no permission, or no consent'),
+          '409': actionResult('Refused: the state of the data does not allow it'),
+          '422': actionResult('Refused: a parameter or a value is wrong'),
+          '400': failed('The body cannot be read'),
+          '500': failed('Not done, through a fault of the platform. Nothing was written'),
+          '504': failed('Not done, as it took too long. Nothing was written'),
           '401': { $ref: '#/components/responses/Unauthorized' },
           '429': { $ref: '#/components/responses/RateLimited' },
         },
@@ -445,14 +448,37 @@ export function generateOpenApiSpec(schema: ParsedSchema, version = '1.0.0'): Re
     },
     required: ['totalCount', 'limit', 'offset', 'hasNextPage', 'hasPreviousPage'],
   };
+  schemas['ActionResult'] = {
+    type: 'object',
+    properties: {
+      data: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean' },
+          actionId: { type: 'string' },
+          errors: {
+            type: 'array', nullable: true,
+            items: { type: 'object', properties: { code: { type: 'string' }, message: { type: 'string' }, path: { type: 'string' } }, required: ['code', 'message'] },
+          },
+          affectedObjects: {
+            type: 'array',
+            items: { type: 'object', properties: { typeName: { type: 'string' }, id: { type: 'string' }, changeType: { type: 'string', enum: ['CREATED', 'UPDATED', 'DELETED'] } } },
+          },
+        },
+        required: ['success', 'actionId', 'errors', 'affectedObjects'],
+      },
+    },
+    required: ['data'],
+  };
   schemas['ErrorResponse'] = {
     type: 'object',
+    required: ['error'],
     properties: {
       error: {
         type: 'object',
         properties: {
-          code: { type: 'string' },
-          category: { type: 'string' },
+          code: { type: 'string', description: `One of ${Object.keys(ERROR_CODES).join(', ')}, or one that a storage provider adds` },
+          category: { type: 'string', description: `One of ${ERROR_CATEGORIES.join(', ')}` },
           message: { type: 'string' },
           retryable: { type: 'boolean' },
           details: { type: 'object' },

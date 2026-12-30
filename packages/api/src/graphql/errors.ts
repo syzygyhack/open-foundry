@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { ErrorCategory, ErrorCode } from '@openfoundry/spi';
 import { toClientError } from '../client-error.js';
@@ -14,6 +15,8 @@ interface OpenFoundryErrorOptions {
   retryable: boolean;
   details?: Record<string, unknown>;
   traceId?: string;
+  /** Beside `openfoundry`: for the server, such as the HTTP status. */
+  extensions?: Record<string, unknown>;
 }
 
 /** The errors createOpenFoundryError built: the only ones wrapError passes as they are. */
@@ -25,6 +28,7 @@ const built = new WeakSet<GraphQLError>();
 export function createOpenFoundryError(opts: OpenFoundryErrorOptions): GraphQLError {
   const err = new GraphQLError(opts.message, {
     extensions: {
+      ...opts.extensions,
       // Mirrors openfoundry.code where GraphQL clients look first; without it
       // Apollo Server fills in INTERNAL_SERVER_ERROR, whatever the error was.
       code: opts.code,
@@ -33,7 +37,7 @@ export function createOpenFoundryError(opts: OpenFoundryErrorOptions): GraphQLEr
         category: opts.category,
         retryable: opts.retryable,
         details: opts.details ?? {},
-        traceId: opts.traceId,
+        traceId: opts.traceId ?? randomUUID(),
         timestamp: new Date().toISOString(),
       },
     },

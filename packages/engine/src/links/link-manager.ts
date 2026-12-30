@@ -374,7 +374,7 @@ export class LinkManager {
     if (existing.totalCount > 0) {
       const error: PlatformError = {
         code: 'CARDINALITY_VIOLATION',
-        category: 'validation',
+        category: 'conflict',
         message: `Cardinality violation: object ${objectId} already has an active outbound link of type ${linkType}`,
         retryable: false,
       };
@@ -394,7 +394,7 @@ export class LinkManager {
     if (existing.totalCount > 0) {
       const error: PlatformError = {
         code: 'CARDINALITY_VIOLATION',
-        category: 'validation',
+        category: 'conflict',
         message: `Cardinality violation: object ${objectId} already has an active inbound link of type ${linkType}`,
         retryable: false,
       };

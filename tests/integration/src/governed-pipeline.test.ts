@@ -83,10 +83,10 @@ describeWithDocker('governed pipeline (live stack)', () => {
   });
 
   it('rejects RegisterPatient when required params are missing', async () => {
-    const result = await restPost<ActionResult>('/actions/RegisterPatient', {
-      nhsNumber: makeNhsNumber((Date.now() % 1_000_000_000) + 1),
-      // name and dateOfBirth omitted
-    });
+    // name and dateOfBirth omitted
+    const res = await restRaw('/actions/RegisterPatient', { method: 'POST', body: JSON.stringify({ nhsNumber: makeNhsNumber((Date.now() % 1_000_000_000) + 1) }) });
+    expect(res.status).toBe(422);
+    const result = (await res.json()) as ActionResult;
     expect(result.data.success).toBe(false);
     const codes = (result.data.errors ?? []).map((e) => e.code);
     expect(codes).toContain('MISSING_REQUIRED_PARAM');

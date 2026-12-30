@@ -14,6 +14,7 @@ import type {
   RequestContext,
   StorageProvider,
 } from '@openfoundry/spi';
+import { isPlatformError } from '@openfoundry/spi';
 import type {
   ParsedSchema,
   ObjectType,
@@ -373,6 +374,8 @@ async function checkConstraints(
       const facts = ruleFacts(schema, rule.types, values);
       if (await rules.evaluate(rule.id, facts.values, { unknown: facts.unknown })) return;
     } catch (err) {
+      // Nobody could be asked: that says nothing about the values.
+      if (isPlatformError(err)) throw err;
       logger.warn({ rule: rule.id, err: err instanceof Error ? err.message : String(err) }, 'Constraint could not be evaluated');
       message = `Constraint on ${on} cannot be checked: ${rule.expression}`;
     }

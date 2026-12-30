@@ -16,7 +16,7 @@
  */
 
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, LinkDirective } from '@openfoundry/odl';
-import type { OntologyObject, OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory } from '@openfoundry/spi';
+import type { OntologyObject, OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory, PlatformError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import { PubSub } from 'graphql-subscriptions';
@@ -1200,23 +1200,13 @@ function generateObjectSetResolvers(
  * the CDM shape is profile-driven and intentionally flexible.
  */
 function generateCdmResolvers(resolvers: ResolverMap, deps: ApiDependencies): void {
-  // Translate a non-200 CdmResponse into a GraphQL error.
-  const throwForStatus = (status: number, body: unknown, traceId: string | undefined): never => {
-    const message =
-      (body as { error?: { message?: string } })?.error?.message ?? 'CDM request failed';
-    const category: ErrorCategory =
-      status === 401 || status === 403 ? 'authorization'
-      : status === 404 ? 'not_found'
-      : status === 400 ? 'validation'
-      : 'system';
-    throw createOpenFoundryError({
-      code: `CDM_${status}`,
-      category,
-      message,
-      retryable: false,
-      traceId,
-    });
+  // The error of a CdmResponse as a GraphQL error, with the same code.
+  const refuse = (body: unknown, traceId: string | undefined): never => {
+    const { code, category, message, retryable } = (body as { error: PlatformError }).error;
+    throw createOpenFoundryError({ code, category, message, retryable, traceId });
   };
+  const notExposed = (sourceType: string, traceId: string | undefined): never =>
+    refuse({ error: { code: 'NOT_FOUND', category: 'not_found', message: `CDM source type '${sourceType}' is not exposed.`, retryable: false } }, traceId);
 
   // Query: cdmMetadata: JSON! — public profile + compatibility matrix + gaps.
   resolvers['Query']!['cdmMetadata'] = async () => buildCdmMetadata();
@@ -1228,10 +1218,10 @@ function generateCdmResolvers(resolvers: ResolverMap, deps: ApiDependencies): vo
     ctx: ResolverContext,
   ) => {
     if (!OBJECT_SOURCE_TYPES.includes(args.sourceType)) {
-      throwForStatus(404, { error: { message: `CDM source type '${args.sourceType}' is not exposed.` } }, ctx.requestContext.traceId);
+      notExposed(args.sourceType, ctx.requestContext.traceId);
     }
     const res = await handleObjectRead(deps, ctx.user, args.sourceType, args.id);
-    if (res.status !== 200) throwForStatus(res.status, res.body, ctx.requestContext.traceId);
+    if (res.status !== 200) refuse(res.body, ctx.requestContext.traceId);
     return res.body;
   };
 
@@ -1242,10 +1232,10 @@ function generateCdmResolvers(resolvers: ResolverMap, deps: ApiDependencies): vo
     ctx: ResolverContext,
   ) => {
     if (!OBJECT_SOURCE_TYPES.includes(args.sourceType)) {
-      throwForStatus(404, { error: { message: `CDM source type '${args.sourceType}' is not exposed.` } }, ctx.requestContext.traceId);
+      notExposed(args.sourceType, ctx.requestContext.traceId);
     }
     const res = await handleObjectList(deps, ctx.user, args.sourceType);
-    if (res.status !== 200) throwForStatus(res.status, res.body, ctx.requestContext.traceId);
+    if (res.status !== 200) refuse(res.body, ctx.requestContext.traceId);
     return res.body;
   };
 
@@ -1261,7 +1251,7 @@ function generateCdmResolvers(resolvers: ResolverMap, deps: ApiDependencies): vo
       { method: 'GET', path: 'Encounter', query: { patient: args.patient }, user: ctx.user },
       ctx.user,
     );
-    if (res.status !== 200) throwForStatus(res.status, res.body, ctx.requestContext.traceId);
+    if (res.status !== 200) refuse(res.body, ctx.requestContext.traceId);
     return res.body;
   };
 }

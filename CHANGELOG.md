@@ -28,6 +28,15 @@ are called out under **Breaking changes**.
   the condition out if there is nothing to compare with.
 - **A saved set is refused when it is saved** if it names a type, field or function that does not exist, or if its `limit` is
   not a whole number above 0. One that was saved before is refused when it is run, as far as its filter is wrong.
+- **Over REST an action that is refused no longer answers 200.** The body is the same, with `success: false`. The
+  status is 403 without permission or consent, 409 if the state of the data does not allow it, and 422 if a parameter or value is wrong.
+  An action that broke off through a fault of the platform answers 500, or 504 if it took too long, and has written nothing. A client that throws away the body of an answer that is not 200 has to read it.
+- **Every other error has one form,** `{ "error": { code, category, message, retryable, details, traceId, timestamp } }`. Those for a login
+  and for too many requests lacked most of it, the CDM API had numbers for codes (in GraphQL `CDM_403` and the like), and a body that is not JSON, or an
+  address that does not exist, got a page of HTML.
+- **Two codes are gone.** A field that is hidden from the caller gives `FORBIDDEN` everywhere; REST said `ACCESS_DENIED` in lists, search and
+  saved sets. A saved set whose type no pack has any more gives `TYPE_NOT_FOUND` with 404, not `SCHEMA_TYPE_NOT_FOUND` with 500. The specification lists all codes (section 8.8).
+- **`CARDINALITY_VIOLATION` always has the category `conflict`.** From the engine it was `validation`.
 - **`GET /admin/packs` needs a login with the role `admin`.** It answered anybody.
 - **An action is refused if a rule in it cannot be evaluated.** An effect whose
   `condition` failed to evaluate was skipped while the rest was applied, and a
@@ -402,6 +411,9 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **An action no longer fails because telling others about it did.** If the handler of a side effect threw an error, the caller got
+  a 500 although everything was written.
+- **If rules cannot be evaluated for a moment, the caller is told so,** and not that the data or the parameters are wrong.
 - **No part of a filter is passed over.** With PostgreSQL an unknown operator, a condition without one, or an `or` beside an `and` was
   dropped, and the rest found more than was asked for, up to every object that the caller may see. In GraphQL the same
   happened to `{ eq: $id }` if the variable was null or left out. (Beside another operator on the same field, one

@@ -5101,27 +5101,57 @@ paths:
                 - ruleName
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/OpenCase:
     post:
       tags:
@@ -5150,27 +5180,57 @@ paths:
                 - assignedAnalyst
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/AssignAlertToCase:
     post:
       tags:
@@ -5193,27 +5253,57 @@ paths:
                 - investigationCase
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/FreezeAccount:
     post:
       tags:
@@ -5236,27 +5326,57 @@ paths:
                 - reason
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/FileReport:
     post:
       tags:
@@ -5288,27 +5408,57 @@ paths:
                 - reportingEntity
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/SubmitReport:
     post:
       tags:
@@ -5331,27 +5481,57 @@ paths:
                 - investigationCase
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/AdmitPatient:
     post:
       tags:
@@ -5383,27 +5563,57 @@ paths:
                 - consultant
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/DischargePatient:
     post:
       tags:
@@ -5429,27 +5639,57 @@ paths:
                 - destination
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/TransferWard:
     post:
       tags:
@@ -5478,27 +5718,57 @@ paths:
                 - toWard
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/CleanBed:
     post:
       tags:
@@ -5518,27 +5788,57 @@ paths:
                 - bed
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/RegisterPatient:
     post:
       tags:
@@ -5580,27 +5880,57 @@ paths:
                 - dateOfBirth
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/CreateOrder:
     post:
       tags:
@@ -5642,27 +5972,57 @@ paths:
                 - requestedDeliveryDate
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/ShipOrder:
     post:
       tags:
@@ -5698,27 +6058,57 @@ paths:
                 - estimatedArrival
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/ReceiveShipment:
     post:
       tags:
@@ -5756,27 +6146,57 @@ paths:
                 - stockLevel
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/actions/CancelOrder:
     post:
       tags:
@@ -5799,27 +6219,57 @@ paths:
                 - order
       responses:
         "200":
-          description: Action result
+          description: Done
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  success:
-                    type: boolean
-                  data:
-                    type: object
-                  warnings:
-                    type: array
-                    items:
-                      type: object
-                    nullable: true
+                $ref: "#/components/schemas/ActionResult"
         "400":
-          description: Validation error or precondition failed
+          description: The body cannot be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: "Refused: no permission, or no consent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "409":
+          description: "Refused: the state of the data does not allow it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
+        "422":
+          description: "Refused: a parameter or a value is wrong"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResult"
         "429":
           $ref: "#/components/responses/RateLimited"
+        "500":
+          description: Not done, through a fault of the platform. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Not done, as it took too long. Nothing was written
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ActionResult"
+                  - $ref: "#/components/schemas/ErrorResponse"
   /api/v1/relationships:
     post:
       tags:
@@ -6829,16 +7279,75 @@ components:
         - offset
         - hasNextPage
         - hasPreviousPage
+    ActionResult:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            success:
+              type: boolean
+            actionId:
+              type: string
+            errors:
+              type: array
+              nullable: true
+              items:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  path:
+                    type: string
+                required:
+                  - code
+                  - message
+            affectedObjects:
+              type: array
+              items:
+                type: object
+                properties:
+                  typeName:
+                    type: string
+                  id:
+                    type: string
+                  changeType:
+                    type: string
+                    enum:
+                      - CREATED
+                      - UPDATED
+                      - DELETED
+          required:
+            - success
+            - actionId
+            - errors
+            - affectedObjects
+      required:
+        - data
     ErrorResponse:
       type: object
+      required:
+        - error
       properties:
         error:
           type: object
           properties:
             code:
               type: string
+              description: One of VALIDATION_ERROR, INVALID_FILTER, INVALID_ARGUMENT, INVALID_OPERATION, INVALID_PARAM,
+                INVALID_RELATION, INVALID_LINK_TYPE, NO_CONSENT_SUBJECTS, INVALID_SUBJECT_TYPE, INVALID_PURPOSE,
+                INVALID_DECISION, MISSING_REQUIRED_PARAM, MISSING_QUERY, UNKNOWN_ACTION, SCHEMA_VIOLATION,
+                REFERENTIAL_INTEGRITY, AGGREGATE_TOO_LARGE, QUERY_TOO_COMPLEX, UNAUTHENTICATED, UNAUTHORIZED, FORBIDDEN,
+                AUTHORIZATION_DENIED, CONSENT_DENIED, CONSENT_UNKNOWN, PRECONDITION_FAILED, PRECONDITION_EVAL_ERROR,
+                EFFECT_EXECUTION_ERROR, CARDINALITY_VIOLATION, VERSION_CONFLICT, OPTIMISTIC_LOCK_FAILED, NOT_FOUND,
+                OBJECT_NOT_FOUND, LINK_NOT_FOUND, TYPE_NOT_FOUND, OBJECT_SET_NOT_FOUND, MANIFEST_NOT_FOUND,
+                RATE_LIMITED, QUOTA_EXCEEDED, INTERNAL_ERROR, PROVIDER_ERROR, NOT_CONFIGURED, CONSENT_NOT_CONFIGURED,
+                CONSENT_WRITE_FAILED, RELATIONSHIP_WRITE_FAILED, OPERATION_TIMEOUT, or one that a storage provider adds
             category:
               type: string
+              description: One of validation, authorization, consent, conflict, rate_limit, quota, not_found, system, timeout
             message:
               type: string
             retryable:

@@ -26,8 +26,9 @@ import type {
   RequestContext,
   DateTime,
   ConsentSubject,
+  ErrorCategory,
 } from '@openfoundry/spi';
-import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
+import { ERROR_CODES, isPlatformError, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
 import { checkWritable, concernsSubjects, isReference, ruleFacts, subjectsOf, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
@@ -117,8 +118,9 @@ function now(): DateTime {
   return new Date().toISOString() as DateTime;
 }
 
-function failResult(actionId: string, errors: ActionError[]): ActionResult {
-  return { success: false, actionId, errors, affectedObjects: [] };
+function failResult(actionId: string, errors: ActionError[], failure?: ErrorCategory): ActionResult {
+  failure ??= ERROR_CODES[errors[0]!.code as keyof typeof ERROR_CODES] ?? 'validation';
+  return { success: false, actionId, errors, failure, affectedObjects: [] };
 }
 
 /**
@@ -283,6 +285,15 @@ function clientMessage(err: unknown): string {
 }
 const ACTION_FAILED = 'The action could not be applied';
 
+/** Whose fault it is that an effect failed: of the values, of the state that the data is in, or ours. */
+function failureOf(err: unknown): ErrorCategory {
+  // What the action wants to change has gone.
+  if (isPlatformError(err)) return err.category === 'not_found' ? 'conflict' : err.category;
+  const code = String((err as { code?: unknown } | null)?.code ?? '');
+  if (/^22[0-9A-Z]{3}$/.test(code)) return 'validation';
+  return code === '23505' ? 'conflict' : 'system';
+}
+
 /**
  * What is logged of an error. PostgreSQL and its triggers can put submitted values,
  * such as a patient's number, in the text of any error, so of those only the
@@ -297,7 +308,7 @@ function loggable(err: unknown): unknown {
 
 /** An effect that cannot be applied as the manifest describes it. */
 const effectError = (message: string): OpenFoundryError =>
-  new OpenFoundryError({ code: 'EFFECT_EXECUTION_ERROR', category: 'validation', message });
+  new OpenFoundryError({ code: 'EFFECT_EXECUTION_ERROR', category: 'conflict', message });
 
 const fieldsOf = (schema: ParsedSchema, type: string): readonly FieldDefinition[] =>
   [...schema.objectTypes, ...schema.linkTypes].find((t) => t.name === type)?.fields ?? [];
@@ -422,7 +433,7 @@ export class ActionExecutor {
       if (this.config.consentManager) about = await this.concernedAtEnds(ending, schema, reader);
     } catch (err) {
       logger.error({ err: loggable(err), actionId, action: manifest.action }, 'The links to delete could not be read');
-      return failResult(actionId, [{ code: 'EFFECT_EXECUTION_ERROR', message: clientMessage(err) }]);
+      return failResult(actionId, [{ code: 'EFFECT_EXECUTION_ERROR', message: clientMessage(err) }], failureOf(err));
     }
 
     // The permission on what nobody gave to the action, but that it changes.
@@ -458,9 +469,10 @@ export class ActionExecutor {
         holds = await this.evaluateRule(rule, resolvedVariables, schema);
       } catch (err) {
         logger.warn({ rule: rule.id, err: loggable(err) }, 'Precondition could not be evaluated');
+        const ours = isPlatformError(err);
         return failResult(actionId, [
-          { code: 'PRECONDITION_EVAL_ERROR', message: `Precondition cannot be checked: ${rule.expression}` },
-        ]);
+          { code: 'PRECONDITION_EVAL_ERROR', message: ours ? clientMessage(err) : `Precondition cannot be checked: ${rule.expression}` },
+        ], ours ? failureOf(err) : undefined);
       }
       if (!holds) {
         return failResult(actionId, [{ code: 'PRECONDITION_FAILED', message: manifest.preconditions[i]!.error }]);
@@ -504,11 +516,11 @@ export class ActionExecutor {
           code: 'VALIDATION_ERROR',
           message: f.message,
           path: f.field ? `${err.target}.${f.field}` : err.target,
-        })));
+        })), err.failures.every((f) => f.step === 'uniqueness') ? 'conflict' : 'validation');
       }
       const message = clientMessage(err);
       logger[message === ACTION_FAILED ? 'error' : 'warn']({ err: loggable(err), actionId, action: manifest.action }, 'Applying the effects failed; rolled back');
-      return failResult(actionId, [{ code: 'EFFECT_EXECUTION_ERROR', message }]);
+      return failResult(actionId, [{ code: 'EFFECT_EXECUTION_ERROR', message }], failureOf(err));
     }
 
     // ------------------------------------------------------------------
@@ -519,7 +531,12 @@ export class ActionExecutor {
       let error: string | undefined = `"${object}" is no object of the action`;
       if (isObject(about)) {
         const subject = { action: manifest.action, object: { type: about._type, id: about._id } };
-        ({ error } = await this.config.sideEffectHandler!.execute(name, type, this.withValues(config, effectContext, schema), subject));
+        try {
+          ({ error } = await this.config.sideEffectHandler!.execute(name, type, this.withValues(config, effectContext, schema), subject));
+        } catch (err) {
+          // The action is done, whatever becomes of this.
+          error = err instanceof Error ? err.message : String(err);
+        }
       }
       if (error !== undefined) logger.error({ err: error, actionId, sideEffect: name }, 'Side effect failed');
     }
@@ -1176,6 +1193,7 @@ export class ActionExecutor {
       return await this.evaluateRule(rule, context, schema);
     } catch (err) {
       logger.warn({ rule: rule.id, err: loggable(err) }, 'Condition could not be evaluated');
+      if (isPlatformError(err)) throw err;
       throw effectError(`Condition cannot be checked: ${rule.expression}`);
     }
   }

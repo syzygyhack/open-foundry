@@ -31,7 +31,9 @@ describe('limits on operations over the WebSocket', () => {
     const check = guard(false, 2);
     expect(await check(user, '{ a { b } }')).toBeUndefined();
     expect(await check(user, '{ nope }')).toHaveLength(1);
-    expect(codes(await check(user, '{ a { b } }'))).toEqual(['RATE_LIMITED']);
+    const refused = await check(user, '{ a { b } }');
+    expect(codes(refused)).toEqual(['RATE_LIMITED']);
+    expect(refused![0]!.extensions).toMatchObject({ retryAfter: expect.any(Number), openfoundry: { category: 'rate_limit', retryable: true, traceId: expect.any(String) } });
     expect(await check({ id: 'u2', tenantId: 't1' }, '{ a { b } }')).toBeUndefined();
   });
 

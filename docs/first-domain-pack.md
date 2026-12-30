@@ -383,7 +383,7 @@ curl -s -X POST localhost:4000/api/v1/actions/BorrowBook \
 
 A success returns `data.success: true` and the objects it changed. Read the book
 back and its status is `ON_LOAN`. Call the same action again and the precondition
-rejects it — `That book is not available to borrow` — with nothing written.
+rejects it with status 409 — `That book is not available to borrow` — and nothing is written.
 
 Everything else follows from the schema: the book is queryable over GraphQL, its
 history is at `/api/v1/books/<id>/history`, and the borrow emitted an event on

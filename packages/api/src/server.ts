@@ -29,7 +29,6 @@ import { useServer } from 'graphql-ws/use/ws';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import { GraphQLError } from 'graphql';
 import { expressMiddleware } from '@as-integrations/express5';
 import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
@@ -60,6 +59,8 @@ import { InMemorySubscribableEventBus, SubscriptionManager } from './subscriptio
 import type { SubscribableEventBus } from './subscriptions/index.js';
 import { RedpandaEventBus } from './events/index.js';
 import type { ApiDependencies, ResolverContext } from './graphql/types.js';
+import { createOpenFoundryError } from './graphql/errors.js';
+import { answerUnknownAddress, answerUnreadable, sendError, sendThrown } from './rest/errors.js';
 import type { RestRequest } from './rest/types.js';
 import {
   parsePostgresUrl,
@@ -617,9 +618,7 @@ async function main(): Promise<void> {
         const key = (ctx as { extra?: object }).extra ?? ctx;
         const count = subscriptionCounts.get(key) ?? 0;
         if (count >= MAX_SUBSCRIPTIONS_PER_CONNECTION) {
-          return [new GraphQLError('Subscription limit exceeded', {
-            extensions: { code: 'RATE_LIMITED' },
-          })];
+          return [createOpenFoundryError({ code: 'RATE_LIMITED', category: 'rate_limit', message: 'Subscription limit exceeded', retryable: true })];
         }
         // Counted before anything is awaited, so a burst cannot pass the check
         // together; an operation refused below never reaches onComplete.
@@ -691,7 +690,7 @@ async function main(): Promise<void> {
       const result = await ipRateLimiter.check({ tenantId: 'global', principalId: ip });
       if (!result.allowed) {
         res.setHeader('Retry-After', String(Math.ceil((result.resetAt - Date.now()) / 1000)));
-        res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many requests', retryable: true } });
+        sendError(res, 'RATE_LIMITED', 'Too many requests');
         return;
       }
     } catch (err) {
@@ -782,12 +781,9 @@ async function main(): Promise<void> {
           // Rate limit check
           const rlResult = await rateLimiter.check({ tenantId: user.tenantId, principalId: user.id } as RateLimitIdentity);
           if (!rlResult.allowed) {
-            throw new GraphQLError(`Rate limit exceeded (by ${rlResult.exceededBy})`, {
-              extensions: {
-                code: 'RATE_LIMITED',
-                http: { status: 429 },
-                retryAfter: Math.ceil((rlResult.resetAt - Date.now()) / 1000),
-              },
+            throw createOpenFoundryError({
+              code: 'RATE_LIMITED', category: 'rate_limit', message: `Rate limit exceeded (by ${rlResult.exceededBy})`, retryable: true,
+              extensions: { http: { status: 429 }, retryAfter: Math.ceil((rlResult.resetAt - Date.now()) / 1000) },
             });
           }
 
@@ -795,11 +791,9 @@ async function main(): Promise<void> {
         } catch (err) {
           // Map auth failures to proper GraphQL errors with 401 status
           if (err && typeof err === 'object' && 'status' in err && (err as { status: number }).status === 401) {
-            throw new GraphQLError('Authentication required', {
-              extensions: {
-                code: 'UNAUTHENTICATED',
-                http: { status: 401 },
-              },
+            throw createOpenFoundryError({
+              code: 'UNAUTHENTICATED', category: 'authorization', message: 'Authentication required', retryable: false,
+              extensions: { http: { status: 401 } },
             });
           }
           throw err;
@@ -825,7 +819,7 @@ async function main(): Promise<void> {
         const rlResult = await rateLimiter.check({ tenantId: user.tenantId, principalId: user.id } as RateLimitIdentity);
         if (!rlResult.allowed) {
           res.setHeader('Retry-After', String(Math.ceil((rlResult.resetAt - Date.now()) / 1000)));
-          res.status(429).json({ error: { code: 'RATE_LIMITED', message: `Rate limit exceeded (by ${rlResult.exceededBy})`, retryable: true } });
+          sendError(res, 'RATE_LIMITED', `Rate limit exceeded (by ${rlResult.exceededBy})`);
           return;
         }
 
@@ -841,22 +835,7 @@ async function main(): Promise<void> {
         const result = await route.handler(restReq, ctx);
         res.status(result.status).json(result.body);
       } catch (err) {
-        if (err && typeof err === 'object' && 'status' in err && (err as { status: number }).status === 401) {
-          res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Authentication required' } });
-          return;
-        }
-        logger.error({ err: err instanceof Error ? err.message : 'unknown' }, 'REST handler error');
-        res.status(500).json({
-          error: {
-            code: 'INTERNAL_ERROR',
-            category: 'system',
-            message: 'Internal server error',
-            retryable: false,
-            details: {},
-            traceId: 'unknown',
-            timestamp: new Date().toISOString(),
-          },
-        });
+        sendThrown(res, err, 'A REST request');
       }
     });
   }
@@ -894,7 +873,7 @@ async function main(): Promise<void> {
       const rlResult = await rateLimiter.check({ tenantId: user.tenantId, principalId: user.id } as RateLimitIdentity);
       if (!rlResult.allowed) {
         res.setHeader('Retry-After', String(Math.ceil((rlResult.resetAt - Date.now()) / 1000)));
-        res.status(429).json({ error: { code: 429, message: 'Rate limit exceeded' } });
+        sendError(res, 'RATE_LIMITED', `Rate limit exceeded (by ${rlResult.exceededBy})`);
         return;
       }
 
@@ -915,12 +894,7 @@ async function main(): Promise<void> {
         res.status(result.status).json(result.body);
       }
     } catch (err) {
-      if (err && typeof err === 'object' && 'status' in err && (err as { status: number }).status === 401) {
-        res.status(401).json({ error: { code: 401, message: 'Authentication required' } });
-        return;
-      }
-      logger.error({ err: err instanceof Error ? err.message : 'unknown' }, 'CDM handler error');
-      res.status(500).json({ error: { code: 500, message: 'Internal server error' } });
+      sendThrown(res, err, 'A CDM request');
     }
   });
   } // end cdm capability gate
@@ -968,6 +942,9 @@ async function main(): Promise<void> {
     }
   });
   } // end fhir capability gate
+
+  app.use(answerUnknownAddress);
+  app.use(answerUnreadable);
 
   // ── Graceful shutdown ──
   const SHUTDOWN_TIMEOUT_MS = 5_000;

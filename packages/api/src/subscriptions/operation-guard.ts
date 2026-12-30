@@ -8,6 +8,7 @@
 
 import { GraphQLError, NoSchemaIntrospectionCustomRule, parse, specifiedRules, validate } from 'graphql';
 import type { DocumentNode, GraphQLSchema } from 'graphql';
+import { createOpenFoundryError } from '../graphql/errors.js';
 import type { QueryComplexityAnalyzer, RateLimiter } from '../governance/index.js';
 
 export interface OperationGuardConfig {
@@ -30,8 +31,9 @@ export function createOperationGuard(config: OperationGuardConfig): OperationGua
     // First, as over HTTP: a refused operation counts too.
     const rate = await config.rateLimiter.check({ tenantId: user.tenantId, principalId: user.id });
     if (!rate.allowed) {
-      return [new GraphQLError(`Rate limit exceeded (by ${rate.exceededBy})`, {
-        extensions: { code: 'RATE_LIMITED', retryAfter: Math.ceil((rate.resetAt - Date.now()) / 1000) },
+      return [createOpenFoundryError({
+        code: 'RATE_LIMITED', category: 'rate_limit', message: `Rate limit exceeded (by ${rate.exceededBy})`, retryable: true,
+        extensions: { retryAfter: Math.ceil((rate.resetAt - Date.now()) / 1000) },
       })];
     }
 

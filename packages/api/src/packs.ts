@@ -12,7 +12,7 @@ import { compilePacks, findPacks } from '@openfoundry/packs';
 import type { CompiledPack, CompiledPacks } from '@openfoundry/packs';
 import type { Request, Response } from 'express';
 import type { AuthenticatedUserInfo } from './graphql/types.js';
-import { logger } from './logger.js';
+import { sendError, sendThrown } from './rest/errors.js';
 
 /** Throws a PackError with everything that is wrong with them. */
 export function loadPacks(names: readonly string[] = packNames(process.env['DOMAIN_PACKS'])): CompiledPacks {
@@ -54,14 +54,9 @@ export function packsRoute(loaded: object, authenticate: (req: Request) => Promi
     try {
       const { roles } = await authenticate(req);
       if (roles.includes('admin')) res.json(loaded);
-      else res.status(403).json({ error: { code: 'FORBIDDEN', message: 'This needs the role "admin"' } });
+      else sendError(res, 'FORBIDDEN', 'This needs the role "admin"');
     } catch (err) {
-      if ((err as { status?: unknown } | null)?.status === 401) {
-        res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Authentication required' } });
-        return;
-      }
-      logger.error({ err: err instanceof Error ? err.message : 'unknown' }, 'GET /admin/packs failed');
-      res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+      sendThrown(res, err, 'GET /admin/packs');
     }
   };
 }

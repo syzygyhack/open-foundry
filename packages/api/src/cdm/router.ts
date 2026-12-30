@@ -14,11 +14,13 @@
  *   GET /api/v1/cdm/Encounter?patient={id}    → admission projection (link-kind, via AdmittedTo)
  */
 
+import { ERROR_CODES } from '@openfoundry/spi';
 import type { FilterExpression, FieldPredicate } from '@openfoundry/spi';
 import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
 import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { logger } from '../logger.js';
+import { createRestErrorResponse } from '../rest/errors.js';
 import { getAllLinks, toSnakeCase } from '../utils.js';
 import { NHS_ACUTE_CDM_PROFILE } from './profile.js';
 import { projectToCdm, findMappingBySourceType } from './mappers.js';
@@ -60,8 +62,11 @@ function jsonHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json; charset=utf-8' };
 }
 
-function error(status: number, message: string): CdmResponse {
-  return { status, headers: jsonHeaders(), body: { error: { code: status, message } } };
+const CODES = { 400: 'VALIDATION_ERROR', 401: 'UNAUTHENTICATED', 403: 'FORBIDDEN', 404: 'NOT_FOUND', 405: 'INVALID_OPERATION', 500: 'INTERNAL_ERROR' } as const;
+
+function error(status: keyof typeof CODES, message: string, code: keyof typeof ERROR_CODES = CODES[status]): CdmResponse {
+  const { body } = createRestErrorResponse({ code, category: ERROR_CODES[code], message, retryable: status === 500 });
+  return { status, headers: jsonHeaders(), body };
 }
 
 /** Object-kind source types exposed via list/by-id routes. */
@@ -172,7 +177,7 @@ export async function handleObjectRead(
     );
 
     if (await consentGateForType(sourceType, deps)?.isRestricted(obj, user.id, user.tenantId)) {
-      return error(403, 'Consent denied for this record.');
+      return error(403, 'Consent denied for this record.', 'CONSENT_DENIED');
     }
 
     const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!;

@@ -344,7 +344,7 @@ describe('LinkManager', () => {
         linkManager.createLink('PatientAssignedToBed', patientId, bed2Id, undefined, ctx),
       ).rejects.toMatchObject({
         code: 'CARDINALITY_VIOLATION',
-        category: 'validation',
+        category: 'conflict',
       });
     });
 
@@ -361,7 +361,7 @@ describe('LinkManager', () => {
         linkManager.createLink('PatientAssignedToBed', patient2Id, bedId, undefined, ctx),
       ).rejects.toMatchObject({
         code: 'CARDINALITY_VIOLATION',
-        category: 'validation',
+        category: 'conflict',
       });
     });
 
@@ -419,7 +419,7 @@ describe('LinkManager', () => {
         linkManager.createLink('WardContainsBed', ward2Id, bedId, undefined, ctx),
       ).rejects.toMatchObject({
         code: 'CARDINALITY_VIOLATION',
-        category: 'validation',
+        category: 'conflict',
       });
     });
   });
@@ -440,7 +440,7 @@ describe('LinkManager', () => {
         linkManager.createLink('PatientPrimaryWard', patientId, ward2Id, undefined, ctx),
       ).rejects.toMatchObject({
         code: 'CARDINALITY_VIOLATION',
-        category: 'validation',
+        category: 'conflict',
       });
     });
 

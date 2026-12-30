@@ -2078,7 +2078,7 @@ The ODL code generator types a nullable `@sensitive` scalar field in its generat
 - **Aggregates** (REST and GraphQL): fields, `groupBy`, filter, and on REST the fields behind `orderBy` (GraphQL aggregates take no `orderBy`). Each name must be in the caller's visible set (`count(*)` names none); there is no system-field exemption. An `orderBy` may name the aggregate's outputs, by alias or by implicit name (`<fn>_<field>`, such as `count_*`), unless the name is also a declared field, which is then checked as that field. A caller who may see no objects gets an empty result before the check.
 - **Search** (REST and GraphQL): named fields must be visible (`_id` as the primary field; no system-field exemption); a GraphQL search's `filter` follows the list rules. If such a caller names no fields, the API searches the visible, stored (not primary, `@computed` or `@link`), single-valued `String` properties whose names do not start with `_`. An empty list searches nothing: GraphQL `fields: []`, or a REST `fields` value with only separators (`fields=,`); an empty REST `fields=` counts as naming no fields. REST reads every `fields` parameter (`?fields=a&fields=b`, each comma-separated). A caller who may see no objects gets an empty result before the named fields are checked.
 
-A hidden field is refused: REST answers 403 (error code `ACCESS_DENIED` for list filters, saved-set execution and search, `FORBIDDEN` for aggregates), GraphQL with `extensions.openfoundry.code` `FORBIDDEN`. Callers without field restrictions are not checked, and their searches use the provider defaults (§8.1).
+A hidden field is refused: REST answers 403 (`FORBIDDEN`), GraphQL with `extensions.openfoundry.code` `FORBIDDEN`. Callers without field restrictions are not checked, and their searches use the provider defaults (§8.1).
 
 #### 7.1.4 Permission Evaluation
 
@@ -2278,7 +2278,7 @@ consentPurposes:           # what else consent can be recorded for
 
 #### 7.3.1 Consent in the Query Pipeline
 
-> **Partly built.** A FHIR or CDM read of one record is refused (403, or `CDM_403` in GraphQL) instead of giving a reduced record.
+> **Partly built.** A FHIR or CDM read of one record is refused (403) instead of giving a reduced record.
 
 For read operations, the consent check runs **after** the ReBAC permission check and **before** the response is assembled:
 
@@ -2741,8 +2741,6 @@ Governance denials return structured `RATE_LIMITED` or `QUOTA_EXCEEDED` errors (
 
 ### 8.8 Unified Error Model
 
-> **Partly built.** Errors for sign-in and rate limits, and those of the CDM API, have a shorter form. An action that is refused answers 200 with `success: false`; one that breaks off can answer 500.
-
 All APIs return a consistent machine-readable error envelope.
 
 ```json
@@ -2759,22 +2757,26 @@ All APIs return a consistent machine-readable error envelope.
 }
 ```
 
-Error categories:
+Codes of the platform:
 
-- `validation`
-- `authorization`
-- `consent`
-- `conflict`
-- `rate_limit`
-- `quota`
-- `not_found`
-- `system`
-- `timeout`
+| Category | Codes |
+|---|---|
+| `validation` | `VALIDATION_ERROR`, `INVALID_FILTER`, `INVALID_ARGUMENT`, `INVALID_OPERATION`, `INVALID_PARAM`, `INVALID_RELATION`, `INVALID_LINK_TYPE`, `NO_CONSENT_SUBJECTS`, `INVALID_SUBJECT_TYPE`, `INVALID_PURPOSE`, `INVALID_DECISION`, `MISSING_REQUIRED_PARAM`, `MISSING_QUERY`, `UNKNOWN_ACTION`, `SCHEMA_VIOLATION`, `REFERENTIAL_INTEGRITY`, `AGGREGATE_TOO_LARGE`, `QUERY_TOO_COMPLEX` |
+| `authorization` | `UNAUTHENTICATED`, `UNAUTHORIZED`, `FORBIDDEN`, `AUTHORIZATION_DENIED` |
+| `consent` | `CONSENT_DENIED`, `CONSENT_UNKNOWN` |
+| `conflict` | `PRECONDITION_FAILED`, `PRECONDITION_EVAL_ERROR`, `EFFECT_EXECUTION_ERROR`, `CARDINALITY_VIOLATION`, `VERSION_CONFLICT`, `OPTIMISTIC_LOCK_FAILED` |
+| `rate_limit` | `RATE_LIMITED` |
+| `quota` | `QUOTA_EXCEEDED` |
+| `not_found` | `NOT_FOUND`, `OBJECT_NOT_FOUND`, `LINK_NOT_FOUND`, `TYPE_NOT_FOUND`, `OBJECT_SET_NOT_FOUND`, `MANIFEST_NOT_FOUND` |
+| `system` | `INTERNAL_ERROR`, `PROVIDER_ERROR`, `NOT_CONFIGURED`, `CONSENT_NOT_CONFIGURED`, `CONSENT_WRITE_FAILED`, `RELATIONSHIP_WRITE_FAILED` |
+| `timeout` | `OPERATION_TIMEOUT` |
+
+None of them goes away or changes its category within a major version; new ones can come. A storage provider may add its own.
 
 Transport mapping:
 
 1. GraphQL: error envelope appears in `errors[].extensions.openfoundry`, and the same `code` in `errors[].extensions.code`, where GraphQL clients and gateways look for it.
-2. REST: envelope is returned in the response body (`{ "error": { ... } }`) with HTTP status mapping. FHIR: the FHIR handler, including its own authentication and rate-limit answers, returns errors as an `OperationOutcome`; the gateway-wide pre-authentication rate limiter runs first and can answer a FHIR URL with `429` and the REST envelope.
+2. REST: envelope is returned in the response body (`{ "error": { ... } }`) with HTTP status mapping: `validation` 400, `authorization` and `consent` 403 (401 without a valid login), `not_found` 404, `conflict` 409, `rate_limit` and `quota` 429, `timeout` 504, `system` 500. An address that does not exist and a body that cannot be read are answered in the same form; `/metrics` and the health routes, which are for operators, have their own. **An action that is refused** keeps the body of an action result, with `success: false`, and answers 403 (permission, consent), 409 (the state of the data does not allow it) or 422 (a parameter or value is wrong); 500 or 504 if it broke off, and then nothing was written. FHIR: the FHIR handler, including its own authentication and rate-limit answers, returns errors as an `OperationOutcome`; the gateway-wide pre-authentication rate limiter runs first and can answer a FHIR URL with `429` and the REST envelope.
 3. SDKs: typed exceptions are generated from `code` + `category`.
 4. Only a platform error reaches the client with its own code, message and details: a thrown `PlatformError` (`code`, `category`, `message`, `retryable`; `OpenFoundryError` in the SPI is one), or an error carrying one of the well-known codes above. A provider marks an error, including one with its own extension code, that way. Any other error -- a database error with its SQLSTATE, a Node error (`ERR_INVALID_URL`, `ECONNREFUSED`), an SDK error -- is `INTERNAL_ERROR` with a generic message. System and timeout errors never carry their own message or details.
 

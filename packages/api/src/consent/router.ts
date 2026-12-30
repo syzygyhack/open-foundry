@@ -12,6 +12,7 @@
  * the patient that was there before.
  */
 
+import type { ERROR_CODES } from '@openfoundry/spi';
 import type { ConsentSubject } from '@openfoundry/spi';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import type { RestRoute, RestRequest, RestResponse } from '../rest/types.js';
@@ -27,7 +28,7 @@ export const DEFAULT_CONSENT_RECORDER_ROLES = ['admin'] as const;
 
 export interface ConsentChangeResult {
   ok: boolean;
-  code?: string;
+  code?: keyof typeof ERROR_CODES;
   category?: 'validation' | 'authorization' | 'system';
   message?: string;
   data?: Record<string, unknown>;
@@ -58,7 +59,7 @@ export async function applyConsentRecord(
 ): Promise<ConsentChangeResult> {
   const b = (body ?? {}) as ConsentBody;
   const recorderRoles = deps.consentRecorderRoles ?? DEFAULT_CONSENT_RECORDER_ROLES;
-  const refuse = (code: string, message: string): ConsentChangeResult => ({ ok: false, code, category: 'validation', message });
+  const refuse = (code: keyof typeof ERROR_CODES, message: string): ConsentChangeResult => ({ ok: false, code, category: 'validation', message });
 
   const id = typeof b.subject === 'string' ? b.subject.trim() : '';
   if (!id) return refuse('VALIDATION_ERROR', 'Missing required field: subject');

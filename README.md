@@ -71,7 +71,7 @@ curl -X POST localhost:4000/api/v1/actions/BorrowBook \
 # → success, book UPDATED, BorrowedBy CREATED
 
 curl -X POST localhost:4000/api/v1/actions/BorrowBook ...   # again
-# → PRECONDITION_FAILED: That book is not available to borrow
+# → 409, PRECONDITION_FAILED: That book is not available to borrow
 ```
 
 The book is now queryable over REST and GraphQL, its version history is at

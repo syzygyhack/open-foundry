@@ -145,14 +145,19 @@ describe('when something goes wrong', () => {
     const evaluator = await start([SLOW, YES], { threads: 1, ruleMs: 100, pauseMs: 1000 });
     const { limits } = evaluator as unknown as { limits: Limits };
     limits.startMs = 1;
-    const stopped = outcome(evaluator.evaluate('slow', SLOW_VALUES));
+    const slow = evaluator.evaluate('slow', SLOW_VALUES);
+    const stopped = outcome(slow);
     const waiting = outcome(evaluator.evaluate('yes', { v: true }));
     expect(await stopped).toBe('slow: the rule took too long');
+    await expect(slow).rejects.toMatchObject({ category: 'timeout' });
     expect(await waiting).toBe('yes: rules cannot be evaluated at the moment');
     expect(evaluator.ready).toBe(false);
     const asked = performance.now();
     expect(await outcome(evaluator.evaluate('yes', { v: true }))).toBe('yes: rules cannot be evaluated at the moment');
     expect(performance.now() - asked).toBeLessThan(500);
+    // Not the fault of who asks; a value that is missing is.
+    await expect(evaluator.evaluate('yes', { v: true })).rejects.toMatchObject({ category: 'system', retryable: true });
+    await expect(evaluator.evaluate('no such rule', {})).rejects.not.toHaveProperty('category');
     limits.startMs = 30_000;
     await eventually(() => expect(evaluator.ready).toBe(true));
     expect(await evaluator.evaluate('yes', { v: true })).toBe(true);
@@ -170,6 +175,7 @@ describe('when something goes wrong', () => {
   it('gives no answer after the deadline, to a question that waits or one that has begun', async () => {
     const evaluator = await start([SLOW, YES], { threads: 1, ruleMs: 10_000, waitMs: 200 });
     expect(await outcome(evaluator.evaluate('yes', { v: true }, { deadline: performance.now() - 1 }))).toBe('yes: there is no time left');
+    await expect(evaluator.evaluate('yes', { v: true }, { deadline: performance.now() - 1 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', category: 'timeout' });
     const order: string[] = [];
     const ask = async (name: string, id: string, values: Record<string, unknown>, ms?: number) => {
       const answer = await outcome(evaluator.evaluate(id, values, ms === undefined ? {} : { deadline: performance.now() + ms }));

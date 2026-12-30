@@ -15,7 +15,7 @@
  */
 
 import type { ErrorCategory, ErrorCode } from '@openfoundry/spi';
-import { isPlatformError } from '@openfoundry/spi';
+import { ERROR_CODES, isPlatformError } from '@openfoundry/spi';
 
 export interface ClientError {
   code: ErrorCode;
@@ -27,26 +27,8 @@ export interface ClientError {
 
 export const INTERNAL_MESSAGE = 'An internal error occurred';
 
-/** The well-known codes and their categories (spec section 8.8). */
-const WELL_KNOWN: ReadonlyMap<string, ErrorCategory> = new Map<string, ErrorCategory>([
-  ['VALIDATION_ERROR', 'validation'],
-  ['INVALID_FILTER', 'validation'],
-  ['SCHEMA_VIOLATION', 'validation'],
-  ['UNAUTHORIZED', 'authorization'],
-  ['FORBIDDEN', 'authorization'],
-  ['CONSENT_DENIED', 'consent'],
-  ['CONSENT_UNKNOWN', 'consent'],
-  ['VERSION_CONFLICT', 'conflict'],
-  ['OPTIMISTIC_LOCK_FAILED', 'conflict'],
-  ['RATE_LIMITED', 'rate_limit'],
-  ['QUOTA_EXCEEDED', 'quota'],
-  ['OBJECT_NOT_FOUND', 'not_found'],
-  ['LINK_NOT_FOUND', 'not_found'],
-  ['TYPE_NOT_FOUND', 'not_found'],
-  ['INTERNAL_ERROR', 'system'],
-  ['PROVIDER_ERROR', 'system'],
-  ['OPERATION_TIMEOUT', 'timeout'],
-]);
+/** The codes of the platform and their categories (spec section 8.8). */
+const WELL_KNOWN: ReadonlyMap<string, ErrorCategory> = new Map<string, ErrorCategory>(Object.entries(ERROR_CODES));
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);

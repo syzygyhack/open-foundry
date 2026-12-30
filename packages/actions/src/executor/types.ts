@@ -6,7 +6,7 @@
  */
 
 import type { SideEffect } from '../manifest.js';
-import type { AuditRecord, StorageProvider, RequestContext } from '@openfoundry/spi';
+import type { AuditRecord, ErrorCategory, StorageProvider, RequestContext } from '@openfoundry/spi';
 
 // ---------------------------------------------------------------------------
 // Actor identity
@@ -136,6 +136,8 @@ export interface ActionResult {
   success: boolean;
   actionId: string;
   errors: ActionError[];
+  /** Why it failed, from which REST takes the status. Not there if it succeeded. */
+  failure?: ErrorCategory;
   affectedObjects: AffectedObject[];
   /** Non-blocking warnings (e.g. dry-run partial validation). */
   warnings?: string[];

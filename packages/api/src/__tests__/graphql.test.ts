@@ -1058,11 +1058,13 @@ describe('GraphQL CDM projection resolvers', () => {
     const deps = createMockDeps(parsed);
     const { resolvers } = generateResolvers(parsed, deps);
 
-    await expect(
-      (resolvers['Query']!['cdmRecord'] as (...a: unknown[]) => Promise<unknown>)(
-        null, { sourceType: 'NotARealType', id: 'x' }, createResolverContext(deps),
-      ),
-    ).rejects.toThrow(/not exposed/);
+    const ask = (sourceType: string) => (resolvers['Query']!['cdmRecord'] as (...a: unknown[]) => Promise<unknown>)(
+      null, { sourceType, id: 'x' }, createResolverContext(deps),
+    );
+    await expect(ask('NotARealType')).rejects.toMatchObject({ message: expect.stringMatching(/not exposed/), extensions: { code: 'NOT_FOUND' } });
+    // The same code as over REST. It was `CDM_403`.
+    (deps.authorizationService.check as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+    await expect(ask('Patient')).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN', openfoundry: { category: 'authorization', traceId: expect.any(String) } } });
   });
 
   it('cdmRecord projects a Patient via the shared handler', async () => {

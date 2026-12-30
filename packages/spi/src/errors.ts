@@ -17,29 +17,60 @@ export type ErrorCategory =
   | 'timeout';
 
 /**
- * Well-known error codes used across the platform.
- * Not exhaustive -- providers may define additional codes within the
- * categories above.
+ * Every code of the platform, with its category. A client can rely on them: none goes away
+ * or changes its category within a major version, new ones can come. A storage provider may
+ * add its own.
  */
-export type ErrorCode =
-  | 'VALIDATION_ERROR'
-  | 'INVALID_FILTER'
-  | 'SCHEMA_VIOLATION'
-  | 'UNAUTHORIZED'
-  | 'FORBIDDEN'
-  | 'CONSENT_DENIED'
-  | 'CONSENT_UNKNOWN'
-  | 'VERSION_CONFLICT'
-  | 'OPTIMISTIC_LOCK_FAILED'
-  | 'RATE_LIMITED'
-  | 'QUOTA_EXCEEDED'
-  | 'OBJECT_NOT_FOUND'
-  | 'LINK_NOT_FOUND'
-  | 'TYPE_NOT_FOUND'
-  | 'INTERNAL_ERROR'
-  | 'PROVIDER_ERROR'
-  | 'OPERATION_TIMEOUT'
-  | (string & {}); // Allow extension codes while keeping autocomplete
+export const ERROR_CODES = {
+  VALIDATION_ERROR: 'validation',
+  INVALID_FILTER: 'validation',
+  INVALID_ARGUMENT: 'validation',
+  INVALID_OPERATION: 'validation',
+  INVALID_PARAM: 'validation',
+  INVALID_RELATION: 'validation',
+  INVALID_LINK_TYPE: 'validation',
+  NO_CONSENT_SUBJECTS: 'validation',
+  INVALID_SUBJECT_TYPE: 'validation',
+  INVALID_PURPOSE: 'validation',
+  INVALID_DECISION: 'validation',
+  MISSING_REQUIRED_PARAM: 'validation',
+  MISSING_QUERY: 'validation',
+  UNKNOWN_ACTION: 'validation',
+  SCHEMA_VIOLATION: 'validation',
+  REFERENTIAL_INTEGRITY: 'validation',
+  AGGREGATE_TOO_LARGE: 'validation',
+  QUERY_TOO_COMPLEX: 'validation',
+  UNAUTHENTICATED: 'authorization',
+  UNAUTHORIZED: 'authorization',
+  FORBIDDEN: 'authorization',
+  AUTHORIZATION_DENIED: 'authorization',
+  CONSENT_DENIED: 'consent',
+  CONSENT_UNKNOWN: 'consent',
+  PRECONDITION_FAILED: 'conflict',
+  PRECONDITION_EVAL_ERROR: 'conflict',
+  EFFECT_EXECUTION_ERROR: 'conflict',
+  CARDINALITY_VIOLATION: 'conflict',
+  VERSION_CONFLICT: 'conflict',
+  OPTIMISTIC_LOCK_FAILED: 'conflict',
+  NOT_FOUND: 'not_found',
+  OBJECT_NOT_FOUND: 'not_found',
+  LINK_NOT_FOUND: 'not_found',
+  TYPE_NOT_FOUND: 'not_found',
+  OBJECT_SET_NOT_FOUND: 'not_found',
+  MANIFEST_NOT_FOUND: 'not_found',
+  RATE_LIMITED: 'rate_limit',
+  QUOTA_EXCEEDED: 'quota',
+  INTERNAL_ERROR: 'system',
+  PROVIDER_ERROR: 'system',
+  NOT_CONFIGURED: 'system',
+  CONSENT_NOT_CONFIGURED: 'system',
+  CONSENT_WRITE_FAILED: 'system',
+  RELATIONSHIP_WRITE_FAILED: 'system',
+  OPERATION_TIMEOUT: 'timeout',
+} as const satisfies Record<string, ErrorCategory>;
+
+/** A code of the platform, or one that a provider adds. */
+export type ErrorCode = keyof typeof ERROR_CODES | (string & {});
 
 /** Structured error returned by all platform operations. */
 export interface PlatformError {
