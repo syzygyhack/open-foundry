@@ -28,7 +28,7 @@ import { readYaml } from './read.js';
 import type { Content, Kind } from './read.js';
 import { relationsOf } from './relations.js';
 import { checkRule } from './rule-types.js';
-import { checkLinkType, checkSubjectPermissions } from './subjects.js';
+import { checkDespiteRefusal, checkLinkType, checkShowWithheld, checkSubjectPermissions } from './subjects.js';
 import type { ActionAccess, CompiledPack, CompiledPacks, FieldPermissions, PackYaml, RelationSource, SeedLink, SeedObject } from './types.js';
 import { checkManifest, settingsOf } from './values.js';
 
@@ -385,6 +385,14 @@ function checkSubjects(packs: readonly Pack[], owners: ReadonlyMap<string, Owned
     for (const { field, message } of checkLinkType(schema, type, dataSubjects)) {
       report(problems, owner.file, field === undefined ? owner.line : owner.fields.get(field), message);
     }
+  }
+  // What an unclear link type is about has been reported.
+  if (problems.length > before) return;
+  const packOf = (type: string): string => owners.get(type)!.pack.yaml.value.name;
+  for (const type of [...schema.actionTypes, ...schema.objectTypes]) {
+    const { file, fields } = owners.get(type.name)!;
+    const wrong = type.kind === 'actionType' ? checkDespiteRefusal(schema, type, dataSubjects, packOf(type.name), packOf) : checkShowWithheld(schema, type, dataSubjects);
+    for (const { field, message } of wrong) report(problems, file, fields.get(field), message);
   }
 }
 

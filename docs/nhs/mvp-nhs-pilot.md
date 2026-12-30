@@ -232,8 +232,8 @@ type Ward @objectType {
   name: String! @indexed
   specialty: String!
   capacity: Int! @constraint(expr: "value > 0")
-  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" })
-  patients: [Patient!]! @link(type: "AdmittedTo", direction: INBOUND)
+  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" }, operational: true)
+  patients: [Patient!]! @link(type: "AdmittedTo", direction: INBOUND, showWithheld: true)
   beds: [Bed!]! @link(type: "BedInWard", direction: INBOUND)
 }
 
@@ -411,7 +411,7 @@ sideEffects:
 
 ```graphql
 type DischargePatient @actionType(roles: ["clinician", "nurse_in_charge"]) {
-  patient: Patient! @param(permission: "can_discharge")
+  patient: Patient! @param(permission: "can_discharge", despiteRefusal: true)
   destination: DischargeDestination! @param
   notes: String @param
 }
@@ -487,7 +487,7 @@ sideEffects:
 
 ```graphql
 type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
-  patient: Patient! @param(permission: "can_transfer")
+  patient: Patient! @param(permission: "can_transfer", despiteRefusal: true)
   toWard: Ward! @param(permission: "viewer")
   toBed: Bed @param(permission: "editor")
   reason: String @param

@@ -11,14 +11,16 @@ type AdmitPatient @actionType(roles: ["clinician", "nurse_in_charge", "admin"]) 
   reason: String @param
 }
 
+# Discharge and transfer are routine work that has to go on for a patient who refused, too:
+# a false emergency or a false consent would be the only other way.
 type DischargePatient @actionType(roles: ["clinician", "nurse_in_charge"]) {
-  patient: Patient! @param(permission: "can_discharge")
+  patient: Patient! @param(permission: "can_discharge", despiteRefusal: true)
   destination: DischargeDestination! @param
   notes: String @param
 }
 
 type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
-  patient: Patient! @param(permission: "can_transfer")
+  patient: Patient! @param(permission: "can_transfer", despiteRefusal: true)
   toWard: Ward! @param(permission: "viewer")
   toBed: Bed @param(permission: "editor")
   reason: String @param

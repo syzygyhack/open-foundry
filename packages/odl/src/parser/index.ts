@@ -230,7 +230,7 @@ function parseFieldDirective(d: DirectiveNode): FieldDirective | null {
       return { kind: 'sensitive' };
     case 'param': {
       const permission = getStringArg(d, 'permission');
-      return permission ? { kind: 'param', permission } : { kind: 'param' };
+      return { kind: 'param', ...(permission ? { permission } : {}), ...onlyIfTrue(d, 'despiteRefusal') };
     }
     case 'link':
       return {
@@ -238,6 +238,7 @@ function parseFieldDirective(d: DirectiveNode): FieldDirective | null {
         type: getStringArg(d, 'type') ?? '',
         direction: (getEnumArg(d, 'direction') ?? 'OUTBOUND') as Direction,
         history: getBooleanArg(d, 'history'),
+        ...onlyIfTrue(d, 'showWithheld'),
       };
     case 'relation':
       return { kind: 'relation', name: getStringArg(d, 'name') ?? '' };
@@ -246,6 +247,7 @@ function parseFieldDirective(d: DirectiveNode): FieldDirective | null {
         kind: 'computed',
         fn: getStringArg(d, 'fn') ?? '',
         args: getArgValue(d, 'args'),
+        ...onlyIfTrue(d, 'operational'),
       };
     case 'constraint':
       return {
@@ -274,7 +276,8 @@ function extractTypeDirectives(directives: readonly DirectiveNode[] | undefined)
     switch (d.name.value) {
       case 'objectType': {
         const plural = getStringArg(d, 'plural');
-        result.push(plural ? { kind: 'objectType', plural } : { kind: 'objectType' });
+        const auditReads = getBooleanArg(d, 'auditReads');
+        result.push({ kind: 'objectType', ...(plural ? { plural } : {}), ...(auditReads === undefined ? {} : { auditReads }) });
         break;
       }
       case 'linkType':
@@ -331,6 +334,11 @@ function getBooleanArg(directive: DirectiveNode, name: string): boolean | undefi
   if (!arg) return undefined;
   if (arg.value.kind === 'BooleanValue') return arg.value.value;
   return undefined;
+}
+
+/** An argument that is true, or left out. */
+function onlyIfTrue<K extends string>(directive: DirectiveNode, name: K): { [key in K]?: true } {
+  return getBooleanArg(directive, name) ? { [name]: true } as { [key in K]: true } : {};
 }
 
 function getArgValue(directive: DirectiveNode, name: string): DirectiveArgValue | undefined {

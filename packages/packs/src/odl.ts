@@ -35,7 +35,7 @@ export interface OdlFile {
 }
 
 /** What an argument takes: a kind of value, or one of a few words. */
-type Takes = 'text' | 'a list of texts' | 'true or false' | 'a group of keys' | 'a value' | readonly string[];
+type Takes = 'text' | 'a list of texts' | 'true or false' | 'true, or left out' | 'a group of keys' | 'a value' | readonly string[];
 
 interface Argument {
   takes: Takes;
@@ -50,7 +50,7 @@ const CONSTRAINT: Directives = { constraint: { expr: { takes: 'text', required: 
 
 const ON_TYPE: Directives = {
   ...CONSTRAINT,
-  objectType: { plural: { takes: 'text' } },
+  objectType: { plural: { takes: 'text' }, auditReads: { takes: 'true or false' } },
   linkType: {
     from: { takes: 'text', required: true },
     to: { takes: 'text', required: true },
@@ -73,11 +73,13 @@ const ON_FIELD: Directives = {
     type: { takes: 'text', required: true },
     direction: { takes: ['OUTBOUND', 'INBOUND'], required: true },
     history: { takes: 'true or false' },
+    showWithheld: { takes: 'true, or left out' },
   },
   relation: { name: { takes: 'text', required: true } },
   computed: {
     fn: { takes: 'text', required: true },
     args: { takes: 'a group of keys', required: true },
+    operational: { takes: 'true, or left out' },
   },
   searchable: {},
 };
@@ -85,8 +87,13 @@ const ON_FIELD: Directives = {
 /** By the kind of type; elsewhere the others would do nothing. */
 const ON_FIELD_OF: Readonly<Record<string, Directives>> = {
   'link type': { primary: {}, ...ON_STORED },
-  'action type': { param: { permission: { takes: 'text' } } },
+  'action type': { param: { permission: { takes: 'text' }, despiteRefusal: { takes: 'true, or left out' } } },
 };
+
+/** Every directive, and every argument of one, as `@link(type)`. */
+export const WORDS: readonly string[] = [...new Set([ON_TYPE, ON_FIELD, ...Object.values(ON_FIELD_OF)].flatMap((directives) => (
+  Object.entries(directives).flatMap(([name, takes]) => [`@${name}`, ...Object.keys(takes).map((key) => `@${name}(${key})`)])
+)))];
 
 /** What was written elsewhere up to v0.4. */
 const MOVED: Readonly<Record<string, string>> = { 'actionType.permission': ' Now write it on the parameter of each object: @param(permission: "...").' };
@@ -250,6 +257,8 @@ function mismatch(value: ValueNode, takes: Takes): string | undefined {
     text: isText(value),
     'a list of texts': value.kind === Kind.LIST && value.values.length > 0 && value.values.every(isText),
     'true or false': value.kind === Kind.BOOLEAN,
+    // Its absence says the other already.
+    'true, or left out': value.kind === Kind.BOOLEAN && value.value,
     'a group of keys': value.kind === Kind.OBJECT,
     // Its type is checked with that of the field.
     'a value': true,

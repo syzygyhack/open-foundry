@@ -41,6 +41,11 @@ export interface ParamDirective {
   kind: 'param';
   /** What the caller needs on the object that is given: a relation of the permission rules of its type. */
   permission?: string;
+  /**
+   * The action goes on although whom the object is about refused, or was not asked. For this
+   * parameter only: reached in another way, the same person has to consent.
+   */
+  despiteRefusal?: true;
 }
 
 export interface RelationDirective {
@@ -54,12 +59,16 @@ export interface LinkDirective {
   type: string;
   direction: Direction;
   history?: boolean;
+  /** The list says that something is withheld because somebody refused, where it is otherwise left out. */
+  showWithheld?: true;
 }
 
 export interface ComputedDirective {
   kind: 'computed';
   fn: string;
   args?: DirectiveArgValue;
+  /** The count covers also what the caller may not see. */
+  operational?: true;
 }
 
 export interface ConstraintDirective {
@@ -101,6 +110,8 @@ export interface ObjectTypeDirective {
   kind: 'objectType';
   /** Such as `Facilities`; by the rules of English if it is left out. */
   plural?: string;
+  /** Whether reads are audited. If it is left out: those of people whose consent counts, and of records about them. */
+  auditReads?: boolean;
 }
 
 /** Whether the object at one end of a link is a record about the person at the other, and whether there has to be one. */

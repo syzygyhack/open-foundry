@@ -315,13 +315,13 @@ type Diagnosis @objectType {
 
 ### 2.3 Directives Reference
 
-> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. `@sensitive` makes field permissions a must (Section 7.1.3); it does not affect logs. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
+> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. Checked and kept, but without effect: `plural` and `auditReads` of `@objectType`, and what Section 7.3.5 lists. `@sensitive` makes field permissions a must (Section 7.1.3); it does not affect logs. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
 
 | Directive | Applies To | Description |
 |-----------|-----------|-------------|
-| `@objectType(plural?)` | type | Marks a type as an ontology ObjectType. `plural` is the name of its lists where the rules of English give a wrong one, as in `@objectType(plural: "StaffMembers")` for `Staff`. The API does not use it yet |
+| `@objectType(plural?, auditReads?)` | type | Marks a type as an ontology ObjectType. `auditReads`: whether reads are audited; if it is left out, those of data subjects and of records about them are. `plural` is the name of its lists where the rules of English give a wrong one, as in `@objectType(plural: "StaffMembers")` for `Staff`. The API does not use it yet |
 | `@linkType(from, to, cardinality, aboutSubject?)` | type | Marks a type as a LinkType. `aboutSubject`: whether the object at one end is a record about the person at the other. See Section 7.3 |
-| `@link(type, direction, history?)` | field | References a link from an ObjectType field |
+| `@link(type, direction, history?, showWithheld?)` | field | References a link from an ObjectType field. `showWithheld`: see Section 7.3.5 |
 | `@relation(name)` | field | Names the relation of the permission rules that this field stands behind. See Section 7.1.1 |
 | `@actionType(roles)` | type | Marks a type as an ActionType. `roles`: who may run it. See Section 7.1.4 |
 | `@function(runtime, entry)` | type | Marks a type as a Function |
@@ -329,9 +329,9 @@ type Diagnosis @objectType {
 | `@unique` | field | Enforces uniqueness across all instances |
 | `@indexed` | field | Creates a storage-level index for fast lookup |
 | `@readonly` | field | No action can set the field; seed data can |
-| `@computed(fn, args)` | field | Number of links: `fn: "countLinks"`, with `args: { type, direction }`. `direction` is needed only for links from a type to itself. See Section 4.4. |
+| `@computed(fn, args, operational?)` | field | Number of links: `fn: "countLinks"`, with `args: { type, direction }`. `operational`: see Section 7.3.5. `direction` is needed only for links from a type to itself. See Section 4.4. |
 | `@deprecated(reason)` | any | Marks schema element as deprecated |
-| `@param(permission)` | field (on @actionType) | Marks a field as an input parameter. `permission`: what the caller needs on it, required if it is an object. See Section 7.1.4 |
+| `@param(permission, despiteRefusal?)` | field (on @actionType) | Marks a field as an input parameter. `permission`: what the caller needs on it, required if it is an object. See Section 7.1.4. `despiteRefusal`: see Section 7.3.5 |
 | `@constraint(expr)` | field, type | Validation expression. Field-level: `value` refers to the field (e.g., `"value >= 0"`). Type-level: `this` refers to the object (e.g., `"this.endDate > this.startDate"`). See Section 2.3.2. |
 | `@default(value)` | field | Constant that a new object or link gets if the field is left out. See Section 2.3.4. |
 | `@immutable` | field | Field value cannot be changed after object creation. See Section 2.3.3. |
@@ -1451,7 +1451,7 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
 
 ### 5.3 Execution Pipeline
 
-> **Partly built.** Side effects run once the transaction has committed, within the same request. `deleteLink` errors have the code `EFFECT_EXECUTION_ERROR`. Audit records and events are written after the commit.
+> **Partly built.** Side effects run once the transaction has committed, within the same request. The receiver of a webhook is not told its `object`, only what `body` says. `deleteLink` errors have the code `EFFECT_EXECUTION_ERROR`. Audit records and events are written after the commit.
 
 ```
      ┌──────────┐
@@ -2319,6 +2319,24 @@ Revocation semantics:
 4. **Audit:** Revocation produces an audit record with `operation.type: 'consent_revoked'`, including the previous consent state, the revocation reason, and a count of affected subscriptions.
 5. **Event emission:** A `openfoundry.consent.revoked` event is published, enabling downstream consumers to react (e.g., purging cached query results).
 6. **Idempotency:** Revoking consent that was not previously granted is a no-op and returns a `RevocationResult` with `activeSessions: 0`.
+
+#### 7.3.5 What a Refusal Does Not Stop
+
+> **Not built.** These are checked and kept, but have no effect yet.
+
+A pack can say where a refusal must not stand in the way:
+
+| Declaration | Meaning |
+|---|---|
+| `@param(despiteRefusal: true)` | The action goes on although the person whom the object is about refused, or was not asked. The answer shows nothing that is withheld |
+| `@computed(operational: true)` | The count covers what the caller may not see. Otherwise it does not |
+| `@link(showWithheld: true)` | The list says that a record is withheld. Otherwise it is left out |
+| `dataSubjects.<Type>.emergencyAccess` | The permission with which somebody can see a person who refused, in an emergency |
+
+1. `despiteRefusal` MUST be on an object that is about a data subject, in the pack that names that subject under `dataSubjects`.
+2. It is for what the parameter gives, and for nothing else. If the action reaches the same person in another way (by another parameter, a path, or a link that it deletes), their consent is needed there as always, unless that parameter has `despiteRefusal` too.
+3. `showWithheld` MUST be on a list of objects that are about data subjects, by a link type that can lead to several of them.
+4. The three arguments are `true`, or left out.
 
 ### 7.4 Authentication
 
@@ -3416,9 +3434,9 @@ Degraded mode requirements:
 
 | Directive | Target | Signature |
 |-----------|--------|-----------|
-| `@objectType` | type | `@objectType(plural: String)` |
+| `@objectType` | type | `@objectType(plural: String, auditReads: Boolean)` |
 | `@linkType` | type | `@linkType(from: String!, to: String!, cardinality: Cardinality!, aboutSubject: NONE \| OPTIONAL \| REQUIRED)` |
-| `@link` | field | `@link(type: String!, direction: Direction!, history: Boolean)` |
+| `@link` | field | `@link(type: String!, direction: Direction!, history: Boolean, showWithheld: true)` |
 | `@relation` | field | `@relation(name: String!)` |
 | `@actionType` | type | `@actionType(roles: [String!])` |
 | `@function` | type | `@function(runtime: String!, entry: String!)` |
@@ -3426,9 +3444,9 @@ Degraded mode requirements:
 | `@unique` | field | `@unique` |
 | `@indexed` | field | `@indexed` |
 | `@readonly` | field | `@readonly` |
-| `@computed` | field | `@computed(fn: String!, args: JSON!)` |
+| `@computed` | field | `@computed(fn: String!, args: JSON!, operational: true)` |
 | `@deprecated` | any | `@deprecated(reason: String!)` |
-| `@param` | field | `@param(permission: String)` |
+| `@param` | field | `@param(permission: String, despiteRefusal: true)` |
 | `@constraint` | field, type | `@constraint(expr: String!)` |
 | `@default` | field | `@default(value: Any!)` |
 | `@immutable` | field | `@immutable` |

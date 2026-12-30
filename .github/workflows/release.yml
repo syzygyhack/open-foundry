@@ -138,6 +138,16 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      # What packs can say, but the gateway does not act on, must not be released.
+      - name: Check that nothing in the pack language waits
+        run: |
+          node --input-type=module <<'NODE'
+          import { WAITING } from './packages/packs/dist/waiting.js';
+          const words = Object.entries(WAITING);
+          for (const [word, now] of words) console.error(`::error::${word} has no effect yet: ${now}.`);
+          process.exit(words.length > 0 ? 1 : 0);
+          NODE
+
       - name: Generate spec artifacts
         run: pnpm --filter @openfoundry/api spec:all
 

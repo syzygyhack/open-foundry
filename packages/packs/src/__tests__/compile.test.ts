@@ -379,6 +379,57 @@ describe('compiling packs', () => {
       expect(refused(library(MEMBER), branches)).toEqual([expect.stringMatching(/^branches\/schema\/branches\.odl:6 "MemberOf" leads from a Member to a Branch/)]);
     });
 
+    describe('and what a pack says of a refusal', () => {
+      const lend = (more: string, packs = library(MEMBER)) => changed(packs, odl, 'member: Member! @param(permission: "viewer")', `member: Member! @param(permission: "viewer", despiteRefusal: true)${more}`);
+      const LIST = '  loans: [Book!] @link(type: "BorrowedBy", direction: INBOUND, showWithheld: true)\n';
+      const listed = (packs: Files, field = LIST) => changed(packs, odl, '  email: String\n', `  email: String\n${field}`);
+
+      it('is kept', () => {
+        const { schema } = load({ library: listed(lend('')) });
+        const param = schema.actionTypes[0]!.fields.find((f) => f.name === 'member')!;
+        expect(param.directives).toEqual([{ kind: 'param', permission: 'viewer', despiteRefusal: true }]);
+        const loans = schema.objectTypes.find((t) => t.name === 'Member')!.fields.find((f) => f.name === 'loans')!;
+        expect(loans.directives).toEqual([expect.objectContaining({ kind: 'link', showWithheld: true })]);
+      });
+
+      it('goes for a record about somebody, by a link or by a reference', () => {
+        const book = (packs: Files) => changed(packs, odl, '@param(permission: "can_lend")', '@param(permission: "can_lend", despiteRefusal: true)');
+        expect(refused(book(library(MEMBER)))).toEqual([]);
+        expect(refused(book(library(MEMBER, ', aboutSubject: NONE')))).toEqual([`library/${odl}:21 "book" is a Book, which is about nobody whose consent counts, so no refusal can stand in the way.`]);
+        const reference = changed(library(MEMBER, ', aboutSubject: NONE'), odl, '  status: BookStatus!\n', '  status: BookStatus!\n  owner: Member\n');
+        expect(refused(book(reference))).toEqual([]);
+      });
+
+      it('is refused where nobody could refuse', () => {
+        const nobody = changed(LIBRARY, odl, 'member: Member! @param(permission: "viewer")', 'member: Member! @param(permission: "viewer", despiteRefusal: true)');
+        expect(refused(nobody)).toEqual([`library/${odl}:22 "member" is a Member, which is about nobody whose consent counts, so no refusal can stand in the way.`]);
+        expect(refused(lend('\n  note: String @param(despiteRefusal: true)'))).toEqual([`library/${odl}:23 "note" is no object, so no refusal can stand in the way.`]);
+        expect(refused(listed(LIBRARY))).toEqual([expect.stringMatching(/"loans" leads to a Book, which is about nobody whose consent counts, so nothing is withheld\.$/)]);
+      });
+
+      it('is refused of one object, or of links that are over, where it would tell who somebody is', () => {
+        const one = changed(library(MEMBER), odl, 'direction: OUTBOUND)', 'direction: OUTBOUND, showWithheld: true)');
+        expect(refused(one)).toEqual([expect.stringMatching(/"borrower" leads to one object, and "showWithheld" is for a list\.$/)]);
+        // As a list this could still only hold one.
+        const single = changed(listed(library(MEMBER)), odl, 'cardinality: MANY_TO_ONE', 'cardinality: ONE_TO_ONE');
+        expect(refused(single)).toEqual([expect.stringMatching(/"loans" can hold one object at most, as BorrowedBy is ONE_TO_ONE, and "showWithheld" is for a list of several\.$/)]);
+        const outwards = changed(library(MEMBER), odl, 'borrower: Member @link(type: "BorrowedBy", direction: OUTBOUND)', 'borrower: [Member!] @link(type: "BorrowedBy", direction: OUTBOUND, showWithheld: true)');
+        expect(refused(outwards)).toEqual([expect.stringMatching(/"borrower" can hold one object at most, as BorrowedBy is MANY_TO_ONE/)]);
+        expect(refused(changed(outwards, odl, 'cardinality: MANY_TO_ONE', 'cardinality: ONE_TO_MANY'))).toEqual([]);
+        const past = '  loans: [BorrowedBy!] @link(type: "BorrowedBy", direction: INBOUND, history: true, showWithheld: true)\n';
+        expect(refused(listed(library(MEMBER), past))).toEqual([expect.stringMatching(/"loans" gives links, and "showWithheld" is for a list of objects\.$/)]);
+      });
+
+      it('lies with the pack whose people they are', () => {
+        const theirs = 'type Remind @actionType {\n  member: Member! @param(permission: "viewer", despiteRefusal: true)\n}\n';
+        const branches = {
+          ...changed(changed(BRANCHES, PACK, 'dataSubjects: {}\n', 'dataSubjects: {}\nactions:\n  - actions/remind.yaml\n'), 'schema/branches.odl', 'type KeptAt', `${theirs}type KeptAt`),
+          'actions/remind.yaml': 'action: Remind\neffects:\n  - type: updateObject\n    target: member\n    set: { email: null }\n',
+        };
+        expect(refused(library(MEMBER), branches)).toEqual([expect.stringMatching(/^branches\/schema\/branches\.odl:\d+ "member" is about a Member, and only the pack "library" can say that an action goes on despite the refusal of one\.$/)]);
+      });
+    });
+
     describe('in an action that records it', () => {
       /** Makes a member, and records the consent of `subject` for `purpose`. */
       const joining = (purpose: string, subject = 'member') => ({
@@ -396,6 +447,13 @@ describe('compiling packs', () => {
         expect(refused(joining('LENDING', 'book'))).toEqual([expect.stringMatching(/join\.yaml:10 book is a Book, and nobody asks for the consent of one\. Name the type under "dataSubjects" in pack\.yaml\.$/)]);
       });
     });
+  });
+
+  it('keeps what it says of counts and of the audit', () => {
+    const files = changed(changed(LIBRARY, odl, 'type Book @objectType', 'type Book @objectType(auditReads: true)'), odl, '  email: String\n', '  email: String\n  lent: Int @computed(fn: "countLinks", args: { type: "BorrowedBy" }, operational: true)\n');
+    const { objectTypes: [book, member] } = load({ library: files }).schema;
+    expect(book!.directives).toEqual([{ kind: 'objectType', auditReads: true }]);
+    expect(member!.fields.at(-1)!.directives).toEqual([expect.objectContaining({ kind: 'computed', operational: true })]);
   });
 
   it('refuses a reference to an object on a link, which no check would follow', () => {
