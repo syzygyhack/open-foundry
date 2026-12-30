@@ -175,8 +175,8 @@ allow-all stubs:
   API, the same read flips **403 → 200**.
 - `tests/integration/src/capability-gating.test.ts` (`CAPABILITY_E2E=1`) and
   `tests/integration/src/open-consent-vocab.test.ts` (`CONSENT_VOCAB_E2E=1`) —
-  boot the stack with a non-default pack set / consent vocabulary and assert the
-  corresponding gating.
+  boot the stack with another pack set, or a pack with its own data subjects, and
+  assert the corresponding gating.
 
 These specs are destructive (they own the Docker lifecycle and reboot the stack
 in a non-default mode on the shared ports), so they are env-gated and run in a
@@ -436,30 +436,29 @@ effects → audit). These bite a production single-trust pilot specifically.
   care-team tuple above. Both fail as `AUTHORIZATION_DENIED`, and the message says
   which is missing.
 
-- **Consent blocks admission of a not-yet-admitted patient.** The
-  legitimate-relationship exemption (`consent-service.ts`
-  `evaluateDirectCareExemption`) is the NHS s251 direct-care case. It is OFF by
-  the platform default and enabled per-deployment via
-  `CONSENT_DIRECT_CARE_EXEMPTION=true` (this NHS reference compose sets it). When
-  on, it checks a care relation that defaults to `viewer` (`careRelation ??
-  "viewer"`). But `patient.viewer = viewer from admitted_to` — it derives from
-  ward admission, so a freshly seeded/synced (un-admitted) patient has no
-  `viewer`, the exemption returns null, and `AdmitPatient` fails `CONSENT_DENIED`.
-  **v0.2.0 (A2) adds a consent-record API** (`POST /api/v1/consent` + GraphQL
-  `recordConsent`, role-gated + audited) so consent no longer requires a direct
-  `consent.consent_records` insert (decision enum is `"GRANT"`/`"DENY"`). The
-  recordable purpose vocabulary is the open `DataPurpose` string type — default
-  is the NHS preset, configurable via `CONSENT_PURPOSES` (Epic C); the exemption
-  purpose is `CONSENT_EXEMPTION_PURPOSE` (default `DIRECT_CARE`). The data
-  subjects are the types in `CONSENT_SUBJECT_TYPES` (default `Patient`; a
-  non-NHS deployment sets e.g. `Customer`). Consent is checked when one is read,
-  when a record with a field referring to one is read (`DischargeRecord.patient`),
-  when a link to or from one is listed, when either is counted in an aggregate,
-  and when an action's parameters name one or a record about one: every subject
-  involved must consent. Other types, such as wards, need no consent. The gateway logs the types covered at boot, and refuses to start if a
-  configured type is not declared by a loaded pack. `RegisterPatient` records the
+- **Consent blocks admission of a not-yet-admitted patient.** The NHS pack names an
+  exemption for direct care (NHS Act 2006, s251): whoever has `viewer` on the patient needs
+  no recorded decision. It is off unless the deployment sets
+  `CONSENT_DIRECT_CARE_EXEMPTION=true` (this NHS reference compose does). But
+  `patient.viewer = viewer from admitted_to` derives from ward admission, so nobody has
+  it on a freshly seeded or synced patient, and `AdmitPatient` fails with
+  `CONSENT_DENIED`. Record the decision first, with `POST /api/v1/consent` or GraphQL
+  `recordConsent` (role-gated and audited; the decision is `"GRANT"` or `"DENY"`).
+  `RegisterPatient` records the
   answer that it is given: `consent: true` or `consent: false`. If it is left out, the
   patient is undecided, and the answer has to be recorded before the admission.
+
+- **Whose consent counts is said by the packs,** under `dataSubjects` in `pack.yaml`, with
+  the purpose that reads and actions are for: `Patient` and `DIRECT_CARE` in the NHS pack,
+  nobody in the others. If packs name more than one type, the consent API needs
+  `subjectType`. Consent is checked when one is read, when a record with a field
+  referring to one is read (`DischargeRecord.patient`), when a link to or from one is
+  listed, when either is counted in an aggregate, and when an action's parameters name one
+  or a record about one: every subject involved must consent. Other types, such as wards,
+  need no consent. The gateway logs the types covered at boot.
+  Up to v0.4 this was set with `CONSENT_SUBJECT_TYPES`, `CONSENT_PURPOSES`,
+  `DEFAULT_CONSENT_PURPOSE` and `CONSENT_EXEMPTION_PURPOSE`. Remove them. If one is
+  still there and disagrees with the packs, the gateway does not start and says why.
 
 - **Link-derived ReBAC tuples are now emitted by the pipeline.** On a `createLink`
   / `deleteLink` effect, the action executor writes/deletes the matching OpenFGA

@@ -1,0 +1,23 @@
+# A pack with people of its own whose consent counts, for the test open-consent-vocab.
+format: 1
+name: bank
+version: 0.1.0
+namespace: example.bank
+
+dependencies:
+  openfoundry.core: ">=1.0.0"
+
+dataSubjects:
+  Client:
+    purpose: KYC
+consentPurposes:
+  - AML_MONITORING
+
+schema:
+  - schema/bank.odl
+
+actions:
+  - actions/open-file.yaml
+
+permissions:
+  - permissions/bank.fga

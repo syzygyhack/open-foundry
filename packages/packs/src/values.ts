@@ -11,7 +11,7 @@ import { checkDisclosures } from './disclosures.js';
 import { wrongConstant } from './fields.js';
 import { describe, lookAtPath } from './rule-types.js';
 import type { Known } from './rule-types.js';
-import type { FieldPermissions } from './types.js';
+import type { CompiledPacks, FieldPermissions } from './types.js';
 
 export interface ManifestProblem {
   /** Where it is in the manifest. */
@@ -19,12 +19,18 @@ export interface ManifestProblem {
   message: string;
 }
 
+/** What else the packs say that a manifest depends on. */
+export interface PacksSay {
+  permissions: readonly FieldPermissions[];
+  consent: Pick<CompiledPacks, 'dataSubjects' | 'consentPurposes'>;
+}
+
 type Names = Readonly<Record<string, RuleType>>;
 type At = ManifestProblem['at'];
 
 /** The effects must name types that exist. */
-export function checkManifest(schema: ParsedSchema, manifest: ActionManifest, permissions: readonly FieldPermissions[] = []): ManifestProblem[] {
-  const checker = new ManifestChecker(schema, manifest);
+export function checkManifest(schema: ParsedSchema, manifest: ActionManifest, { permissions, consent }: PacksSay): ManifestProblem[] {
+  const checker = new ManifestChecker(schema, manifest, consent);
   manifest.effects.forEach((effect, i) => checker.effect(effect, i));
   manifest.sideEffects.forEach((effect, i) => checker.sideEffect(effect, ['sideEffects', i]));
   return [...checker.problems, ...checkDisclosures(schema, manifest, permissions, namesOfAction(manifest, schema))];
@@ -38,7 +44,7 @@ class ManifestChecker {
   /** The objects that effects have made so far. */
   private readonly created = new Set<string>();
 
-  constructor(private readonly schema: ParsedSchema, manifest: ActionManifest) {
+  constructor(private readonly schema: ParsedSchema, manifest: ActionManifest, private readonly consent: PacksSay['consent']) {
     this.parameters = schema.actionTypes.find((a) => a.name === manifest.action)!.fields;
     this.names = namesOfAction(manifest, schema);
   }
@@ -66,8 +72,9 @@ class ManifestChecker {
         this.ends(effect.linkType, effect.filter, names, [...at, 'filter']);
         break;
       case 'recordConsent':
-        if (!this.created.has(effect.subject)) {
-          this.report([...at, 'subject'], 'An action can only record the consent of somebody that an earlier effect creates. For everybody else, use the consent API.');
+        this.subject(effect.subject, names, [...at, 'subject']);
+        if (!this.consent.consentPurposes.includes(effect.purpose)) {
+          this.report([...at, 'purpose'], `The packs name no purpose "${effect.purpose}". They name: ${this.consent.consentPurposes.join(', ') || 'none'}.`);
         }
         if (effect.evidence !== undefined) this.value(effect.evidence, 'evidence', 'String', names, [...at, 'evidence']);
     }
@@ -136,6 +143,18 @@ class ManifestChecker {
     if (known?.is === 'object') return known.name;
     if (known) this.report(at, known.is === 'reference' ? `Nothing but the ID of ${path} is known, so it cannot be updated. Make it a parameter, or a link.` : `${path} is ${describe(known)}, and no object.`);
     return undefined;
+  }
+
+  /** Whose consent is recorded. */
+  private subject(name: string, names: Names, at: At): void {
+    if (!this.created.has(name)) {
+      this.report(at, 'An action can only record the consent of somebody that an earlier effect creates. For everybody else, use the consent API.');
+      return;
+    }
+    const known = names[name]!;
+    if ('name' in known && !this.consent.dataSubjects.has(known.name)) {
+      this.report(at, `${name} is ${a(known.name)}, and nobody asks for the consent of one. Name the type under "dataSubjects" in pack.yaml.`);
+    }
   }
 
   private ends(linkType: string, ends: { from?: string; to?: string }, names: Names, at: At): void {

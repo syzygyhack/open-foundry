@@ -1476,7 +1476,7 @@ effects:
       // record. Previously untested — only the authorize-stage denial was.
       const denyConsent = {
         async checkConsent() { return { allowed: false }; },
-        async checkConsentBatch() { return new Map(); },
+        async checkConsentBatch() { return []; },
         async recordConsent() { /* noop */ },
         async revokeConsent() { return {}; },
         async getConsentRecord() { return []; },
@@ -1484,11 +1484,11 @@ effects:
       const consentExecutor = executorWith({
         storage, security: createAllowAllSecurity(),
         auditWriter, sideEffectHandler, consentManager: denyConsent,
+        dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
       });
       const ctxWithConsent: ActionContext = {
         requestContext: REQ_CTX,
-        consentPurpose: 'DIRECT_CARE' as unknown as ActionContext['consentPurpose'],
-        consentSubjectId: patient._id,
+        consentSubjects: async () => [{ type: 'Patient', id: patient._id }],
       };
 
       const manifest = readManifest(ADMIT_PATIENT_YAML);
@@ -1629,7 +1629,7 @@ effects:
         });
       expect(result.errors).toEqual([]);
       expect(recorded).toEqual(expected.map(([decision, evidence]) => (
-        [patient._id, 'DIRECT_CARE', decision, evidence === 'name of the patient' ? patient['name'] : evidence]
+        [{ type: 'Patient', id: patient._id }, 'DIRECT_CARE', decision, evidence === 'name of the patient' ? patient['name'] : evidence]
       )));
     });
   });
@@ -1731,11 +1731,11 @@ effects:
 `;
 
     function makeConsentExecutor() {
-      const calls: Array<{ subjectId: string; purpose: string; decision: string }> = [];
+      const calls: Array<{ type: string; subjectId: string; purpose: string; decision: string }> = [];
       const consentManager = {
         async checkConsent() { return { allowed: true }; },
-        async checkConsentBatch() { return new Map(); },
-        async recordConsent(subjectId: string, purpose: string, decision: string) { calls.push({ subjectId, purpose, decision }); },
+        async checkConsentBatch() { return []; },
+        async recordConsent({ type, id }: { type: string; id: string }, purpose: string, decision: string) { calls.push({ type, subjectId: id, purpose, decision }); },
         async revokeConsent() { return {}; },
         async getConsentRecord() { return []; },
       } as unknown as import('@openfoundry/spi').ConsentManager;
@@ -1759,6 +1759,7 @@ effects:
       expect(calls[0]!.decision).toBe('GRANT');
       // subject "patient" resolved to the created patient's id (non-empty).
       expect(calls[0]!.subjectId).toBeTruthy();
+      expect(calls[0]!.type).toBe('Patient');
     });
   });
 

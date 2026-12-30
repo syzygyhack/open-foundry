@@ -119,35 +119,25 @@ cors:
 fhirBaseUrl: ""
 
 # Governance policy: platform roles allowed to grant relationships / record
-# consent, and the default consent purpose for access checks. Defaults are
-# generic (`admin` only) — no domain-specific roles are forced. NHS deployments
-# override, e.g.:
+# consent. Defaults are generic (`admin` only) — no domain-specific roles are
+# forced. NHS deployments override, e.g.:
 #   governance:
 #     relationshipGranterRoles: [admin, nurse_in_charge]
 #     consentRecorderRoles: [admin, nurse_in_charge, clinician]
-#     defaultConsentPurpose: DIRECT_CARE
+#     directCareExemption: true
 governance:
   relationshipGranterRoles:
     - admin
   consentRecorderRoles:
     - admin
-  # Consent-purpose vocabulary (DataPurpose is an open string type). Empty → the
-  # standard NHS/UK-IG preset. A non-NHS deployment lists its own purposes, e.g.
-  # [KYC, AML_MONITORING].
-  consentPurposes: []
-  # Default purpose for access checks; must be within consentPurposes when that
-  # is set. Empty → platform default (DIRECT_CARE).
-  defaultConsentPurpose: ""
-  # Object types that are data subjects: consent is checked when one is read, when
-  # a record referring to one is read, and when one is an action's @param. Empty →
-  # Patient (NHS). A non-NHS deployment sets its own, e.g. [Customer]; each must be
-  # an object type in a loaded pack.
-  consentSubjectTypes: []
-  # Legitimate-relationship consent exemption (NHS s251 reference case).
-  # Generic default OFF — enable + set purpose for an NHS deployment:
-  #   directCareExemption: true
-  #   exemptionPurpose: DIRECT_CARE
+  # Whether the consent exemptions that the packs name are in force (NHS s251 is the
+  # reference case). Generic default OFF; an NHS deployment sets it to true.
   directCareExemption: false
+  # Whose consent counts, and for what, is said by the packs. Leave these settings of
+  # v0.4 empty: the gateway does not start if they disagree with the packs.
+  consentPurposes: []
+  defaultConsentPurpose: ""
+  consentSubjectTypes: []
   exemptionPurpose: ""
 
 # HELM-25: Configurable runtime environment

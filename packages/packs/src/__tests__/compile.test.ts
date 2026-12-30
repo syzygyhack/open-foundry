@@ -167,7 +167,7 @@ describe('compiling packs', () => {
 
     it('for who may see what belongs to its objects, unless it depends on it', () => {
       const alone: Files = {
-        'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nschema:\n  - schema/a.odl\npermissions:\n  - permissions/a.fga\n',
+        'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\ndataSubjects: {}\nschema:\n  - schema/a.odl\npermissions:\n  - permissions/a.fga\n',
         'schema/a.odl': 'type Shelf @objectType {\n  id: ID! @primary\n  book: Book @relation(name: "holds")\n}\n',
         'permissions/a.fga': 'type user\n\ntype shelf\n  relations\n    define holds: [book]\n    define viewer: viewer from holds\n',
       };
@@ -180,7 +180,7 @@ describe('compiling packs', () => {
 
     it('for seeds and effects on its types, unless it depends on it', () => {
       const alone: Files = {
-        'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nschema:\n  - schema/a.odl\nactions:\n  - actions/buy.yaml\n',
+        'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\ndataSubjects: {}\nschema:\n  - schema/a.odl\nactions:\n  - actions/buy.yaml\n',
         'schema/a.odl': 'type Buy @actionType(roles: ["buyer"]) {\n  title: String! @param\n}\n',
         'actions/buy.yaml': 'action: Buy\neffects:\n  - type: createObject\n    objectType: Book\n    properties: { title: title }\n',
       };
@@ -311,6 +311,96 @@ describe('compiling packs', () => {
     it('is refused on the fields of links and actions', () => {
       expect(problemsOf(() => load(inLibrary(odl, '  note: String\n', '  note: String @relation(name: "x")\n'))).map((p) => p.message)).toEqual([expect.stringMatching(/"@relation" is not known here/)]);
     });
+  });
+
+  describe('the people whose consent counts', () => {
+    const PACK = 'pack.yaml';
+    /** The library, with this in pack.yaml in place of `dataSubjects: {}`, and this at the end of the link type. */
+    const library = (subjects: string, about = ', aboutSubject: OPTIONAL') => changed(
+      changed(LIBRARY, PACK, 'dataSubjects: {}\n', subjects), odl, 'cardinality: MANY_TO_ONE)', `cardinality: MANY_TO_ONE${about})`,
+    );
+    const MEMBER = 'dataSubjects:\n  Member:\n    purpose: LENDING\n';
+    const refused = (...packs: Files[]) => problemsOf(() => load({ library: packs[0]!, ...(packs[1] ? { branches: packs[1] } : {}) })).map((p) => `${p.file}:${p.line} ${p.message}`);
+
+    it('are types, each with what their consent is for', () => {
+      const none = load({ library: LIBRARY });
+      expect([[...none.dataSubjects], none.consentPurposes]).toEqual([[], []]);
+      const some = load({ library: library(`${MEMBER}    exemption: viewer\nconsentPurposes: [RESEARCH, LENDING]\n`) });
+      expect([...some.dataSubjects]).toEqual([['Member', { purpose: 'LENDING', exemption: 'viewer' }]]);
+      expect(some.consentPurposes).toEqual(['LENDING', 'RESEARCH']);
+    });
+
+    it.each(['care.direct', 'urn:bank:kyc', '1234', 'Know your customer', 'Soin_é'])('can have the purpose %j, under which consent may be recorded already', (purpose) => {
+      const { dataSubjects } = load({ library: library(`dataSubjects:\n  Member:\n    purpose: "${purpose}"\n`) });
+      expect(dataSubjects.get('Member')).toEqual({ purpose });
+    });
+
+    it('have to be named by every pack with a schema, also if there are none', () => {
+      expect(refused(library('', ''))).toEqual([expect.stringMatching(/^library\/pack\.yaml:1 The file needs "dataSubjects", the types that are people whose consent counts, or \{\} for nobody\.$/)]);
+      expect(load({ library: LIBRARY, branches: { 'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\n' } }).packs).toHaveLength(2);
+    });
+
+    it.each<[string, string, RegExp]>([
+      ['a type that does not exist', 'dataSubjects:\n  Membr:\n    purpose: LENDING\n', /pack\.yaml:17 There is no object type "Membr"\.$/],
+      ['a link type', 'dataSubjects:\n  BorrowedBy:\n    purpose: LENDING\n', /pack\.yaml:17 There is no object type "BorrowedBy"\.$/],
+      ['an exemption that is no permission', `${MEMBER}    exemption: reader\n`, /pack\.yaml:18 The rules of "member" have no permission "reader"\. They have: viewer\.$/],
+      ['emergency access that is no permission', `${MEMBER}    emergencyAccess: reader\n`, /pack\.yaml:18 The rules of "member" have no permission "reader"/],
+      ['a purpose of spaces', 'dataSubjects:\n  Member:\n    purpose: "  "\n', /pack\.yaml:17 "dataSubjects\.Member\.purpose" must be a text without spaces around it/],
+      ['a purpose with a control character', 'dataSubjects:\n  Member:\n    purpose: "A\\x85B"\n', /pack\.yaml:17 "dataSubjects\.Member\.purpose" must be a text without spaces around it/],
+      ['a purpose with a space behind it', 'dataSubjects:\n  Member:\n    purpose: "KYC "\n', /pack\.yaml:17 "dataSubjects\.Member\.purpose" must be a text without spaces around it/],
+      ['no purpose', 'dataSubjects:\n  Member: {}\n', /pack\.yaml:16 "dataSubjects\.Member" needs "purpose"\.$/],
+      ['a purpose twice', `${MEMBER}consentPurposes: [RESEARCH, RESEARCH]\n`, /pack\.yaml:18 "consentPurposes" names the same thing twice\.$/],
+    ])('are not %s', (_name, subjects, message) => {
+      expect(refused(library(subjects, message.source.includes('Member') || message.source.includes('member') || message.source.includes('consentPurposes') ? undefined : ''))).toEqual([expect.stringMatching(message)]);
+    });
+
+    it('are named by the pack that has the type', () => {
+      const branches = changed(BRANCHES, PACK, 'dataSubjects: {}\n', 'dataSubjects:\n  Member:\n    purpose: LENDING\n');
+      expect(refused(LIBRARY, branches)).toEqual([expect.stringMatching(/^branches\/pack\.yaml:13 "Member" belongs to the pack "library", which says whether its consent counts\.$/)]);
+    });
+
+    it('need every link type at one end of which they are to say whether the other end is about them', () => {
+      expect(refused(library(MEMBER, ''))).toEqual([expect.stringMatching(/library\.odl:16 "BorrowedBy" leads from a Book to a Member, and the consent of a Member counts\. Say whether the Book is a record about the Member: aboutSubject: NONE, OPTIONAL or REQUIRED\.$/)]);
+      expect(refused(library(MEMBER, ', aboutSubject: SOMETIMES'))).toEqual([expect.stringMatching(/"aboutSubject" must be one of: NONE, OPTIONAL, REQUIRED\.$/)]);
+      const { schema } = load({ library: library(MEMBER, ', aboutSubject: REQUIRED') });
+      expect(schema.linkTypes[0]!.directives).toEqual([expect.objectContaining({ kind: 'linkType', aboutSubject: 'REQUIRED' })]);
+    });
+
+    it('need nothing said of a link type with none of them, or two', () => {
+      const says = /library\.odl:16 "aboutSubject" is only for a link type with somebody whose consent counts at one end, and BorrowedBy has/;
+      expect(refused(library('dataSubjects: {}\n'))).toEqual([expect.stringMatching(new RegExp(`${says.source} nobody\\.$`))]);
+      const both = `${MEMBER}  Book:\n    purpose: LENDING\n`;
+      expect(refused(library(both))).toEqual([expect.stringMatching(new RegExp(`${says.source} one at both\\.$`))]);
+      expect(load({ library: library(both, '') }).dataSubjects.size).toBe(2);
+    });
+
+    it('count also at the links of another pack', () => {
+      const branches = changed(BRANCHES, 'schema/branches.odl', 'type KeptAt', 'type MemberOf @linkType(from: "Member", to: "Branch", cardinality: MANY_TO_ONE) {\n  id: ID! @primary\n}\ntype KeptAt');
+      expect(refused(library(MEMBER), branches)).toEqual([expect.stringMatching(/^branches\/schema\/branches\.odl:6 "MemberOf" leads from a Member to a Branch/)]);
+    });
+
+    describe('in an action that records it', () => {
+      /** Makes a member, and records the consent of `subject` for `purpose`. */
+      const joining = (purpose: string, subject = 'member') => ({
+        ...changed(changed(library(MEMBER), PACK, '  - actions/lend.yaml\n', '  - actions/lend.yaml\n  - actions/join.yaml\n'), odl, 'type Lend', 'type Join @actionType(roles: ["librarian"]) {\n  name: String! @param\n}\ntype Lend'),
+        'actions/join.yaml': `action: Join\neffects:\n  - type: createObject\n    objectType: Member\n    properties: { name: params.name }\n  - type: createObject\n    objectType: Book\n    properties: { title: params.name, status: "'IN'" }\n  - type: recordConsent\n    subject: ${subject}\n    purpose: ${purpose}\n    decision: GRANT\n`,
+      });
+
+      it('can be recorded for what the packs name', () => {
+        expect(refused(joining('LENDING'))).toEqual([]);
+        expect(refused(changed(joining('RESEARCH'), PACK, MEMBER, `${MEMBER}consentPurposes: [RESEARCH]\n`))).toEqual([]);
+        expect(refused(joining('LENDNG'))).toEqual([expect.stringMatching(/join\.yaml:11 The packs name no purpose "LENDNG"\. They name: LENDING\.$/)]);
+      });
+
+      it('is that of somebody whose consent counts', () => {
+        expect(refused(joining('LENDING', 'book'))).toEqual([expect.stringMatching(/join\.yaml:10 book is a Book, and nobody asks for the consent of one\. Name the type under "dataSubjects" in pack\.yaml\.$/)]);
+      });
+    });
+  });
+
+  it('refuses a reference to an object on a link, which no check would follow', () => {
+    expect(problemsOf(() => load(inLibrary(odl, '  note: String\n', '  note: String\n  witness: Member\n'))).map((p) => `${p.file}:${p.line} ${p.message}`))
+      .toEqual([`library/${odl}:19 "witness" is a Member. The fields of a link cannot refer to objects; use another link.`]);
   });
 
   it('needs rules for every object type, with who may see it', () => {

@@ -1,23 +1,15 @@
 /**
- * Open consent-purpose vocabulary E2E (v0.2.0 Epic C).
+ * A pack that is not about healthcare says whose consent counts, and for what.
  *
- * `DataPurpose` is an open string type: the recordable consent vocabulary is a
- * deployment policy (env CONSENT_PURPOSES), not a hardcoded NHS preset. The
- * consent-record router validates a posted purpose against
- * (deps.consentPurposes ?? STANDARD_DATA_PURPOSES), and the default purpose for
- * a body that omits one comes from DEFAULT_CONSENT_PURPOSE.
- *
- * This boots a gateway with a NON-NHS vocabulary (CONSENT_PURPOSES=
- * KYC,AML_MONITORING, DEFAULT_CONSENT_PURPOSE=KYC) and asserts end-to-end that:
- *   - a purpose in the configured vocabulary is recorded (200),
- *   - a purpose OUTSIDE it (the NHS DIRECT_CARE) is rejected (400 INVALID_PURPOSE),
- *   - a body omitting purpose falls back to DEFAULT_CONSENT_PURPOSE (KYC).
- *
- * The unit suite covers the router validation in isolation; this proves the env
- * wiring (CONSENT_PURPOSES / DEFAULT_CONSENT_PURPOSE → ApiDependencies) is live.
+ * This boots a gateway with the pack `fixtures/bank-pack` alone, whose clients consent to
+ * KYC, and asserts end-to-end that:
+ *   - consent is recorded for a purpose that the pack names, and for no other,
+ *   - without a purpose, that of the client is taken,
+ *   - a client can be read only once their consent to KYC is recorded, and not by
+ *     virtue of consent to something else.
  *
  * DESTRUCTIVE + ISOLATED: it owns the Docker stack lifecycle (boots a gateway
- * with a custom consent vocabulary on the same ports), so it is gated behind
+ * with another set of packs on the same ports), so it is gated behind
  * CONSENT_VOCAB_E2E=1 and must be run on its OWN — never alongside the standard
  * integration suite. After it completes the stack is DOWN; bring the normal dev
  * stack back up before running the rest of the suite. Run with, e.g.:
@@ -44,6 +36,8 @@ const COMPOSE_FILE = resolve(
   '../../../deploy/docker-compose.yaml',
 );
 
+const PACK = resolve(dirname(fileURLToPath(import.meta.url)), '../fixtures/bank-pack');
+
 function compose(cmd: string, env?: Record<string, string>): void {
   execSync(`docker compose -f "${COMPOSE_FILE}" ${cmd}`, {
     stdio: 'inherit',
@@ -68,12 +62,13 @@ async function postConsent(body: Record<string, unknown>): Promise<{ status: num
   return { status: res.status, json: (await res.json()) as ConsentResponse };
 }
 
-describeMaybe('open consent-purpose vocabulary (non-NHS deployment)', () => {
+describeMaybe('a pack with its own data subjects', () => {
   beforeAll(() => {
     compose('down -v --remove-orphans');
     compose('up -d --wait', {
-      CONSENT_PURPOSES: 'KYC,AML_MONITORING',
-      DEFAULT_CONSENT_PURPOSE: 'KYC',
+      DOMAIN_PACKS: 'core,bank',
+      DOMAIN_PACKS_HOST_DIR: PACK,
+      DOMAIN_PACKS_EXTRA_DIRS: '/external-packs',
     });
   }, 600_000);
 
@@ -87,7 +82,7 @@ describeMaybe('open consent-purpose vocabulary (non-NHS deployment)', () => {
     expect(res.status).toBe(200);
   });
 
-  it('records a consent decision for a purpose in the configured vocabulary', async () => {
+  it('records a consent decision for the purpose of the pack', async () => {
     const { status, json } = await postConsent({
       subject: 'customer-1',
       purpose: 'KYC',
@@ -102,7 +97,7 @@ describeMaybe('open consent-purpose vocabulary (non-NHS deployment)', () => {
     });
   });
 
-  it('records a second configured purpose with a DENY decision', async () => {
+  it('records the other purpose of the pack with a DENY decision', async () => {
     const { status, json } = await postConsent({
       subject: 'customer-1',
       purpose: 'AML_MONITORING',
@@ -112,7 +107,7 @@ describeMaybe('open consent-purpose vocabulary (non-NHS deployment)', () => {
     expect(json.data).toMatchObject({ purpose: 'AML_MONITORING', decision: 'DENY', recorded: true });
   });
 
-  it('rejects a purpose outside the configured vocabulary (the NHS DIRECT_CARE)', async () => {
+  it('rejects a purpose that no loaded pack names (the NHS DIRECT_CARE)', async () => {
     const { status, json } = await postConsent({
       subject: 'customer-1',
       purpose: 'DIRECT_CARE',
@@ -120,19 +115,24 @@ describeMaybe('open consent-purpose vocabulary (non-NHS deployment)', () => {
     });
     expect(status).toBe(400);
     expect(json.error?.code).toBe('INVALID_PURPOSE');
-    // The error lists the configured vocabulary, not the NHS preset.
     expect(json.error?.message).toContain('KYC');
     expect(json.error?.message).toContain('AML_MONITORING');
   });
 
-  it('falls back to DEFAULT_CONSENT_PURPOSE when the body omits purpose', async () => {
-    const { status, json } = await postConsent({
-      subject: 'customer-2',
-      decision: 'GRANT',
+  it('lets a client be read once they consent to what reads are for', async () => {
+    const opened = await fetch(`${CONFIG.restBaseUrl}/actions/OpenFile`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Ada' }),
     });
-    expect(status).toBe(200);
-    // DEFAULT_CONSENT_PURPOSE=KYC was applied, not the platform DIRECT_CARE.
-    expect(json.data?.purpose).toBe('KYC');
-    expect(json.data?.recorded).toBe(true);
+    const { data } = (await opened.json()) as { data: { success: boolean; affectedObjects: { id: string }[] } };
+    expect(data.success).toBe(true);
+    const id = data.affectedObjects[0]!.id;
+    const read = async () => ((await (await fetch(`${CONFIG.restBaseUrl}/clients/${id}`)).json()) as { data: { name: string | null; _consentRestricted: boolean } }).data;
+
+    expect(await read()).toMatchObject({ name: null, _consentRestricted: true });
+    await postConsent({ subject: id, purpose: 'AML_MONITORING' });
+    expect(await read()).toMatchObject({ _consentRestricted: true });
+    // Without a purpose it is that of the client.
+    expect((await postConsent({ subject: id })).json.data?.purpose).toBe('KYC');
+    expect(await read()).toMatchObject({ name: 'Ada', _consentRestricted: false });
   });
 });

@@ -40,6 +40,7 @@ import {
   EngineEventEmitter,
   InMemoryObjectSetStore,
   ObjectSetManager,
+  concernsSubjects,
 } from '@openfoundry/engine';
 import { ActionExecutor, SideEffectExecutor, linkTuples } from '@openfoundry/actions';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
@@ -53,19 +54,19 @@ import { readPlatformVersion } from './version.js';
 import { createFhirRouter } from './fhir/index.js';
 import { createCdmRouter } from './cdm/index.js';
 import { generateRelationshipRoutes, buildGrantAllowlist } from './relationships/router.js';
-import { generateConsentRoutes, assertConsentConfig } from './consent/router.js';
+import { generateConsentRoutes } from './consent/router.js';
+import { checkConsentSettings } from './consent/settings.js';
 import { InMemorySubscribableEventBus, SubscriptionManager } from './subscriptions/index.js';
 import type { SubscribableEventBus } from './subscriptions/index.js';
 import { RedpandaEventBus } from './events/index.js';
 import type { ApiDependencies, ResolverContext } from './graphql/types.js';
-import { DEFAULT_CONSENT_PURPOSE, DEFAULT_CONSENT_SUBJECT_TYPES } from './graphql/types.js';
-import { consentReferenceFields } from './consent/subjects.js';
 import type { RestRequest } from './rest/types.js';
 import {
   parsePostgresUrl,
   createFgaClient,
   createSecurityLayer,
   extractUser,
+  consentExemptionsOf,
   linkTupleMapOf,
   writeAccessModel,
   REQUIRED_PROD_VARS,
@@ -80,7 +81,6 @@ import type { SeededLink } from './seeds.js';
 import { SlidingWindowRateLimiter, RedisRateLimiter, monitorRedisRateLimiterConnection, QueryComplexityAnalyzer } from './governance/index.js';
 import { createOperationGuard } from './subscriptions/operation-guard.js';
 import type { RateLimiter, RateLimitIdentity } from './governance/index.js';
-import { toSnakeCase } from './utils.js';
 import { metricsMiddleware, metricsEndpoint, startStorageHealthGauge, packLoaded } from './metrics.js';
 import { logger } from './logger.js';
 
@@ -181,9 +181,14 @@ async function main(): Promise<void> {
   // ([{"name":"nhs-acute","version":"0.2.0"}]). Handle both formats.
   const packNames = parseDomainPacksEnv(process.env['DOMAIN_PACKS']);
   const {
-    schema, packs, manifests: manifestRegistry, access, relations, rules: allRules,
+    schema, packs, manifests: manifestRegistry, access, relations, dataSubjects, consentPurposes, rules: allRules,
     fieldPermissions, permissionRules, connectors: connectorManifests, seeds: seedManifests,
   } = loadPacks(packNames);
+  // Whose consent counts, and for what, is said by the packs. The deployment decides only
+  // whether the exemption that a pack names is in force (NHS s251 is the reference case).
+  // Off unless it opts in; the NHS reference stack does (see docker-compose).
+  checkConsentSettings(process.env, { dataSubjects, consentPurposes });
+  const exemptions = process.env['CONSENT_DIRECT_CARE_EXEMPTION'] === 'true' ? consentExemptionsOf(dataSubjects) : undefined;
   logger.info(
     `Schema: loaded ${packs.length} domain pack(s) — ` +
     `${schema.objectTypes.length} object types, ` +
@@ -377,28 +382,6 @@ async function main(): Promise<void> {
   const granterRoles = parseRoles(process.env['RELATIONSHIP_GRANTER_ROLES']) ?? ['admin'];
   const consentRecorderRoles = parseRoles(process.env['CONSENT_RECORDER_ROLES']) ?? ['admin'];
 
-  // Deployment-defined consent-purpose vocabulary (env CONSENT_PURPOSES). Unset →
-  // the consent router falls back to the standard NHS/UK-IG preset (back-compat).
-  // `DataPurpose` is an open string type, so a non-NHS deployment can define e.g.
-  // CONSENT_PURPOSES=KYC,AML_MONITORING. Warn if the default purpose used for
-  // read access checks is outside the configured vocabulary.
-  const consentPurposes = parseRoles(process.env['CONSENT_PURPOSES']);
-  // Object types that are data subjects, whose reads and actions need consent (env
-  // CONSENT_SUBJECT_TYPES). Unset → ['Patient'] (back-compat); a non-NHS
-  // deployment sets its own subject type(s), e.g. Customer.
-  const consentSubjectTypes = parseRoles(process.env['CONSENT_SUBJECT_TYPES']);
-  const exemptionEnabled = process.env['CONSENT_DIRECT_CARE_EXEMPTION'] === 'true';
-
-  // Fail fast on impossible/ambiguous consent configuration rather than booting
-  // into a state operators cannot fix through the API.
-  assertConsentConfig({
-    consentPurposes,
-    defaultPurpose: DEFAULT_CONSENT_PURPOSE,
-    exemptionEnabled,
-    consentSubjectTypes,
-    objectTypes: schema.objectTypes.map(o => o.name),
-  });
-
   // Capability-gated facades. The FHIR (/fhir/*) and FDP/CDM (REST /api/v1/cdm/*
   // + the GraphQL cdm* queries) surfaces are NHS-shaped and only enabled when a
   // loaded pack opts in via `capabilities:` in pack.yaml. Computed before the
@@ -474,33 +457,11 @@ async function main(): Promise<void> {
   const consentStore = (storage instanceof PostgresStorageProvider)
     ? new PostgresConsentStore(storage.pool)
     : new MemoryConsentStore();
-  // Legitimate-relationship consent exemption (NHS s251 is the reference case).
-  // Generic default OFF — a deployment opts in via CONSENT_DIRECT_CARE_EXEMPTION
-  // and may set the purpose it applies to (CONSENT_EXEMPTION_PURPOSE, default
-  // DIRECT_CARE). The NHS reference stack enables it (see docker-compose).
-  // (exemptionEnabled + the impossible-config guards are resolved above.)
-  // FGA subject-type prefix for the exemption ReBAC check (bare subject id →
-  // `${type}:${id}`). Derived from the configured action consent-subject type so
-  // a non-NHS deployment (CONSENT_SUBJECT_TYPES=Customer) checks `customer:<id>`,
-  // not `patient:<id>`. Single entry (validated above); snake-cased; unset →
-  // ConsentService default 'patient'.
-  const exemptionSubjectType = consentSubjectTypes && consentSubjectTypes.length > 0
-    ? toSnakeCase(consentSubjectTypes[0]!)
-    : undefined;
-  const consentService = new ConsentService(consentStore, authorizationService, {
-    directCareExemptionEnabled: exemptionEnabled,
-    ...(process.env['CONSENT_EXEMPTION_PURPOSE']
-      ? { exemptionPurpose: process.env['CONSENT_EXEMPTION_PURPOSE'] }
-      : {}),
-    ...(exemptionSubjectType ? { subjectType: exemptionSubjectType } : {}),
-  });
-  logger.info(`Consent: relationship-exemption ${exemptionEnabled ? 'enabled' : 'disabled'}`);
+  const consentService = new ConsentService(consentStore, authorizationService, { exemptions });
+  logger.info(`Consent: relationship-exemption ${exemptions ? `enabled for ${[...exemptions.keys()].join(', ') || 'nobody, since no pack names one'}` : 'disabled'}`);
   {
-    const subjectTypes = consentSubjectTypes ?? DEFAULT_CONSENT_SUBJECT_TYPES;
-    const gated = schema.objectTypes
-      .filter(o => subjectTypes.includes(o.name) || consentReferenceFields(o, subjectTypes).length > 0)
-      .map(o => o.name);
-    logger.info(`Consent: applies to ${gated.length > 0 ? gated.join(', ') : 'no loaded object type'}`);
+    const gated = schema.objectTypes.filter((o) => concernsSubjects(o, dataSubjects)).map((o) => o.name);
+    logger.info(`Consent: applies to ${gated.join(', ') || 'no loaded object type'}`);
   }
   if (storage instanceof PostgresStorageProvider) {
     logger.info('Consent: PostgreSQL (persistent)');
@@ -556,6 +517,7 @@ async function main(): Promise<void> {
     storage, security, rules, auditWriter,
     eventPublisher: actionEventPublisher,
     consentManager: consentService,
+    dataSubjects,
     sideEffectHandler,
     // Mint graph-derived ReBAC tuples from link effects (prod only; map is
     // built from the merged OpenFGA model above).
@@ -600,8 +562,8 @@ async function main(): Promise<void> {
     grantAllowlist,
     granterRoles,
     consentRecorderRoles,
+    dataSubjects,
     consentPurposes,
-    ...(consentSubjectTypes ? { consentSubjectTypes } : {}),
     cdmEnabled,
   };
 

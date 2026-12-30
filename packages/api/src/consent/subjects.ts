@@ -2,39 +2,27 @@
  * Which records consent applies to, and whose consent (spec Section 7.3.1).
  *
  * Consent belongs to a data subject, not to every object. A type is covered if
- * - it is itself a consent-subject type (`CONSENT_SUBJECT_TYPES`, default
- *   `Patient`): the object is the subject; or
+ * - it is itself one that a pack names under `dataSubjects`: the object is the
+ *   subject; or
  * - it stores a reference to one in a field (`DischargeRecord.patient`): the
  *   record is about that subject, so that subject's consent decides.
  * Any other type (a ward, a book) has no subject, and authorization alone
  * decides who sees it. `@link` fields do not count: a linked object is read,
  * and checked, as an object of its own type.
  *
+ * Each type of subject has the purpose that its pack gives it.
+ *
  * A link has no consent of its own but says something about both its ends
  * ("admitted to this ward, on this date"), so it needs the consent of a data
  * subject at either one.
  */
 
+import { concernsSubjects, subjectFields, subjectsOf } from '@openfoundry/engine';
 import type { ActionType, ObjectType } from '@openfoundry/odl';
-import type {
-  DataPurpose, FilterExpression, OntologyLink, OntologyObject, RequestContext,
-} from '@openfoundry/spi';
+import type { ConsentSubject, FilterExpression, OntologyLink, OntologyObject, RequestContext } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
-import type { ConsentService } from '@openfoundry/security';
-import { DEFAULT_CONSENT_PURPOSE, DEFAULT_CONSENT_SUBJECT_TYPES } from '../graphql/types.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
-
-/** Fields of `obj` that store a reference to a consent subject. */
-export function consentReferenceFields(
-  obj: ObjectType,
-  subjectTypes: readonly string[] = DEFAULT_CONSENT_SUBJECT_TYPES,
-): string[] {
-  return obj.fields
-    .filter((f) => subjectTypes.includes(f.type.name)
-      && !f.directives.some((d) => d.kind === 'link' || d.kind === 'computed'))
-    .map((f) => f.name);
-}
 
 /** Applies consent to stored objects of one type. */
 export interface ConsentGate {
@@ -44,21 +32,38 @@ export interface ConsentGate {
   isRestricted(object: OntologyObject, userId: string, tenantId: string): Promise<boolean>;
   /** The same for objects known by ID; one that is not stored is left out. */
   filterIds(ids: string[], userId: string, ctx: RequestContext): Promise<Set<string>>;
-  /** The subjects of an object, or undefined if one cannot be identified. */
-  subjectsOf(object: OntologyObject): string[] | undefined;
 }
 
-type GateDependencies = Pick<ApiDependencies, 'consentService' | 'consentSubjectTypes' | 'objectManager'>;
+type GateDependencies = Pick<ApiDependencies, 'schema' | 'consentService' | 'dataSubjects' | 'objectManager'>;
 
 /** Stored objects by ID, soft-deleted ones included: their subjects still count. */
 async function loadByIds(
   type: string, ids: string[], deps: Pick<ApiDependencies, 'objectManager'>, ctx: RequestContext,
 ): Promise<OntologyObject[]> {
-  if (ids.length === 0) return [];
-  const page = await deps.objectManager.query(
-    type, { field: '_id', operator: 'in', value: ids }, { limit: ids.length, offset: 0, includeDeleted: true }, ctx,
-  );
-  return page.items;
+  const found: OntologyObject[] = [];
+  // Storage gives no more than one page, whatever is asked for.
+  for (let i = 0; i < ids.length; i += STORAGE_QUERY_MAX) {
+    const some = ids.slice(i, i + STORAGE_QUERY_MAX);
+    const page = await deps.objectManager.query(
+      type, { field: '_id', operator: 'in', value: some }, { limit: some.length, offset: 0, includeDeleted: true }, ctx,
+    );
+    found.push(...page.items);
+  }
+  return found;
+}
+
+const keyOf = ({ type, id }: ConsentSubject): string => `${type}:${id}`;
+
+/** Those of the subjects who consent, as `keyOf` writes them. Each is asked once, for the purpose of their type. */
+async function consenting(subjects: readonly ConsentSubject[], deps: GateDependencies, userId: string, tenantId: string): Promise<Set<string>> {
+  const each = [...new Map(subjects.map((s) => [keyOf(s), s])).values()];
+  const allowed = await Promise.all([...deps.dataSubjects].map(async ([type, { purpose }]) => {
+    const people = each.filter((s) => s.type === type);
+    if (people.length === 0) return [];
+    const decisions = await deps.consentService!.checkConsentBatch(people, purpose, userId, tenantId);
+    return people.filter((_, i) => decisions[i]?.allowed === true).map(keyOf);
+  }));
+  return new Set(allowed.flat());
 }
 
 /**
@@ -70,73 +75,41 @@ export function consentGateFor(
   obj: ObjectType,
   deps: GateDependencies,
 ): ConsentGate | undefined {
-  const service: ConsentService | undefined = deps.consentService;
-  if (!service) return undefined;
-  const subjectTypes = deps.consentSubjectTypes ?? DEFAULT_CONSENT_SUBJECT_TYPES;
-  const isSubject = subjectTypes.includes(obj.name);
-  const references = consentReferenceFields(obj, subjectTypes);
-  if (!isSubject && references.length === 0) return undefined;
+  if (!deps.consentService || !concernsSubjects(obj, deps.dataSubjects)) return undefined;
 
-  const required = new Set(obj.fields.filter((f) => f.type.nonNull).map((f) => f.name));
-  const purpose = DEFAULT_CONSENT_PURPOSE as DataPurpose;
-
-  // Undefined when a subject cannot be identified: the object is then withheld.
-  const subjectsOf = (object: OntologyObject): string[] | undefined => {
-    const subjects = isSubject ? [object._id] : [];
-    for (const name of references) {
-      const value = object[name];
-      if (value === undefined || value === null) {
-        // An optional reference may be unset: no subject. A required one that
-        // is missing has a subject, and we cannot tell whose consent to check.
-        if (required.has(name)) return undefined;
-        continue;
-      }
-      for (const id of Array.isArray(value) ? value : [value]) subjects.push(String(id));
-    }
-    return subjects;
-  };
-
-  const consenting = async (subjects: string[], userId: string, tenantId: string) =>
-    new Set((await service.filterList([...new Set(subjects)], (id) => id, purpose, userId, tenantId)).edges);
   const filter: ConsentGate['filter'] = async (objects, userId, tenantId) => {
-    const allowed = await consenting(objects.flatMap((o) => subjectsOf(o) ?? []), userId, tenantId);
-    return objects.filter((o) => subjectsOf(o)?.every((id) => allowed.has(id)) ?? false);
+    // One whose subjects cannot be told is withheld.
+    const about = objects.map((object) => subjectsOf(deps.schema, deps.dataSubjects, object));
+    const allowed = await consenting(about.flatMap((subjects) => subjects ?? []), deps, userId, tenantId);
+    return objects.filter((_, i) => about[i]?.every((subject) => allowed.has(keyOf(subject))) ?? false);
   };
 
   return {
     filter,
-    subjectsOf,
     async filterIds(ids, userId, ctx) {
-      // With no reference fields the ID is the only subject: nothing to load.
-      if (references.length === 0) return consenting(ids, userId, ctx.tenantId);
+      // With no reference fields the object is its only subject: nothing to load.
+      if (subjectFields(obj, deps.dataSubjects).length === 0) {
+        const allowed = await consenting(ids.map((id) => ({ type: obj.name, id })), deps, userId, ctx.tenantId);
+        return new Set(ids.filter((id) => allowed.has(keyOf({ type: obj.name, id }))));
+      }
       const objects = await loadByIds(obj.name, [...new Set(ids)], deps, ctx);
       return new Set((await filter(objects, userId, ctx.tenantId)).map((o) => o._id));
     },
     async isRestricted(object, userId, tenantId) {
-      const subjects = subjectsOf(object);
-      if (!subjects) return true;
-      for (const id of new Set(subjects)) {
-        const result = await service.checkSingleObject(object, id, purpose, userId, tenantId);
-        if (result._consentRestricted) return true;
-      }
-      return false;
+      return (await filter([object], userId, tenantId)).length === 0;
     },
   };
 }
 
 /** The gate for a type by name; undefined also for a type the schema lacks. */
-export function consentGateForType(
-  typeName: string, deps: GateDependencies & Pick<ApiDependencies, 'schema'>,
-): ConsentGate | undefined {
+export function consentGateForType(typeName: string, deps: GateDependencies): ConsentGate | undefined {
   if (!deps.consentService) return undefined;
   const obj = deps.schema.objectTypes.find((o) => o.name === typeName);
   return obj && consentGateFor(obj, deps);
 }
 
 /** The gates at the two ends of a link type, or undefined if neither has one. */
-export function linkConsentGates(
-  linkTypeName: string, deps: GateDependencies & Pick<ApiDependencies, 'schema'>,
-): { from?: ConsentGate; to?: ConsentGate } | undefined {
+export function linkConsentGates(linkTypeName: string, deps: GateDependencies): { from?: ConsentGate; to?: ConsentGate } | undefined {
   if (!deps.consentService) return undefined;
   const linkType = deps.schema.linkTypes.find((l) => l.name === linkTypeName);
   if (!linkType) return undefined;
@@ -213,31 +186,28 @@ export async function consentingFilter(
 
 /**
  * Every data subject an action's object parameters name or refer to, for the
- * consent step. A record whose subject cannot be identified stands for itself:
- * no consent is recorded under its own ID, so the action is refused.
+ * consent step, or undefined if one of them cannot be told: the action is then
+ * refused.
  */
 export async function actionConsentSubjects(
   action: ActionType,
   params: Record<string, unknown>,
   ctx: RequestContext,
   deps: ApiDependencies,
-): Promise<string[]> {
-  const subjectTypes = deps.consentSubjectTypes ?? DEFAULT_CONSENT_SUBJECT_TYPES;
-  const subjects = new Set<string>();
+): Promise<ConsentSubject[] | undefined> {
+  const found: ConsentSubject[] = [];
   for (const field of action.fields) {
-    if (!field.directives.some((d) => d.kind === 'param')) continue;
     const obj = deps.schema.objectTypes.find((o) => o.name === field.type.name);
-    const isSubject = subjectTypes.includes(field.type.name);
+    if (!obj) continue;
     // The executor has refused anything but IDs.
-    const value = params[field.name];
-    const ids = (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === 'string' && v !== '');
-    if (isSubject) for (const id of ids) subjects.add(id);
-    if (!obj || consentReferenceFields(obj, subjectTypes).length === 0) continue;
-    const gate = consentGateFor(obj, deps);
-    if (!gate) continue;
+    const ids = [params[field.name] ?? []].flat().filter((v): v is string => typeof v === 'string' && v !== '');
+    if (deps.dataSubjects.has(obj.name)) found.push(...ids.map((id) => ({ type: obj.name, id })));
+    if (subjectFields(obj, deps.dataSubjects).length === 0) continue;
     for (const object of await loadByIds(obj.name, [...new Set(ids)], deps, ctx)) {
-      for (const id of gate.subjectsOf(object) ?? [object._id]) subjects.add(id);
+      const subjects = subjectsOf(deps.schema, deps.dataSubjects, object);
+      if (!subjects) return undefined;
+      found.push(...subjects);
     }
   }
-  return [...subjects];
+  return found;
 }

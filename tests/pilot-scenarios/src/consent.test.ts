@@ -10,7 +10,6 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { DataPurpose } from '@openfoundry/spi';
 import {
   ConsentService,
   MemoryConsentStore,
@@ -58,6 +57,8 @@ interface PatientRecord {
 // Setup
 // ---------------------------------------------------------------------------
 
+const person = (id: string) => ({ type: 'Patient', id });
+
 let consentStore: MemoryConsentStore;
 let fgaClient: ReturnType<typeof createInMemoryFgaClient>;
 let authzService: AuthorizationService;
@@ -69,8 +70,7 @@ beforeEach(async () => {
   authzService = new AuthorizationService(fgaClient);
 
   consentService = new ConsentService(consentStore, authzService, {
-    directCareExemptionEnabled: true,
-    careRelation: 'viewer',
+    exemptions: new Map([['Patient', { purpose: 'DIRECT_CARE', permission: 'viewer', resource: 'patient' }]]),
   });
 
   // Dr-Smith has legitimate care relationship with Patient-1
@@ -87,8 +87,8 @@ describe('Section 7.3: Consent', () => {
   describe('Direct care exemption', () => {
     it('GIVEN direct care exemption is active and clinician has care relationship, WHEN query for DIRECT_CARE, THEN all permitted fields visible', async () => {
       const decision = await consentService.checkConsent(
-        'patient:patient-1',
-        DataPurpose.DIRECT_CARE,
+        person('patient-1'),
+        "DIRECT_CARE",
         'user:dr-smith',
       );
 
@@ -99,8 +99,8 @@ describe('Section 7.3: Consent', () => {
       const patient: PatientRecord = { id: 'patient-1', nhsNumber: '1234567890', name: 'Jane Doe' };
       const result = await consentService.checkSingleObject(
         patient,
-        'patient:patient-1',
-        DataPurpose.DIRECT_CARE,
+        person('patient-1'),
+        "DIRECT_CARE",
         'user:dr-smith',
       );
 
@@ -115,8 +115,8 @@ describe('Section 7.3: Consent', () => {
 
       const result = await consentService.checkSingleObject(
         patient,
-        'patient:patient-1',
-        DataPurpose.RESEARCH,
+        person('patient-1'),
+        "RESEARCH",
         'user:researcher-1',
       );
 
@@ -125,8 +125,8 @@ describe('Section 7.3: Consent', () => {
 
     it('GIVEN Patient-1 explicitly grants RESEARCH consent, THEN _consentRestricted is false', async () => {
       await consentService.recordConsent(
-        'patient:patient-1',
-        DataPurpose.RESEARCH,
+        person('patient-1'),
+        "RESEARCH",
         'GRANT',
         'Signed consent form R-2026-001',
       );
@@ -135,8 +135,8 @@ describe('Section 7.3: Consent', () => {
 
       const result = await consentService.checkSingleObject(
         patient,
-        'patient:patient-1',
-        DataPurpose.RESEARCH,
+        person('patient-1'),
+        "RESEARCH",
         'user:researcher-1',
       );
 
@@ -159,8 +159,8 @@ describe('Section 7.3: Consent', () => {
       // Grant RESEARCH consent for 45 patients (skip patients 1-5)
       for (let i = 6; i <= 50; i++) {
         await consentService.recordConsent(
-          `patient:patient-${i}`,
-          DataPurpose.RESEARCH,
+          person(`patient-${i}`),
+          "RESEARCH",
           'GRANT',
         );
       }
@@ -168,8 +168,8 @@ describe('Section 7.3: Consent', () => {
 
       const result = await consentService.filterList(
         patients,
-        (p) => `patient:${p.id}`,
-        DataPurpose.RESEARCH,
+        (p) => person(p.id),
+        "RESEARCH",
         'user:researcher-1',
       );
 

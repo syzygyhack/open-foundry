@@ -21,6 +21,7 @@ import {
 } from 'graphql';
 
 import type {
+  AboutSubject,
   ParsedSchema,
   ObjectType,
   LinkType,
@@ -282,6 +283,7 @@ function extractTypeDirectives(directives: readonly DirectiveNode[] | undefined)
           from: getStringArg(d, 'from') ?? '',
           to: getStringArg(d, 'to') ?? '',
           cardinality: (getEnumArg(d, 'cardinality') ?? 'MANY_TO_MANY') as Cardinality,
+          ...(getEnumArg(d, 'aboutSubject') ? { aboutSubject: getEnumArg(d, 'aboutSubject') as AboutSubject } : {}),
         });
         break;
       case 'actionType': {

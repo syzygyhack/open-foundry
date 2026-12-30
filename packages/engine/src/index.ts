@@ -66,3 +66,6 @@ export {
   InMemoryObjectSetStore,
   ObjectSetManager,
 } from './object-sets/index.js';
+
+// Whose consent an object needs
+export { concernsSubjects, subjectFields, subjectsOf, type DataSubjects } from './consent/index.js';

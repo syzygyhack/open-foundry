@@ -7,16 +7,13 @@
  * `store.put` with no auth/audit) with a granter-role gate and an audit record
  * per write (and per denial).
  *
- * NOTE: this does NOT change the pre-admission DIRECT_CARE exemption policy
- * (`careRelation` still defaults to `viewer` from `admitted_to`). A2 makes
- * recording consent an in-platform two-step flow; it is not the same as making
- * a first admission succeed without a prior consent record / care relation.
+ * NOTE: this does not change the relationship exemption that a pack can name for its
+ * data subjects: a first admission still needs a recorded decision, or a relation to
+ * the patient that was there before.
  */
 
-import type { DataPurpose } from '@openfoundry/spi';
-import { STANDARD_DATA_PURPOSES } from '@openfoundry/spi';
+import type { ConsentSubject } from '@openfoundry/spi';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
-import { DEFAULT_CONSENT_PURPOSE } from '../graphql/types.js';
 import type { RestRoute, RestRequest, RestResponse } from '../rest/types.js';
 import { createRestErrorResponse } from '../rest/errors.js';
 
@@ -28,53 +25,6 @@ import { createRestErrorResponse } from '../rest/errors.js';
  */
 export const DEFAULT_CONSENT_RECORDER_ROLES = ['admin'] as const;
 
-/**
- * Fail-fast validation of deployment consent configuration. Throws on states
- * that would boot but leave consent-gated reads/actions permanently broken in a
- * way operators cannot fix through the API. Called at server boot.
- */
-export function assertConsentConfig(opts: {
-  /** Recordable purpose vocabulary (env CONSENT_PURPOSES); undefined → standard preset. */
-  consentPurposes?: readonly string[];
-  /** Default purpose used for read/action consent checks. */
-  defaultPurpose: string;
-  /** Whether the relationship exemption is enabled. */
-  exemptionEnabled: boolean;
-  /** Consent-subject types (env CONSENT_SUBJECT_TYPES). */
-  consentSubjectTypes?: readonly string[];
-  /** Object types the loaded packs declare. */
-  objectTypes?: readonly string[];
-}): void {
-  // The default purpose enforced on reads/actions must be recordable, else those
-  // checks demand a purpose no one can grant (router rejects out-of-vocab writes).
-  if (opts.consentPurposes && !opts.consentPurposes.includes(opts.defaultPurpose)) {
-    throw new Error(
-      `Invalid consent config: DEFAULT_CONSENT_PURPOSE='${opts.defaultPurpose}' is not in ` +
-      `CONSENT_PURPOSES=[${opts.consentPurposes.join(', ')}]. Set DEFAULT_CONSENT_PURPOSE to one of them.`,
-    );
-  }
-  // Consent applies only to the subject types and to records that refer to them,
-  // so a misspelt type would leave its data ungated without a sign.
-  const unknown = opts.objectTypes
-    ? (opts.consentSubjectTypes ?? []).filter((t) => !opts.objectTypes!.includes(t))
-    : [];
-  if (unknown.length > 0) {
-    throw new Error(
-      `Invalid consent config: CONSENT_SUBJECT_TYPES names [${unknown.join(', ')}], which no loaded ` +
-      `domain pack declares as an object type.`,
-    );
-  }
-  // The exemption resolves a single FGA subject-type prefix for bare ids; it
-  // cannot disambiguate >1 consent-subject type.
-  if (opts.exemptionEnabled && opts.consentSubjectTypes && opts.consentSubjectTypes.length > 1) {
-    throw new Error(
-      `Invalid consent config: the relationship exemption (CONSENT_DIRECT_CARE_EXEMPTION=true) ` +
-      `supports a single CONSENT_SUBJECT_TYPES entry, got [${opts.consentSubjectTypes.join(', ')}]. ` +
-      `Use one subject type, or disable the exemption.`,
-    );
-  }
-}
-
 export interface ConsentChangeResult {
   ok: boolean;
   code?: string;
@@ -85,6 +35,7 @@ export interface ConsentChangeResult {
 
 interface ConsentBody {
   subject?: string;
+  subjectType?: string;
   purpose?: string;
   decision?: string;
   evidence?: string;
@@ -107,34 +58,34 @@ export async function applyConsentRecord(
 ): Promise<ConsentChangeResult> {
   const b = (body ?? {}) as ConsentBody;
   const recorderRoles = deps.consentRecorderRoles ?? DEFAULT_CONSENT_RECORDER_ROLES;
-  // Deployment-defined purpose vocabulary (env CONSENT_PURPOSES); defaults to the
-  // standard NHS/UK-IG preset for back-compat. A non-NHS deployment sets its own.
-  const validPurposes = deps.consentPurposes ?? STANDARD_DATA_PURPOSES;
+  const refuse = (code: string, message: string): ConsentChangeResult => ({ ok: false, code, category: 'validation', message });
 
-  const subject = typeof b.subject === 'string' ? b.subject.trim() : '';
-  if (!subject) {
-    return { ok: false, code: 'VALIDATION_ERROR', category: 'validation', message: 'Missing required field: subject' };
+  const id = typeof b.subject === 'string' ? b.subject.trim() : '';
+  if (!id) return refuse('VALIDATION_ERROR', 'Missing required field: subject');
+  const types = [...deps.dataSubjects.keys()];
+  if (types.length === 0) return refuse('NO_CONSENT_SUBJECTS', 'No loaded pack names anybody whose consent counts.');
+  // With one type nobody has to say which.
+  const type = b.subjectType ?? (types.length === 1 ? types[0]! : undefined);
+  if (type === undefined || !deps.dataSubjects.has(type)) {
+    return refuse('INVALID_SUBJECT_TYPE', `${type === undefined ? 'Missing required field: subjectType' : `Unknown subject type '${String(type)}'`}. Valid: ${types.join(', ')}.`);
   }
-  const purpose = (b.purpose ?? DEFAULT_CONSENT_PURPOSE).toString();
-  if (!validPurposes.includes(purpose)) {
-    return { ok: false, code: 'INVALID_PURPOSE', category: 'validation', message: `Unknown purpose '${purpose}'. Valid: ${validPurposes.join(', ')}.` };
-  }
+  const subject: ConsentSubject = { type, id };
+  const purpose = (b.purpose ?? deps.dataSubjects.get(type)!.purpose).toString();
+  if (!deps.consentPurposes.includes(purpose)) return refuse('INVALID_PURPOSE', `Unknown purpose '${purpose}'. Valid: ${deps.consentPurposes.join(', ')}.`);
   const decision = (b.decision ?? 'GRANT').toString().toUpperCase();
-  if (decision !== 'GRANT' && decision !== 'DENY') {
-    return { ok: false, code: 'INVALID_DECISION', category: 'validation', message: `Decision must be GRANT or DENY (got '${decision}').` };
-  }
+  if (decision !== 'GRANT' && decision !== 'DENY') return refuse('INVALID_DECISION', `Decision must be GRANT or DENY (got '${decision}').`);
   const evidence = typeof b.evidence === 'string' ? b.evidence : undefined;
 
   const auditActor = { type: 'user' as const, id: actor.id, roles: actor.roles };
   // The audited object is the consent record itself (keyed by data-subject id),
   // not a domain object — keep this pack-agnostic so non-NHS consent subjects
   // (e.g. an AML Customer) are not mislabelled as 'patient' in the audit trail.
-  const auditOp = { type: 'update' as const, objectType: 'consent', objectId: subject };
+  const auditOp = { type: 'update' as const, objectType: 'consent', objectId: id };
 
   if (!callerCanRecord(actor.roles, recorderRoles)) {
     await deps.auditWriter?.write({
       actor: auditActor, operation: auditOp,
-      detail: { result: 'denied', denialReason: `Caller lacks a consent-recorder role (${recorderRoles.join('/')})`, after: { purpose, decision } },
+      detail: { result: 'denied', denialReason: `Caller lacks a consent-recorder role (${recorderRoles.join('/')})`, after: { subjectType: type, purpose, decision } },
       traceId,
     });
     return { ok: false, code: 'FORBIDDEN', category: 'authorization', message: `Not permitted to record consent (requires one of: ${recorderRoles.join(', ')}).` };
@@ -145,18 +96,18 @@ export async function applyConsentRecord(
   }
 
   try {
-    await deps.consentService.recordConsent(subject, purpose as DataPurpose, decision as 'GRANT' | 'DENY', evidence, tenantId);
+    await deps.consentService.recordConsent(subject, purpose, decision, evidence, tenantId);
     await deps.auditWriter?.write({
       actor: auditActor, operation: auditOp,
-      detail: { result: 'success', consentDecision: decision === 'GRANT' ? 'granted' : 'denied', after: { purpose, decision, evidence } },
+      detail: { result: 'success', consentDecision: decision === 'GRANT' ? 'granted' : 'denied', after: { subjectType: type, purpose, decision, evidence } },
       traceId,
     });
-    return { ok: true, data: { subject, purpose, decision, recorded: true } };
+    return { ok: true, data: { subject: id, purpose, decision, recorded: true } };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Consent write failed';
     await deps.auditWriter?.write({
       actor: auditActor, operation: auditOp,
-      detail: { result: 'error', denialReason: message, after: { purpose, decision } },
+      detail: { result: 'error', denialReason: message, after: { subjectType: type, purpose, decision } },
       traceId,
     });
     // The audit keeps the store's message; the caller gets a generic one (a

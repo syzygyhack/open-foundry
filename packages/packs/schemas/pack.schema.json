@@ -49,6 +49,21 @@
       },
       "uniqueItems": true
     },
+    "dataSubjects": {
+      "description": "the types that are people whose consent counts, or {} for nobody",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/dataSubject"
+      }
+    },
+    "consentPurposes": {
+      "description": "What else consent can be recorded for, beside the purposes of dataSubjects",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/purpose"
+      },
+      "uniqueItems": true
+    },
     "schema": {
       "description": "ODL files",
       "type": "array",
@@ -131,6 +146,38 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)*$",
       "description": "must be lower-case words joined by dots, such as nhs.acute"
+    },
+    "purpose": {
+      "type": "string",
+      "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f]([^\\x00-\\x1f\\x7f-\\x9f]*[^\\s\\x00-\\x1f\\x7f-\\x9f])?$",
+      "description": "must be a text without spaces around it, such as DIRECT_CARE"
+    },
+    "dataSubject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "purpose"
+      ],
+      "properties": {
+        "purpose": {
+          "$ref": "#/$defs/purpose"
+        },
+        "exemption": {
+          "description": "A permission of the type: who has it needs no recorded decision, if the deployment allows that",
+          "type": "string",
+          "minLength": 1
+        },
+        "emergencyAccess": {
+          "description": "A permission of the type: who has it may see somebody who refused, in an emergency",
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
+  },
+  "dependentRequired": {
+    "schema": [
+      "dataSubjects"
+    ]
   }
 }

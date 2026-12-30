@@ -18,7 +18,6 @@ export type {
   PageInfo,
 } from './types.js';
 export {
-  DEFAULT_CONSENT_PURPOSE,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
 } from './types.js';

@@ -177,6 +177,8 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
       }),
     },
     consentService: undefined,
+    dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
+    consentPurposes: ['DIRECT_CARE'],
     auditWriter: undefined,
     storage: {} as unknown as ApiDependencies['storage'],
   };
@@ -466,7 +468,7 @@ describe('GraphQL API', () => {
       expect(actor.roles).toEqual(['clinician']);
     });
 
-    it('derives the consent subject from a Patient @param by default', async () => {
+    it('derives the consent subject from a Patient @param', async () => {
       const deps = createMockDeps(parsed);
       const executeMock = deps.actionExecutor.execute as ReturnType<typeof vi.fn>;
       executeMock.mockResolvedValue({ success: true, actionId: 'a', errors: [], affectedObjects: [] });
@@ -476,14 +478,11 @@ describe('GraphQL API', () => {
         null, { input: { patient: 'p-1', destination: 'HOME' } }, createResolverContext(deps),
       );
       const actionCtx = executeMock.mock.calls[0]![3];
-      expect(await actionCtx.consentSubjects({ patient: 'p-1', destination: 'HOME' })).toEqual(['p-1']);
-      expect(actionCtx.consentPurpose).toBeDefined();
+      expect(await actionCtx.consentSubjects({ patient: 'p-1', destination: 'HOME' })).toEqual([{ type: 'Patient', id: 'p-1' }]);
     });
 
-    it('honours configurable consentSubjectTypes — Patient is no longer hardcoded', async () => {
-      // With a non-NHS subject-type set, a Patient @param is NOT a consent
-      // subject (proves the old `=== "Patient"` literal is gone).
-      const deps = { ...createMockDeps(parsed), consentSubjectTypes: ['Customer'] };
+    it('asks nobody for a type that no pack names', async () => {
+      const deps = { ...createMockDeps(parsed), dataSubjects: new Map([['Customer', { purpose: 'KYC' }]]) };
       const executeMock = deps.actionExecutor.execute as ReturnType<typeof vi.fn>;
       executeMock.mockResolvedValue({ success: true, actionId: 'a', errors: [], affectedObjects: [] });
       const { resolvers } = generateResolvers(parsed, deps);
@@ -781,15 +780,7 @@ describe('GraphQL API', () => {
       (deps.objectManager.get as ReturnType<typeof vi.fn>).mockResolvedValue(patient);
 
       deps.consentService = {
-        checkSingleObject: vi.fn().mockResolvedValue({
-          data: {},
-          _consentRestricted: true,
-        }),
-        filterList: vi.fn(),
-        guardAction: vi.fn(),
-        checkConsent: vi.fn(),
-        recordConsent: vi.fn(),
-        getConsentRecord: vi.fn(),
+        checkConsentBatch: async (people: unknown[]) => people.map(() => ({ allowed: false })),
       } as unknown as ApiDependencies['consentService'];
 
       const { resolvers } = generateResolvers(parsed, deps);
@@ -822,15 +813,7 @@ describe('GraphQL API', () => {
 
       deps.consentService = {
         // Everyone but p-2 consents.
-        filterList: vi.fn().mockImplementation(async (items: unknown[], subjectOf: (i: unknown) => string) => {
-          const edges = items.filter((i) => subjectOf(i) !== 'p-2');
-          return { edges, totalCount: edges.length };
-        }),
-        checkSingleObject: vi.fn(),
-        guardAction: vi.fn(),
-        checkConsent: vi.fn(),
-        recordConsent: vi.fn(),
-        getConsentRecord: vi.fn(),
+        checkConsentBatch: async (people: { id: string }[]) => people.map(({ id }) => ({ allowed: id !== 'p-2' })),
       } as unknown as ApiDependencies['consentService'];
 
       const { resolvers } = generateResolvers(parsed, deps);
@@ -1275,7 +1258,7 @@ describe('GraphQL recordConsent resolver', () => {
       null, { input: { subject: 'p-1' } }, ctx,
     );
     expect(res.recorded).toBe(true);
-    expect(recordConsent).toHaveBeenCalledWith('p-1', 'DIRECT_CARE', 'GRANT', undefined, 'tenant-1');
+    expect(recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'tenant-1');
   });
 
   it('throws for a non-recorder caller', async () => {

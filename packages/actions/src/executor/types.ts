@@ -6,7 +6,7 @@
  */
 
 import type { SideEffect } from '../manifest.js';
-import type { AuditRecord, DataPurpose, StorageProvider, RequestContext } from '@openfoundry/spi';
+import type { AuditRecord, ConsentSubject, StorageProvider, RequestContext } from '@openfoundry/spi';
 
 // ---------------------------------------------------------------------------
 // Actor identity
@@ -28,15 +28,12 @@ export interface ActionActor {
 export interface ActionContext {
   /** SPI request context (tenant, traceId). */
   requestContext: RequestContext;
-  /** Purpose for consent checks. If undefined, consent step is skipped. */
-  consentPurpose?: DataPurpose;
-  /** Subject ID for consent checks (e.g. patient ID). */
-  consentSubjectId?: string;
   /**
-   * Finds everyone else the action concerns; each must consent. Asked with the checked
-   * parameters, and only once the actor is known to have permission.
+   * Finds everybody whom the action concerns; each must consent. Undefined if that cannot
+   * be told, and then the action is refused. Asked with the checked parameters, and only
+   * once the actor is known to have permission.
    */
-  consentSubjects?: (params: Record<string, unknown>) => Promise<readonly string[]>;
+  consentSubjects?: (params: Record<string, unknown>) => Promise<readonly ConsentSubject[] | undefined>;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +191,8 @@ export interface ActionExecutorConfig {
   /** Holds the rules that `packRules` gives for the schema and the manifests. */
   rules: import('@openfoundry/engine').Rules;
   consentManager?: import('@openfoundry/spi').ConsentManager;
+  /** Whose consent counts, by the name of their type, and what an action on them is for. */
+  dataSubjects?: ReadonlyMap<string, { readonly purpose: string }>;
   sideEffectHandler?: SideEffectHandler;
   auditWriter?: AuditWriter;
   eventPublisher?: ActionEventPublisher;

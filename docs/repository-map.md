@@ -85,12 +85,12 @@ Tests run at every layer:
 | SPI conformance suite | Storage-provider contract (10 categories), shared by the in-memory and Postgres providers | Always (in-memory); with `PG_TEST_URL` (Postgres) |
 | Postgres integration | Live PostgreSQL + Apache AGE provider — DDL, graph traversal, multi-tenancy | When `PG_TEST_URL` is set |
 | Docker-stack integration | Full Compose stack — governed action pipeline, REST/GraphQL/FHIR, subscriptions | Against a running stack |
-| Enforcement E2E | Production-mode security (real OIDC + OpenFGA), capability gating, and consent-vocabulary validation | Env-gated (`SECURITY_E2E` / `CAPABILITY_E2E` / `CONSENT_VOCAB_E2E`); a dedicated CI job |
+| Enforcement E2E | Production-mode security (real OIDC + OpenFGA), capability gating, and a pack with its own data subjects | Env-gated (`SECURITY_E2E` / `CAPABILITY_E2E` / `CONSENT_VOCAB_E2E`); a dedicated CI job |
 | Upgrade check (`tests/upgrade`) | A saved, filled v0.4.5 deployment is restored and started on the current build: no row is lost, every user sees what they saw but for listed changes, and actions work | `node tests/upgrade/check.mjs` with built images; part of the enforcement CI job |
 | Contract check (`tests/contract`) | The APIs, event formats, settings and chart values have lost nothing since the last release, and its packs still load. Intended breaks are listed in `accepted.txt` | `node tests/contract/check.mjs` after a build; part of the unit test CI job |
 
 The enforcement E2E specs boot the stack in non-default modes (production mode, a
-distinct pack set, or a custom consent vocabulary) on the shared ports, so they
+distinct pack set, or a pack with its own data subjects) on the shared ports, so they
 self-manage the Docker lifecycle and are gated behind env flags rather than run
 in the standard suite. CI exercises them in a dedicated `enforcement-e2e` job so
 real authentication, authorization, capability gating, and consent-vocabulary

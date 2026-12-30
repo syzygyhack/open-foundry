@@ -33,6 +33,7 @@ export { AuditWriter, AuditQuery, MemoryAuditStore } from "./audit/index.js";
 
 // Consent management (Section 7.3)
 export type {
+  ConsentExemption,
   ConsentManagerConfig,
   ConsentFilterResult,
   SingleObjectConsentResult,

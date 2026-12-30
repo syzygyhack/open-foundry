@@ -45,7 +45,7 @@ function randomPack(seed: number) {
   return {
     odl,
     files: {
-      'pack.yaml': `format: 1\nname: x\nversion: 1.0.0\nnamespace: x\nschema: [schema/a.odl]\nactions: [${actions.map((a) => `actions/${a}.yaml`).join(', ')}]\npermissions: [permissions/a.fga]\n`,
+      'pack.yaml': `format: 1\nname: x\nversion: 1.0.0\nnamespace: x\ndataSubjects: {}\nschema: [schema/a.odl]\nactions: [${actions.map((a) => `actions/${a}.yaml`).join(', ')}]\npermissions: [permissions/a.fga]\n`,
       'permissions/a.fga': objects.map((name) => `type ${accessTypeName(name)}\n  relations\n    define viewer: [user]\n`).join(''),
       'schema/a.odl': odl,
       ...Object.fromEntries(actions.map((a) => [`actions/${a}.yaml`, `action: ${a}\nversion: 1\n`])),

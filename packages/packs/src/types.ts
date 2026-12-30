@@ -10,6 +10,9 @@ export interface PackYaml {
   description?: string;
   dependencies?: Record<string, string>;
   capabilities?: string[];
+  /** Required with `schema`. */
+  dataSubjects?: Record<string, DataSubject>;
+  consentPurposes?: string[];
   schema?: string[];
   actions?: string[];
   permissions?: string[];
@@ -31,6 +34,16 @@ export interface Sent {
   by: string;
   paths: string[];
   restricted: string[];
+}
+
+/** A type of person whose consent counts. */
+export interface DataSubject {
+  /** What reads of such a person, and actions on one, are for. */
+  purpose: string;
+  /** Who has this permission on the person needs no recorded decision, if the deployment allows it. */
+  exemption?: string;
+  /** Who has it may see a person who refused, in an emergency. */
+  emergencyAccess?: string;
 }
 
 /** What leads from an object to the one that it has a relation to. */
@@ -99,6 +112,10 @@ export interface CompiledPacks {
   manifests: ReadonlyMap<string, ActionManifest>;
   /** Who may run each action, by its name. There is one for every action type. */
   access: ReadonlyMap<string, ActionAccess>;
+  /** The people whose consent counts, by the name of their type. */
+  dataSubjects: ReadonlyMap<string, DataSubject>;
+  /** What consent can be recorded for. */
+  consentPurposes: readonly string[];
   /** What stands behind each relation from object to object, as `patient.admitted_to`. */
   relations: Readonly<Record<string, RelationSource>>;
   /** Constraints, preconditions and conditions. All of them compile. */

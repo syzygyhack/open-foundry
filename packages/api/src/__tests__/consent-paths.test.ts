@@ -17,6 +17,7 @@ import type { OpenFgaClientInterface } from '@openfoundry/security';
 import type { OntologySchema } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { createCdmRouter } from '../cdm/index.js';
+import { consentGateForType } from '../consent/subjects.js';
 import { createFhirRouter } from '../fhir/index.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
@@ -34,16 +35,17 @@ function setup(schema: ParsedSchema, spiSchema: OntologySchema, manifests: Map<s
     check: async () => ({ allowed: true }), listObjects: async () => ({ objects: ['*'] }),
     writeTuples: async () => ({}), deleteTuples: async () => ({}),
   } as unknown as OpenFgaClientInterface);
-  const consent = new ConsentService(new MemoryConsentStore(), authz, { directCareExemptionEnabled: false });
+  const consent = new ConsentService(new MemoryConsentStore(), authz);
+  const dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
   const emitter = new EngineEventEmitter(new InMemoryEventBus());
   const objectManager = new ObjectManager({ storage, schema, eventEmitter: emitter });
   const deps = {
     schema, storage, objectManager,
     linkManager: new LinkManager({ storage, schema, eventEmitter: emitter }),
     objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore(), objectManager),
-    authorizationService: authz, consentService: consent, manifestRegistry: manifests,
+    authorizationService: authz, consentService: consent, dataSubjects, manifestRegistry: manifests,
     actionExecutor: new ActionExecutor({
-      storage, consentManager: consent,
+      storage, consentManager: consent, dataSubjects,
       security: { checkPermission: async () => ({ allowed: true }) },
       rules: { pathsOf: () => [], evaluate: async () => true },
     }),
@@ -57,7 +59,7 @@ function setup(schema: ParsedSchema, spiSchema: OntologySchema, manifests: Map<s
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const resolvers = generateResolvers(schema, deps).resolvers as any;
-  const decide = (id: string, decision: 'GRANT' | 'DENY') => consent.recordConsent(id, 'DIRECT_CARE', decision, undefined, 't1');
+  const decide = (id: string, decision: 'GRANT' | 'DENY') => consent.recordConsent({ type: 'Patient', id }, 'DIRECT_CARE', decision, undefined, 't1');
   const create = async (type: string, props: Record<string, unknown>) =>
     (await storage.createObject(T1, type, props))._id;
   return { storage, deps, context, rest, resolvers, decide, create, applySchema: () => storage.applySchema(T1, spiSchema) };
@@ -117,6 +119,39 @@ describe('consent on the NHS pack', () => {
     expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, aggregation)).toMatchObject({
       status: 400, error: { code: 'AGGREGATE_TOO_LARGE', message: expect.stringContaining('at most 1000 ') },
     });
+  });
+
+  it('hides a patient who refuses, and their admissions, in the FHIR and CDM views', async () => {
+    const [fhir, cdm] = [createFhirRouter({ deps: env.deps }), createCdmRouter({ deps: env.deps })];
+    const get = async (router: typeof cdm, path: string, query = {}) => (await router({ method: 'GET', path, query, user } as never)) as { status: number; body: { total?: number } };
+    expect((await get(fhir as never, `Patient/${yes}`)).status).toBe(200);
+    expect((await get(fhir as never, `Patient/${no}`)).status).toBe(403);
+    // Both match the search, which must give neither the one who refuses nor their number.
+    vi.spyOn(env.deps.authorizationService, 'listObjects').mockResolvedValue([`patient:${yes}`, `patient:${no}`]);
+    const found = await get(fhir as never, 'Patient', { birthdate: '1950-01-01' });
+    expect([found.body.total, JSON.stringify(found.body).includes(yes), JSON.stringify(found.body).includes(no)]).toEqual([1, true, false]);
+    for (const router of [fhir as never, cdm]) {
+      const admissions = async (patient: string) => (await get(router, 'Encounter', { patient })).body.total;
+      expect([await admissions(yes), await admissions(no)]).toEqual([1, 0]);
+    }
+  });
+
+  it('asks for the consent of whoever the ward is about in the Encounter views, as in the list of admissions', async () => {
+    const patient = packs.schema.objectTypes.find((t) => t.name === 'Patient')!;
+    const lead = { ...patient.fields.find((f) => f.name === 'name')!, name: 'lead', type: { name: 'Consultant', nonNull: false, isList: false } };
+    env.deps.schema = { ...packs.schema, objectTypes: packs.schema.objectTypes.map((t) => (t.name === 'Ward' ? { ...t, fields: [...t.fields, lead as never] } : t)) };
+    env.deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }], ['Consultant', { purpose: 'STAFFING' }]]);
+    const stored = (await env.storage.getObject(T1, 'Ward', ward))!;
+    const query = env.deps.objectManager.query.bind(env.deps.objectManager);
+    vi.spyOn(env.deps.objectManager, 'query').mockImplementation(async (type, ...rest) => (
+      type === 'Ward' ? { items: [{ ...stored, lead: 'doctor' }], totalCount: 1, hasNextPage: false } : query(type, ...rest)
+    ));
+    const admissions = async () => Promise.all([createFhirRouter({ deps: env.deps }) as never, createCdmRouter({ deps: env.deps })].map(async (router: ReturnType<typeof createCdmRouter>) => (
+      ((await router({ method: 'GET', path: 'Encounter', query: { patient: yes }, user } as never)).body as { total: number }).total
+    )));
+    expect(await admissions()).toEqual([0, 0]);
+    await env.deps.consentService!.recordConsent({ type: 'Consultant', id: 'doctor' }, 'STAFFING', 'GRANT', undefined, 't1');
+    expect(await admissions()).toEqual([1, 1]);
   });
 
   it('applies restrictions on admission fields to the Encounter views too', async () => {
@@ -198,6 +233,7 @@ type Note @objectType { id: ID! @primary  patient: Patient!  text: String }
 type Room @objectType { id: ID! @primary  name: String! }
 type Merge @actionType { keep: Patient! @param  drop: Patient! @param }
 type Call @actionType { patients: [Patient!]! @param }
+type Review @actionType { notes: [Note!]! @param }
 type Edit @actionType { note: Note! @param  text: String! @param }
 type Paint @actionType { room: Room! @param  text: String! @param }
 `);
@@ -208,6 +244,7 @@ type Paint @actionType { room: Room! @param  text: String! @param }
     manifest('Merge', 'drop', 'name', "'merged'"), manifest('Edit', 'note', 'text', 'params.text'),
     manifest('Paint', 'room', 'name', 'params.text'),
     ['Call', { ...manifest('Call', 'x', 'name', 'x')[1], effects: [] }],
+    ['Review', { ...manifest('Review', 'x', 'name', 'x')[1], effects: [] }],
   ]);
   let env: ReturnType<typeof setup>;
   let a: string, b: string, refuses: string;
@@ -252,6 +289,15 @@ type Paint @actionType { room: Room! @param  text: String! @param }
     expect(await run('Edit', { note: await note({ patient: a }), text: 'x' })).toBe('ok');
     expect(await run('Edit', { note: await note({ patient: refuses }), text: 'x' })).toBe('CONSENT_DENIED');
     expect(await run('Edit', { note: await note({ text: 'no patient' }), text: 'x' })).toBe('CONSENT_DENIED');
+  });
+
+  it('asks everybody whom a list of records is about, also past one page of storage', async () => {
+    const notes: string[] = [];
+    for (let i = 0; i <= 1000; i += 1) notes.push(await env.create('Note', { patient: a }));
+    const seen = async () => (await consentGateForType('Note', env.deps)!.filterIds(notes, 'u', T1)).size;
+    expect([await seen(), await run('Review', { notes })]).toEqual([1001, 'ok']);
+    notes.push(await env.create('Note', { patient: refuses }));
+    expect([await seen(), await run('Review', { notes })]).toEqual([1001, 'CONSENT_DENIED']);
   });
 
   it('asks for no consent when no subject is involved', async () => {

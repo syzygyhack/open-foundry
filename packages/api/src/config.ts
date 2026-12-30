@@ -6,7 +6,7 @@
  */
 
 import type { PostgresStorageConfig } from '@openfoundry/storage-postgres';
-import type { OpenFgaClientInterface, OidcAuthenticator } from '@openfoundry/security';
+import type { ConsentExemption, OpenFgaClientInterface, OidcAuthenticator } from '@openfoundry/security';
 import { AuthenticationError, AuthorizationService } from '@openfoundry/security';
 import type { LinkTupleMap, SecurityLayer } from '@openfoundry/actions';
 import type { ParsedSchema } from '@openfoundry/odl';
@@ -90,6 +90,21 @@ export async function writeAccessModel(
     if (final || attempt >= attempts) throw new Error(`The permission rules could not be written to OpenFGA: ${reason}`);
     await new Promise((resolve) => { setTimeout(resolve, waitMs); });
   }
+}
+
+/**
+ * The exemption from recorded consent that the packs name. One setting turns it on, so
+ * for now only one type can have it: otherwise a pack that is added later could bring
+ * another into force without anybody having decided that.
+ */
+export function consentExemptionsOf(subjects: CompiledPacks['dataSubjects']): Map<string, ConsentExemption> {
+  const exemptions = new Map([...subjects].flatMap(([type, { purpose, exemption }]) => (
+    exemption === undefined ? [] : [[type, { purpose, permission: exemption, resource: toSnakeCase(type) }] as const]
+  )));
+  if (exemptions.size > 1) {
+    throw new Error(`CONSENT_DIRECT_CARE_EXEMPTION=true can turn on the exemption of one type only, and the packs name one for ${[...exemptions.keys()].join(', ')}. Turn it off, or load fewer packs.`);
+  }
+  return exemptions;
 }
 
 /**

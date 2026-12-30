@@ -142,6 +142,11 @@ function messageOf(error: ErrorObject, root: unknown): string {
   switch (error.keyword) {
     case 'additionalProperties': return `${name} is not known here.${known(schema)}`;
     case 'required': return `${name} needs "${(error.params as { missingProperty: string }).missingProperty}".`;
+    case 'dependentRequired': {
+      const { missingProperty } = error.params as { missingProperty: string };
+      const { properties } = error.parentSchema as { properties?: Record<string, { description?: string }> };
+      return `${name} needs "${missingProperty}", ${properties?.[missingProperty]?.description}.`;
+    }
     case 'type': return `${name} must be ${typesOf((error.params as { type: string | string[] }).type)}.`;
     case 'minLength': return `${name} must not be empty.`;
     case 'discriminator': {

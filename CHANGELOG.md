@@ -172,6 +172,29 @@ are called out under **Breaking changes**.
     give no access yet, and new links of the types `OrderedFrom` and `ShipsTo` no longer
     do. No shipped action makes such links. What earlier ones gave stays until it is revoked.
   - The AML pack loses the relations `owner` and `source_account`, which no permission used.
+- **Packs say whose consent counts, and for what.** The deployment said it, and where it said
+  nothing the gateway asked for the consent of a type called `Patient` to `DIRECT_CARE`.
+  - Name the types under `dataSubjects` in `pack.yaml`, each with its `purpose`, or write
+    `dataSubjects: {}` for nobody. A pack with a schema needs it. The NHS pack names
+    `Patient`; the others name nobody.
+  - Write `exemption` there for the permission that makes a recorded decision unnecessary.
+    It was always `viewer`. `CONSENT_DIRECT_CARE_EXEMPTION` still decides whether it is in
+    force, and still allows one type only.
+  - Keep the names of purposes as they are, since recorded consent is found by them.
+  - List under `consentPurposes` what else consent can be recorded for.
+  - Give a link type with such a person at one end `aboutSubject: NONE`, `OPTIONAL` or
+    `REQUIRED`: whether the object at the other end is a record about them.
+  - Remove `CONSENT_SUBJECT_TYPES`, `CONSENT_PURPOSES`, `DEFAULT_CONSENT_PURPOSE` and
+    `CONSENT_EXEMPTION_PURPOSE`, and their chart values. The gateway does not start if one
+    of them disagrees with the packs, so that no check is lost without a word.
+  - `recordConsent` in a manifest needs somebody whose consent counts, and a purpose that
+    the packs name.
+- **The consent API refuses a request if no pack names anybody,** and needs `subjectType` if
+  packs name several types.
+- **The fields of a link cannot refer to objects.** A person named there was seen by no
+  consent check. Use another link.
+- **`ConsentManager` in the SPI takes the type of a person with the ID,** and
+  `checkConsentBatch` gives a list. `DataPurpose` has no built-in values.
 - **The shipped actions check roles first,** with `@actionType(roles: ...)`. The answer to
   a user without the role is `AUTHORIZATION_DENIED`, which was `PRECONDITION_FAILED`, and is
   in the audit. The roles are the same.
@@ -293,6 +316,14 @@ are called out under **Breaking changes**.
 - **A gateway keeps to the permission rules that it started with.** It asked by the latest
   in OpenFGA, so during an upgrade a gateway of the other version could change what this
   one allowed.
+- **FHIR and CDM ask for the purpose that is set.** They always asked for `DIRECT_CARE` and
+  for the consent of patients, whatever the settings said. For an admission they now ask
+  whomever the ward is a record about too, as the list of links does.
+- **Consent is asked of everybody in a list of more than 1,000 records.** Whom a record is
+  about was looked up for the first 1,000. An action went on without asking the others,
+  and reads left out their records.
+- **An action on a record whose person cannot be told is always refused.** The gateway asked
+  for consent under the ID of the record, which somebody could have recorded.
 - **An action looks up whose consent it needs only after the permission check.**
   Records were read first, for callers without permission too. They were not
   returned.

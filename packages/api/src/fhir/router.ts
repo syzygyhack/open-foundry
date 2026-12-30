@@ -18,7 +18,7 @@
  */
 
 import type { OntologyObject, FilterExpression, FieldPredicate } from '@openfoundry/spi';
-import { DataPurpose } from '@openfoundry/spi';
+import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import type {
   FhirResource,
@@ -141,18 +141,8 @@ async function handlePatientRead(
       obj as unknown as Record<string, unknown>,
     );
 
-    // Consent check (if service available)
-    if (deps.consentService) {
-      const consent = await deps.consentService.checkSingleObject(
-        data,
-        id,
-        DataPurpose.DIRECT_CARE,
-        req.user.id,
-        req.user.tenantId,
-      );
-      if (consent._consentRestricted) {
-        return operationOutcome(403, 'forbidden', 'Consent denied for this patient');
-      }
+    if (await consentGateForType('Patient', deps)?.isRestricted(obj, req.user.id, req.user.tenantId)) {
+      return operationOutcome(403, 'forbidden', 'Consent denied for this patient');
     }
 
     const patient = mapPatientToFhir(data as unknown as OntologyObject);
@@ -230,29 +220,20 @@ async function handlePatientSearch(
       ctx,
     );
 
+    // Exclude patients whose consent the user lacks.
+    // NOTE: Applied after pagination — see Encounter handler for details.
+    const consent = consentGateForType('Patient', deps);
+    const visible = consent ? await consent.filter(page.items, req.user.id, req.user.tenantId) : page.items;
+
     // Redact fields for all results
     const redacted = deps.authorizationService.redactFieldsBatch(
       req.user.id,
       req.user.roles,
       'Patient',
-      page.items as unknown as Record<string, unknown>[],
+      visible as unknown as Record<string, unknown>[],
     );
 
-    // Consent filtering — exclude patients that the user lacks consent for.
-    // NOTE: Applied after pagination — see Encounter handler for details.
-    let consentFiltered = redacted;
-    if (deps.consentService) {
-      const consentResult = await deps.consentService.filterList(
-        redacted.map((r: { data: Record<string, unknown> }) => r.data),
-        (item: Record<string, unknown>) => String(item._id ?? item.id ?? ''),
-        DataPurpose.DIRECT_CARE,
-        req.user.id,
-        req.user.tenantId,
-      );
-      consentFiltered = consentResult.edges.map((item: Record<string, unknown>) => ({ data: item, _redactedFields: [] as string[] }));
-    }
-
-    const entries = consentFiltered.map((r: { data: Record<string, unknown> }) => {
+    const entries = redacted.map((r: { data: Record<string, unknown> }) => {
       const patient = mapPatientToFhir(r.data as unknown as OntologyObject);
       return {
         fullUrl: baseUrl ? `${baseUrl}/Patient/${patient.id}` : undefined,
@@ -324,12 +305,15 @@ async function handleEncounterSearch(
     const admissions = await getAllLinks(
       deps.linkManager, patientId, 'AdmittedTo', 'outbound', { includeDeleted: true }, ctx,
     );
+    // As in the list of links: of everybody whom either end is about.
+    const gates = linkConsentGates('AdmittedTo', deps);
+    const consented = gates ? await filterLinksByConsent(admissions, gates, req.user.id, ctx) : admissions;
 
     // Convert links to OntologyObject-shaped records for the mapper.
     // AdmittedTo link properties: admissionDate, expectedDischarge, reason.
     // Redacted as the link listing is, before they take the shape of an object.
     const visible = deps.authorizationService
-      .redactFieldsBatch(req.user.id, req.user.roles, 'AdmittedTo', admissions).map(r => r.data);
+      .redactFieldsBatch(req.user.id, req.user.roles, 'AdmittedTo', consented).map(r => r.data);
     const encounterObjects = visible.map(link => ({
       _tenantId: link._tenantId,
       _type: 'Encounter',
@@ -347,21 +331,7 @@ async function handleEncounterSearch(
       dischargedAt: link._deletedAt ?? undefined,
     })) as unknown as Record<string, unknown>[];
 
-    // Consent filtering on the patient (the consent subject).
-    // NOTE: Consent is applied after storage pagination — see Patient search.
-    let filteredItems: { data: Record<string, unknown> }[];
-    if (deps.consentService) {
-      const consentResult = await deps.consentService.filterList(
-        encounterObjects,
-        () => patientId,
-        DataPurpose.DIRECT_CARE,
-        req.user.id,
-        req.user.tenantId,
-      );
-      filteredItems = consentResult.edges.map((item: Record<string, unknown>) => ({ data: item }));
-    } else {
-      filteredItems = encounterObjects.map(obj => ({ data: obj }));
-    }
+    const filteredItems = encounterObjects.map(obj => ({ data: obj }));
 
     const entries = filteredItems.map((r: { data: Record<string, unknown> }) => {
       const encounter = mapEncounterToFhir(r.data as unknown as OntologyObject, patientId);

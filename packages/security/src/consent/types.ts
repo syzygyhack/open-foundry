@@ -6,41 +6,22 @@
  */
 
 /**
- * Configuration for the consent manager.
+ * The legitimate-relationship exemption for one type of person (Section 7.3.3): who has
+ * this permission needs no recorded decision for this purpose. The NHS case is direct
+ * care, under Section 251 of the NHS Act 2006.
  */
+export interface ConsentExemption {
+  purpose: string;
+  /** As the permission rules name it. */
+  permission: string;
+  /** The type, as the permission rules name it. */
+  resource: string;
+}
+
+/** Configuration for the consent manager. */
 export interface ConsentManagerConfig {
-  /**
-   * Whether the "legitimate-relationship" consent exemption is enabled
-   * (Section 7.3.3). When true, a request for `exemptionPurpose` (default
-   * `DIRECT_CARE`) backed by a verified ReBAC relationship to the subject
-   * presumes consent. The NHS instance of this is the Act 2006 s251 direct-care
-   * exemption; the mechanism itself is purpose-agnostic.
-   *
-   * Defaults to off for generic deployments; NHS deployments enable it.
-   */
-  directCareExemptionEnabled: boolean;
-
-  /**
-   * Purpose the relationship-exemption applies to. Default: `DIRECT_CARE` (the
-   * NHS reference purpose). A non-NHS deployment that enables the exemption sets
-   * its own purpose (e.g. a "service operation" purpose). `DataPurpose` is an
-   * open string, so any value is accepted.
-   */
-  exemptionPurpose?: string;
-
-  /**
-   * The ReBAC relation used to verify legitimate relationships.
-   * Checked via AuthorizationService.check(requestor, relation, subject).
-   * Default: "viewer"
-   */
-  careRelation?: string;
-
-  /**
-   * The OpenFGA resource type for consent subjects.
-   * Used to format IDs for AuthorizationService.check() calls.
-   * Default: "patient"
-   */
-  subjectType?: string;
+  /** By the name of the object type. Without one, only what is recorded counts. */
+  exemptions?: ReadonlyMap<string, ConsentExemption>;
 }
 
 /**

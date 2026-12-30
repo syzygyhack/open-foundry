@@ -377,7 +377,8 @@ function governancePaths(): Record<string, unknown> {
                 required: ['subject'],
                 properties: {
                   subject: { type: 'string', description: 'Consent subject id.' },
-                  purpose: { type: 'string', description: 'A DataPurpose from the deployment vocabulary (CONSENT_PURPOSES); default DEFAULT_CONSENT_PURPOSE.' },
+                  subjectType: { type: 'string', description: 'The object type of the subject. Required if the packs name more than one under "dataSubjects".' },
+                  purpose: { type: 'string', description: 'One that the packs name; default is that of the type of the subject.' },
                   decision: { type: 'string', enum: ['GRANT', 'DENY'], default: 'GRANT' },
                   evidence: { type: 'string' },
                 },

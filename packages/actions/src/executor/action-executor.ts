@@ -25,7 +25,7 @@ import type {
   Transaction,
   RequestContext,
   DateTime,
-  DataPurpose,
+  ConsentSubject,
 } from '@openfoundry/spi';
 import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
@@ -333,30 +333,12 @@ export class ActionExecutor {
     // ------------------------------------------------------------------
     // Step 3: CONSENT — call ConsentManager.checkConsent (if active)
     // ------------------------------------------------------------------
-    if (this.config.consentManager && ctx.consentPurpose) {
-      const consentSubjects = new Set([
-        ...(ctx.consentSubjectId ? [ctx.consentSubjectId] : []),
-        ...(await ctx.consentSubjects?.(params) ?? []),
-      ]);
-      for (const subjectId of consentSubjects) {
-        const consentDecision = await this.config.consentManager.checkConsent(
-          subjectId,
-          ctx.consentPurpose,
-          actor.id,
-          reqCtx.tenantId,
-        );
-        if (consentDecision.allowed) continue;
-        const reason = `Consent denied for purpose ${ctx.consentPurpose}`;
-        await this.auditDenied(actionId, actor, actionType, reqCtx, reason, {
-          consentDenied: true,
-          subjectId,
-        });
-        return failResult(actionId, [
-          {
-            code: 'CONSENT_DENIED',
-            message: reason,
-          },
-        ]);
+    if (this.config.consentManager && ctx.consentSubjects) {
+      const refusal = await this.refusalOf(await ctx.consentSubjects(params), actor, reqCtx);
+      if (refusal) {
+        const { reason, subject } = refusal;
+        await this.auditDenied(actionId, actor, actionType, reqCtx, reason, { consentDenied: true, subject });
+        return failResult(actionId, [{ code: 'CONSENT_DENIED', message: reason }]);
       }
     }
 
@@ -704,11 +686,29 @@ export class ActionExecutor {
     }
   }
 
+  /** The first of these people who does not consent, or why nobody can be asked. */
+  private async refusalOf(
+    subjects: readonly ConsentSubject[] | undefined, actor: ActionActor, reqCtx: RequestContext,
+  ): Promise<{ reason: string; subject?: ConsentSubject } | undefined> {
+    if (!subjects) return { reason: 'It cannot be told whose consent is needed' };
+    const asked = new Set<string>();
+    for (const subject of subjects) {
+      const key = `${subject.type}:${subject.id}`;
+      if (asked.has(key)) continue;
+      asked.add(key);
+      const purpose = this.config.dataSubjects?.get(subject.type)?.purpose;
+      if (purpose === undefined) return { reason: `Nothing says what the consent of a ${subject.type} is for`, subject };
+      const { allowed } = await this.config.consentManager!.checkConsent(subject, purpose, actor.id, reqCtx.tenantId);
+      if (!allowed) return { reason: `Consent denied for purpose ${purpose}`, subject };
+    }
+    return undefined;
+  }
+
   /**
-   * Record a consent decision via the ConsentManager. Resolves `subject` from
-   * context (e.g. a just-created patient). No-op if no consent manager is wired. The record is part of the action's transaction
-   * when the consent store shares its database (PostgreSQL); the in-memory
-   * store cannot roll back, so there it should be the last effect.
+   * Record a consent decision via the ConsentManager. The subject is
+   * somebody that the action has just created. No-op if no consent manager is wired. The
+   * record is part of the action's transaction when the consent store shares its database
+   * (PostgreSQL); the in-memory store cannot roll back, so there it should be the last effect.
    */
   private async executeRecordConsent(
     effect: RecordConsentEffect,
@@ -719,15 +719,13 @@ export class ActionExecutor {
   ): Promise<void> {
     if (!this.config.consentManager) return;
     const { subject, purpose, decision } = effect;
-    const subjectId = String(this.resolveExpression(subject, context, schema) ?? '');
-    if (!subjectId) {
-      throw effectError(`recordConsent: subject "${effect.subject}" did not resolve to an id`);
-    }
+    const person = context[subject] as Partial<OntologyObject> | null | undefined;
+    if (!person?._id || !person._type) throw effectError(`recordConsent: subject "${subject}" is no object`);
     const evidence = effect.evidence === undefined ? null : this.resolveExpression(effect.evidence, context, schema);
     if (evidence !== null && typeof evidence !== 'string') throw effectError(`recordConsent: the evidence "${effect.evidence}" is not a text`);
     await this.config.consentManager.recordConsent(
-      subjectId,
-      purpose as DataPurpose,
+      { type: person._type, id: person._id },
+      purpose,
       decision,
       evidence ?? undefined,
       reqCtx.tenantId,
@@ -990,7 +988,7 @@ export class ActionExecutor {
     actionType: string,
     reqCtx: RequestContext,
     denialReason: string,
-    opts?: { consentDenied?: boolean; subjectId?: string },
+    opts?: { consentDenied?: boolean; subject?: ConsentSubject },
   ): Promise<void> {
     if (!this.config.auditWriter) return;
     try {
@@ -1003,7 +1001,7 @@ export class ActionExecutor {
           type: 'action',
           actionType,
           actionId,
-          ...(opts?.subjectId ? { objectId: opts.subjectId } : {}),
+          ...(opts?.subject ? { objectType: opts.subject.type, objectId: opts.subject.id } : {}),
         },
         detail: {
           result: 'denied',

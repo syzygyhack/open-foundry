@@ -9,3 +9,7 @@ pack core of the last release no longer loads: "format: 1" is missing: this is a
 pack nhs-acute of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
 pack supply-chain of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
 graphql: Field ToolDescriptor.reversible was removed.
+setting of api: DEFAULT_CONSENT_PURPOSE removed
+setting of api: CONSENT_PURPOSES removed
+setting of api: CONSENT_SUBJECT_TYPES removed
+setting of api: CONSENT_EXEMPTION_PURPOSE removed

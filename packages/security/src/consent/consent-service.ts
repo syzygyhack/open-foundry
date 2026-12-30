@@ -13,15 +13,16 @@ import type {
   ConsentDecision,
   ConsentManager,
   ConsentRecord,
+  ConsentSubject,
   DataPurpose,
   RevocationResult,
   Transaction,
 } from "@openfoundry/spi";
-import { DataPurpose as DataPurposeEnum } from "@openfoundry/spi";
 
 import type { AuthorizationService } from "../authz/authorization-service.js";
 
 import type {
+  ConsentExemption,
   ConsentFilterResult,
   ConsentManagerConfig,
   ConsentStore,
@@ -36,8 +37,8 @@ const tracer = getTracer("security", "consent");
  *
  * Usage:
  * ```ts
- * const consent = new ConsentService(store, authz, { directCareExemptionEnabled: true });
- * const decision = await consent.checkConsent("patient:123", DataPurpose.DIRECT_CARE, "user:dr-smith", "tenant-1");
+ * const consent = new ConsentService(store, authz, {});
+ * const decision = await consent.checkConsent({ type: "Patient", id: "123" }, "DIRECT_CARE", "user:dr-smith", "tenant-1");
  * ```
  */
 export class ConsentService implements ConsentManager {
@@ -48,7 +49,7 @@ export class ConsentService implements ConsentManager {
   constructor(
     store: ConsentStore,
     authz: AuthorizationService,
-    config: ConsentManagerConfig,
+    config: ConsentManagerConfig = {},
   ) {
     this.store = store;
     this.authz = authz;
@@ -59,25 +60,25 @@ export class ConsentService implements ConsentManager {
    * Check whether access to a subject's data is consented for a given purpose.
    *
    * Evaluation order:
-   * 1. Direct care exemption (Section 7.3.3) — if enabled and purpose is DIRECT_CARE,
-   *    check for legitimate care relationship via ReBAC. If relationship exists and
-   *    patient has not opted out, consent is presumed.
+   * 1. Legitimate-relationship exemption (Section 7.3.3), if there is one for the type
+   *    and purpose. If the relationship exists and the subject has not opted out,
+   *    consent is presumed.
    * 2. Explicit consent record — look up the most recent consent record for the
    *    (subject, purpose) pair.
    * 3. Default deny — if no record found, consent is not given.
    */
   async checkConsent(
-    subjectId: string,
+    subject: ConsentSubject,
     purpose: DataPurpose,
     requestor: string,
     tenantId?: string,
   ): Promise<ConsentDecision> {
     return withSpan(tracer, "consent.check", {}, async () => {
-      // 1. Legitimate-relationship exemption (Section 7.3.3). Applies to the
-      // configured exemption purpose (default DIRECT_CARE — the NHS s251 case).
-      const exemptionPurpose = this.config.exemptionPurpose ?? DataPurposeEnum.DIRECT_CARE;
-      if (this.config.directCareExemptionEnabled && purpose === exemptionPurpose) {
-        const decision = await this.evaluateDirectCareExemption(subjectId, requestor, tenantId);
+      // 1. Legitimate-relationship exemption (Section 7.3.3), for the purpose that the
+      // pack names for people of this type.
+      const exemption = this.config.exemptions?.get(subject.type);
+      if (exemption?.purpose === purpose) {
+        const decision = await this.evaluateExemption(exemption, subject, requestor, tenantId);
         if (decision) {
           return decision;
         }
@@ -87,7 +88,7 @@ export class ConsentService implements ConsentManager {
       // Records are returned in insertion order (MemoryConsentStore: array order;
       // PostgresConsentStore: ORDER BY seq ASC). We reverse so the last matching
       // record is the most recent decision.
-      const records = await this.store.getBySubject(subjectId, tenantId);
+      const records = await this.store.getBySubject(subject.id, tenantId);
       const matching = records
         .filter(r => r.purpose === purpose)
         .reverse();
@@ -114,7 +115,7 @@ export class ConsentService implements ConsentManager {
    * Record a consent decision for a subject and purpose.
    */
   async recordConsent(
-    subjectId: string,
+    subject: ConsentSubject,
     purpose: DataPurpose,
     decision: "GRANT" | "DENY",
     evidence?: string,
@@ -123,7 +124,7 @@ export class ConsentService implements ConsentManager {
   ): Promise<void> {
     return withSpan(tracer, "consent.record", {}, async () => {
       const record: ConsentRecord = {
-        subjectId,
+        subjectId: subject.id,
         purpose,
         decision,
         grantedAt: new Date().toISOString(),
@@ -137,21 +138,14 @@ export class ConsentService implements ConsentManager {
    * Batch consent check for multiple subjects (Section 7.3.4).
    */
   async checkConsentBatch(
-    subjectIds: string[],
+    subjects: readonly ConsentSubject[],
     purpose: DataPurpose,
     requestor: string,
     tenantId?: string,
-  ): Promise<Map<string, ConsentDecision>> {
-    return withSpan(tracer, "consent.checkBatch", {}, async () => {
-      const results = new Map<string, ConsentDecision>();
-      await Promise.all(
-        subjectIds.map(async (subjectId) => {
-          const decision = await this.checkConsent(subjectId, purpose, requestor, tenantId);
-          results.set(subjectId, decision);
-        }),
-      );
-      return results;
-    });
+  ): Promise<ConsentDecision[]> {
+    return withSpan(tracer, "consent.checkBatch", {}, () => (
+      Promise.all(subjects.map((subject) => this.checkConsent(subject, purpose, requestor, tenantId)))
+    ));
   }
 
   /**
@@ -161,15 +155,15 @@ export class ConsentService implements ConsentManager {
    * metadata about the revocation's impact.
    */
   async revokeConsent(
-    subjectId: string,
+    subject: ConsentSubject,
     purpose: DataPurpose,
     reason: string,
     tenantId?: string,
   ): Promise<RevocationResult> {
     return withSpan(tracer, "consent.revoke", {}, async () => {
-      await this.recordConsent(subjectId, purpose, "DENY", reason, tenantId);
+      await this.recordConsent(subject, purpose, "DENY", reason, tenantId);
       return {
-        subjectId,
+        subjectId: subject.id,
         purpose,
         revokedAt: new Date().toISOString(),
         activeSessions: 0,
@@ -181,9 +175,9 @@ export class ConsentService implements ConsentManager {
   /**
    * Retrieve all consent records for a subject.
    */
-  async getConsentRecord(subjectId: string, tenantId?: string): Promise<ConsentRecord[]> {
+  async getConsentRecord(subject: ConsentSubject, tenantId?: string): Promise<ConsentRecord[]> {
     return withSpan(tracer, "consent.getRecord", {}, async () => {
-      return this.store.getBySubject(subjectId, tenantId);
+      return this.store.getBySubject(subject.id, tenantId);
     });
   }
 
@@ -200,7 +194,7 @@ export class ConsentService implements ConsentManager {
    * - Prevents information leakage through counts, ordering gaps, or cursor positions
    *
    * @param items - The full list of items (already authorized via ReBAC)
-   * @param getSubjectId - Extracts the subject ID from an item
+   * @param getSubject - Whose consent an item needs
    * @param purpose - The data purpose for this query
    * @param requestor - The requesting user identifier
    * @param tenantId - Optional tenant scope for multi-tenant deployments
@@ -208,7 +202,7 @@ export class ConsentService implements ConsentManager {
    */
   async filterList<T>(
     items: T[],
-    getSubjectId: (item: T) => string,
+    getSubject: (item: T) => ConsentSubject,
     purpose: DataPurpose,
     requestor: string,
     tenantId?: string,
@@ -217,8 +211,7 @@ export class ConsentService implements ConsentManager {
       // Batch consent check for all items
       const results = await Promise.all(
         items.map(async (item) => {
-          const subjectId = getSubjectId(item);
-          const decision = await this.checkConsent(subjectId, purpose, requestor, tenantId);
+          const decision = await this.checkConsent(getSubject(item), purpose, requestor, tenantId);
           return { item, allowed: decision.allowed };
         }),
       );
@@ -241,7 +234,7 @@ export class ConsentService implements ConsentManager {
    * The caller should redact all fields except the primary key.
    *
    * @param item - The object to check
-   * @param subjectId - The data subject's ID
+   * @param subject - The data subject
    * @param purpose - The data purpose
    * @param requestor - The requesting user
    * @param tenantId - Optional tenant scope for multi-tenant deployments
@@ -249,13 +242,13 @@ export class ConsentService implements ConsentManager {
    */
   async checkSingleObject<T>(
     item: T,
-    subjectId: string,
+    subject: ConsentSubject,
     purpose: DataPurpose,
     requestor: string,
     tenantId?: string,
   ): Promise<SingleObjectConsentResult<T>> {
     return withSpan(tracer, "consent.checkSingle", {}, async () => {
-      const decision = await this.checkConsent(subjectId, purpose, requestor, tenantId);
+      const decision = await this.checkConsent(subject, purpose, requestor, tenantId);
       return {
         data: item,
         _consentRestricted: !decision.allowed,
@@ -273,24 +266,24 @@ export class ConsentService implements ConsentManager {
    * If consent is denied for the subject and purpose, throws a ConsentError
    * with code CONSENT_DENIED, preventing action execution.
    *
-   * @param subjectId - The data subject's ID
+   * @param subject - The data subject
    * @param purpose - The data purpose for this action
    * @param requestor - The requesting user
    * @param tenantId - Optional tenant scope for multi-tenant deployments
    * @throws ConsentError with code CONSENT_DENIED if consent is denied
    */
   async guardAction(
-    subjectId: string,
+    subject: ConsentSubject,
     purpose: DataPurpose,
     requestor: string,
     tenantId?: string,
   ): Promise<void> {
     return withSpan(tracer, "consent.guardAction", {}, async () => {
-      const decision = await this.checkConsent(subjectId, purpose, requestor, tenantId);
+      const decision = await this.checkConsent(subject, purpose, requestor, tenantId);
       if (!decision.allowed) {
         throw new ConsentError(
           "CONSENT_DENIED",
-          `Consent denied for subject ${subjectId} with purpose ${purpose}`,
+          `Consent denied for subject ${subject.id} with purpose ${purpose}`,
         );
       }
     });
@@ -301,48 +294,18 @@ export class ConsentService implements ConsentManager {
   // ---------------------------------------------------------------------------
 
   /**
-   * Evaluate the direct care exemption (Section 7.3.3).
-   *
-   * Returns a ConsentDecision if the exemption applies, or null if it doesn't.
-   *
-   * Conditions for exemption:
-   * 1. Purpose is DIRECT_CARE (checked by caller)
-   * 2. Requestor has a legitimate care relationship with the subject (via ReBAC)
-   * 3. Subject has NOT opted out via National Data Opt-Out
+   * Whether the exemption lets the requestor in without a recorded decision: they have
+   * its permission on the subject, who has not opted out. Null if it does not apply.
    */
-  private async evaluateDirectCareExemption(
-    subjectId: string,
+  private async evaluateExemption(
+    exemption: ConsentExemption,
+    subject: ConsentSubject,
     requestor: string,
     tenantId?: string,
   ): Promise<ConsentDecision | null> {
-    const relation = this.config.careRelation ?? "viewer";
-    const subjectType = this.config.subjectType ?? "patient";
-
-    // Format IDs for OpenFGA (bare IDs → "type:id")
-    const fgaUser = requestor.includes(':') ? requestor : `user:${requestor}`;
-    const fgaSubject = subjectId.includes(':') ? subjectId : `${subjectType}:${subjectId}`;
-
-    // Check ReBAC for legitimate care relationship
-    const hasRelationship = await this.authz.check(
-      fgaUser,
-      relation,
-      fgaSubject,
-    );
-
-    if (!hasRelationship) {
-      return null;
-    }
-
-    // Check for National Data Opt-Out override
-    const hasOptOut = await this.store.hasOptOut(subjectId, tenantId);
-    if (hasOptOut) {
-      return null;
-    }
-
-    return {
-      allowed: true,
-      purpose: this.config.exemptionPurpose ?? DataPurposeEnum.DIRECT_CARE,
-      basis: "legitimate_interest" as const,
-    };
+    const user = requestor.includes(':') ? requestor : `user:${requestor}`;
+    if (!(await this.authz.check(user, exemption.permission, `${exemption.resource}:${subject.id}`))) return null;
+    if (await this.store.hasOptOut(subject.id, tenantId)) return null;
+    return { allowed: true, purpose: exemption.purpose, basis: "legitimate_interest" as const };
   }
 }

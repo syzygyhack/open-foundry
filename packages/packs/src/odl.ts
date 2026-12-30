@@ -55,6 +55,7 @@ const ON_TYPE: Directives = {
     from: { takes: 'text', required: true },
     to: { takes: 'text', required: true },
     cardinality: { takes: ['ONE_TO_ONE', 'ONE_TO_MANY', 'MANY_TO_ONE', 'MANY_TO_MANY'], required: true },
+    aboutSubject: { takes: ['NONE', 'OPTIONAL', 'REQUIRED'] },
   },
   actionType: { roles: { takes: 'a list of texts' } },
 };

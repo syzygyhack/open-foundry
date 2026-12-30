@@ -35,6 +35,9 @@ description: "A small library lending domain"
 dependencies:
   openfoundry.core: ">=1.0.0"
 
+# Nobody is asked for consent before their records are read.
+dataSubjects: {}
+
 schema:
   - schema/enums.odl
   - schema/book.odl

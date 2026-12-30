@@ -10,7 +10,8 @@ import type { PubSub } from 'graphql-subscriptions';
 import type { CloudEvent } from '@openfoundry/spi';
 import type { ObjectEventData, LinkEventData } from '@openfoundry/engine';
 import type { EventBus } from '@openfoundry/engine';
-import { consentGateForType, consentReferenceFields } from '../consent/subjects.js';
+import { subjectFields } from '@openfoundry/engine';
+import { consentGateForType } from '../consent/subjects.js';
 import { wrapError } from '../graphql/errors.js';
 import type { AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { lowerFirst, toSnakeCase } from '../utils.js';
@@ -275,7 +276,7 @@ async function eventFor(payload: unknown, topic: string, ctx: ResolverContext | 
     // The event does not say whom a record was about when it changed, and by now it may
     // be about somebody else. Only an object that is the subject itself is safe to check.
     const definition = deps.schema.objectTypes.find((t) => t.name === type)!;
-    if (consentReferenceFields(definition, deps.consentSubjectTypes).length > 0) return withheld;
+    if (subjectFields(definition, deps.dataSubjects).length > 0) return withheld;
     try {
       if (!(await consent.filterIds([id], user.id, requestContext)).has(id)) return withheld;
     } catch (err) {

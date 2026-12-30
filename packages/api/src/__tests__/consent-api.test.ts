@@ -1,16 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { applyConsentRecord, generateConsentRoutes, assertConsentConfig } from '../consent/router.js';
+import { applyConsentRecord, generateConsentRoutes } from '../consent/router.js';
+import { checkConsentSettings } from '../consent/settings.js';
 import type { ApiDependencies } from '../graphql/types.js';
-import { resolveDefaultConsentPurpose } from '../graphql/types.js';
 
-function mockDeps(withConsent = true, recorderRoles?: readonly string[], consentPurposes?: readonly string[]) {
+type Packs = Pick<ApiDependencies, 'dataSubjects' | 'consentPurposes'>;
+const NHS = { dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE', exemption: 'viewer' }]]), consentPurposes: ['DIRECT_CARE', 'RESEARCH'] };
+const BANK = { dataSubjects: new Map([['Customer', { purpose: 'KYC' }]]), consentPurposes: ['KYC', 'AML_MONITORING'] };
+
+function mockDeps(withConsent = true, recorderRoles?: readonly string[], packs: Pick<ApiDependencies, 'dataSubjects' | 'consentPurposes'> = NHS) {
   const recordConsent = vi.fn().mockResolvedValue(undefined);
   const auditWrite = vi.fn().mockResolvedValue(undefined);
   const deps = {
     consentService: withConsent ? { recordConsent } : undefined,
     auditWriter: { write: auditWrite },
     ...(recorderRoles ? { consentRecorderRoles: recorderRoles } : {}),
-    ...(consentPurposes ? { consentPurposes } : {}),
+    ...packs,
   } as unknown as ApiDependencies;
   return { deps, recordConsent, auditWrite };
 }
@@ -27,7 +31,7 @@ describe('applyConsentRecord', () => {
     const r = await applyConsentRecord(d.deps, { subject: 'p-1' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(true);
     expect(r.data).toMatchObject({ subject: 'p-1', purpose: 'DIRECT_CARE', decision: 'GRANT', recorded: true });
-    expect(d.recordConsent).toHaveBeenCalledWith('p-1', 'DIRECT_CARE', 'GRANT', undefined, 'default');
+    expect(d.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default');
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
       detail: expect.objectContaining({ result: 'success', consentDecision: 'granted' }),
     }));
@@ -38,7 +42,7 @@ describe('applyConsentRecord', () => {
       d.deps, { subject: 'p-1', purpose: 'RESEARCH', decision: 'deny', evidence: 'verbal' }, ADMIN, 'default', 't1',
     );
     expect(r.ok).toBe(true);
-    expect(d.recordConsent).toHaveBeenCalledWith('p-1', 'RESEARCH', 'DENY', 'verbal', 'default');
+    expect(d.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'RESEARCH', 'DENY', 'verbal', 'default');
   });
 
   it('denies a non-recorder role (403) and audits the denial', async () => {
@@ -62,7 +66,7 @@ describe('applyConsentRecord', () => {
     const nd = mockDeps(true, ['admin', 'nurse_in_charge', 'clinician']);
     const r = await applyConsentRecord(nd.deps, { subject: 'p-1' }, NURSE, 'default', 't1');
     expect(r.ok).toBe(true);
-    expect(nd.recordConsent).toHaveBeenCalledWith('p-1', 'DIRECT_CARE', 'GRANT', undefined, 'default');
+    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default');
   });
 
   it('audits consent as a pack-agnostic "consent" object, not "patient"', async () => {
@@ -87,25 +91,49 @@ describe('applyConsentRecord', () => {
     expect(r.code).toBe('VALIDATION_ERROR');
   });
 
-  it('rejects an unknown purpose (default = standard NHS preset)', async () => {
+  it('rejects an unknown purpose', async () => {
     const r = await applyConsentRecord(d.deps, { subject: 'p-1', purpose: 'MARKETING' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.code).toBe('INVALID_PURPOSE');
   });
 
-  it('accepts a deployment-defined purpose from deps.consentPurposes (non-NHS vocabulary)', async () => {
-    const nd = mockDeps(true, undefined, ['KYC', 'AML_MONITORING']);
+  it('accepts a purpose that a pack names', async () => {
+    const nd = mockDeps(true, undefined, BANK);
     const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'KYC' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(true);
-    expect(nd.recordConsent).toHaveBeenCalledWith('cust-1', 'KYC', 'GRANT', undefined, 'default');
+    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'cust-1' }, 'KYC', 'GRANT', undefined, 'default');
   });
 
-  it('rejects an NHS purpose when the configured vocabulary excludes it', async () => {
-    const nd = mockDeps(true, undefined, ['KYC', 'AML_MONITORING']);
+  it('rejects an NHS purpose that no pack names', async () => {
+    const nd = mockDeps(true, undefined, BANK);
     const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'DIRECT_CARE' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.code).toBe('INVALID_PURPOSE');
     expect(r.message).toContain('KYC');
+  });
+
+  it('takes the only type of person, and that type\'s purpose, if none is given', async () => {
+    const nd = mockDeps(true, undefined, BANK);
+    expect((await applyConsentRecord(nd.deps, { subject: 'c-1' }, ADMIN, 'default', 't1')).data).toMatchObject({ purpose: 'KYC' });
+    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'c-1' }, 'KYC', 'GRANT', undefined, 'default');
+  });
+
+  it('asks for the type if there are several', async () => {
+    const both = { dataSubjects: new Map([...NHS.dataSubjects, ...BANK.dataSubjects]), consentPurposes: [...NHS.consentPurposes, ...BANK.consentPurposes] };
+    const nd = mockDeps(true, undefined, both);
+    const record = (body: object) => applyConsentRecord(nd.deps, { subject: 'x-1', ...body }, ADMIN, 'default', 't1');
+    expect(await record({})).toMatchObject({ code: 'INVALID_SUBJECT_TYPE', message: 'Missing required field: subjectType. Valid: Patient, Customer.' });
+    for (const subjectType of ['Ward', 'constructor', 7]) expect(await record({ subjectType })).toMatchObject({ ok: false, code: 'INVALID_SUBJECT_TYPE' });
+    expect(nd.recordConsent).not.toHaveBeenCalled();
+    expect((await record({ subjectType: 'Customer' })).data).toMatchObject({ purpose: 'KYC' });
+    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'x-1' }, 'KYC', 'GRANT', undefined, 'default');
+    expect(nd.auditWrite).toHaveBeenLastCalledWith(expect.objectContaining({ detail: expect.objectContaining({ after: expect.objectContaining({ subjectType: 'Customer' }) }) }));
+  });
+
+  it('records nothing if no pack names anybody', async () => {
+    const nd = mockDeps(true, undefined, { dataSubjects: new Map(), consentPurposes: [] });
+    expect(await applyConsentRecord(nd.deps, { subject: 'p-1' }, ADMIN, 'default', 't1')).toMatchObject({ ok: false, code: 'NO_CONSENT_SUBJECTS' });
+    expect(nd.recordConsent).not.toHaveBeenCalled();
   });
 
   it('rejects an invalid decision', async () => {
@@ -119,19 +147,6 @@ describe('applyConsentRecord', () => {
     const r = await applyConsentRecord(nd.deps, { subject: 'p-1' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.code).toBe('CONSENT_NOT_CONFIGURED');
-  });
-});
-
-describe('resolveDefaultConsentPurpose (open string model)', () => {
-  it('accepts any non-empty purpose — a non-NHS default is honoured, not coerced to DIRECT_CARE', () => {
-    expect(resolveDefaultConsentPurpose('KYC')).toBe('KYC');
-    expect(resolveDefaultConsentPurpose('  AML_MONITORING  ')).toBe('AML_MONITORING');
-  });
-
-  it('falls back to DIRECT_CARE when unset or blank', () => {
-    expect(resolveDefaultConsentPurpose(undefined)).toBe('DIRECT_CARE');
-    expect(resolveDefaultConsentPurpose('')).toBe('DIRECT_CARE');
-    expect(resolveDefaultConsentPurpose('   ')).toBe('DIRECT_CARE');
   });
 });
 
@@ -151,34 +166,33 @@ describe('generateConsentRoutes', () => {
   });
 });
 
-describe('assertConsentConfig (boot fail-fast)', () => {
-  it('accepts the NHS default (no CONSENT_PURPOSES → standard preset)', () => {
-    expect(() => assertConsentConfig({
-      consentPurposes: undefined, defaultPurpose: 'DIRECT_CARE', exemptionEnabled: true, consentSubjectTypes: undefined,
-    })).not.toThrow();
+/** A setting of v0.4 that says something else than the packs would be a check that is gone without a word. */
+describe('the settings that the packs replace', () => {
+  it.each<[string, Record<string, string>, Packs]>([
+    ['none', {}, NHS],
+    ['empty ones, as Compose and Helm pass them', { CONSENT_SUBJECT_TYPES: '', CONSENT_PURPOSES: ' ', DEFAULT_CONSENT_PURPOSE: '', CONSENT_EXEMPTION_PURPOSE: '' }, NHS],
+    ['the same, in any order', { CONSENT_SUBJECT_TYPES: 'Patient', CONSENT_PURPOSES: 'RESEARCH, DIRECT_CARE', DEFAULT_CONSENT_PURPOSE: ' DIRECT_CARE ', CONSENT_EXEMPTION_PURPOSE: 'DIRECT_CARE' }, NHS],
+    ['the same of another pack', { CONSENT_SUBJECT_TYPES: 'Customer', CONSENT_PURPOSES: 'KYC,AML_MONITORING', DEFAULT_CONSENT_PURPOSE: 'KYC' }, BANK],
+  ])('may be there: %s', (_name, env, packs) => {
+    expect(() => { checkConsentSettings(env, packs); }).not.toThrow();
   });
 
-  it('accepts a coherent non-NHS config', () => {
-    expect(() => assertConsentConfig({
-      consentPurposes: ['KYC', 'AML_MONITORING'], defaultPurpose: 'KYC', exemptionEnabled: false, consentSubjectTypes: ['Customer'],
-    })).not.toThrow();
+  it.each<[string, string, Packs, string]>([
+    ['CONSENT_SUBJECT_TYPES', 'Customer', NHS, 'Patient'],
+    ['CONSENT_SUBJECT_TYPES', 'Patient,Customer', NHS, 'Patient'],
+    ['CONSENT_PURPOSES', 'DIRECT_CARE', NHS, 'DIRECT_CARE,RESEARCH'],
+    ['DEFAULT_CONSENT_PURPOSE', 'DIRECT_CARE', BANK, 'KYC'],
+    ['CONSENT_EXEMPTION_PURPOSE', 'KYC', BANK, ''],
+    // v0.4 took these two as one text, the second with its spaces, so that they matched nothing.
+    ['CONSENT_EXEMPTION_PURPOSE', ' DIRECT_CARE ', NHS, 'DIRECT_CARE'],
+    ['DEFAULT_CONSENT_PURPOSE', 'DIRECT_CARE,KYC', { dataSubjects: new Map([...NHS.dataSubjects, ...BANK.dataSubjects]), consentPurposes: [] }, 'DIRECT_CARE,KYC'],
+    ['DEFAULT_CONSENT_PURPOSE', 'KYC', { dataSubjects: new Map([...NHS.dataSubjects, ...BANK.dataSubjects]), consentPurposes: [] }, 'DIRECT_CARE,KYC'],
+  ])('stop the gateway if they say something else: %s=%s', (setting, value, packs, said) => {
+    expect(() => { checkConsentSettings({ [setting]: value }, packs); }).toThrow(`${setting} is "${value}", and the packs say "${said}"`);
   });
 
-  it('throws when DEFAULT_CONSENT_PURPOSE is outside the configured vocabulary', () => {
-    expect(() => assertConsentConfig({
-      consentPurposes: ['KYC', 'AML_MONITORING'], defaultPurpose: 'DIRECT_CARE', exemptionEnabled: false,
-    })).toThrow(/DEFAULT_CONSENT_PURPOSE.*not in.*CONSENT_PURPOSES/);
-  });
-
-  it('throws when the exemption is enabled with more than one consent-subject type', () => {
-    expect(() => assertConsentConfig({
-      defaultPurpose: 'DIRECT_CARE', exemptionEnabled: true, consentSubjectTypes: ['Patient', 'Customer'],
-    })).toThrow(/exemption.*single CONSENT_SUBJECT_TYPES/);
-  });
-
-  it('allows multiple subject types when the exemption is OFF', () => {
-    expect(() => assertConsentConfig({
-      defaultPurpose: 'DIRECT_CARE', exemptionEnabled: false, consentSubjectTypes: ['Patient', 'Customer'],
-    })).not.toThrow();
+  it('are all reported at once, also where no pack names anybody', () => {
+    const env = { CONSENT_SUBJECT_TYPES: 'Customer', DEFAULT_CONSENT_PURPOSE: 'KYC' };
+    expect(() => { checkConsentSettings(env, { dataSubjects: new Map(), consentPurposes: [] }); }).toThrow(/CONSENT_SUBJECT_TYPES is "Customer".*\n.*DEFAULT_CONSENT_PURPOSE is "KYC"/);
   });
 });

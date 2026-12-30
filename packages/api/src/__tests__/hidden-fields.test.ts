@@ -25,7 +25,7 @@ import { generateRestRoutes } from '../rest/route-generator.js';
 import { toOntologySchema } from '../storage-schema.js';
 import { createFilteredSubscription, createIdFilteredSubscription } from '../subscriptions/subscription-manager.js';
 
-const { schema, fieldPermissions } = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')] }));
+const { schema, fieldPermissions, dataSubjects } = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')] }));
 const ctx = { tenantId: 't1', actorId: 'u' };
 const lower = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1);
 const is = (field: ObjectType['fields'][number], kind: string): boolean => field.directives.some((d) => d.kind === kind);
@@ -69,14 +69,14 @@ async function setup(permissions: typeof fieldPermissions, given?: MemoryStorage
       return { objects: items.map((o) => `${type}:${o._id}`) };
     },
   } as unknown as OpenFgaClientInterface, permissions);
-  const consentService = new ConsentService(new MemoryConsentStore(), authorizationService, { directCareExemptionEnabled: false });
-  for (const subject of subjects) await consentService.recordConsent(subject, 'DIRECT_CARE', 'GRANT', undefined, 't1');
+  const consentService = new ConsentService(new MemoryConsentStore(), authorizationService);
+  for (const subject of subjects) await consentService.recordConsent({ type: 'Patient', id: subject }, 'DIRECT_CARE', 'GRANT', undefined, 't1');
   const eventEmitter = new EngineEventEmitter(new InMemoryEventBus());
   const objectManager = new ObjectManager({ storage, schema, eventEmitter });
   const deps = {
     schema, storage, objectManager, linkManager: new LinkManager({ storage, schema, eventEmitter }),
     objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore(), objectManager),
-    authorizationService, consentService, manifestRegistry: new Map(),
+    authorizationService, consentService, dataSubjects, manifestRegistry: new Map(),
   } as unknown as ApiDependencies;
 
   const routes = generateRestRoutes(schema, deps);
@@ -244,7 +244,7 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
       for (const event of await sent(silent, role)) expect(event, role).toMatchObject({ object: { id: silent }, previousValues: null });
     }
 
-    const lookup = vi.spyOn(deps.consentService!, 'filterList').mockRejectedValue(new Error('connect ECONNREFUSED consent-db.internal'));
+    const lookup = vi.spyOn(deps.consentService!, 'checkConsentBatch').mockRejectedValue(new Error('connect ECONNREFUSED consent-db.internal'));
     for (const event of await sent(id, 'clinician')) {
       if (['Patient', 'DischargeRecord'].includes(name)) expect(event.previousValues).toBeNull();
     }
@@ -332,7 +332,7 @@ describe('hidden fields of a link type', () => {
     const { _id: patient } = await deps.storage.createObject(ctx, 'Patient', { name: 'P' });
     const { _id: ward } = await deps.storage.createObject(ctx, 'Ward', { name: 'W' });
     await deps.storage.createLink(ctx, 'AdmittedTo', patient, ward, { reason: 'markReason', admissionDate: '2026-01-01T00:00:00.000Z' });
-    await deps.consentService!.recordConsent(patient, 'DIRECT_CARE', 'GRANT', undefined, 't1');
+    await deps.consentService!.recordConsent({ type: 'Patient', id: patient }, 'DIRECT_CARE', 'GRANT', undefined, 't1');
     for (const [role, sees] of [['clinician', true], ['nurse_in_charge', false]] as const) {
       for (const text of [
         (await run([role]).rest('GET', '/api/v1/patients/:id/links/:linkType', { id: patient, linkType: 'AdmittedTo' })).text,

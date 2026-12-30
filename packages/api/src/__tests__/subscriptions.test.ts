@@ -174,6 +174,8 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     } as unknown as ApiDependencies['authorizationService'],
     authenticator: {} as unknown as ApiDependencies['authenticator'],
     consentService: undefined,
+    dataSubjects: new Map(),
+    consentPurposes: [],
     auditWriter: undefined,
     storage: {} as unknown as ApiDependencies['storage'],
   };

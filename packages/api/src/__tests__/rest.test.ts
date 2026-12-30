@@ -181,6 +181,8 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
       }),
     },
     consentService: undefined,
+    dataSubjects: new Map(),
+    consentPurposes: [],
     auditWriter: undefined,
     storage: {
       getObjectAtVersion: vi.fn(),

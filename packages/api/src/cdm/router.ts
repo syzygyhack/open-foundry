@@ -15,9 +15,8 @@
  */
 
 import type { FilterExpression, FieldPredicate } from '@openfoundry/spi';
-import { DataPurpose } from '@openfoundry/spi';
 import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
-import { consentGateForType } from '../consent/subjects.js';
+import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { logger } from '../logger.js';
 import { getAllLinks, toSnakeCase } from '../utils.js';
@@ -390,12 +389,15 @@ export async function handleEncounterSearch(
     const admissions = await getAllLinks(
       deps.linkManager, patientId, 'AdmittedTo', 'outbound', { includeDeleted: true, pageSize: QUERY_LIMIT }, ctx,
     );
+    // As in the list of links: of everybody whom either end is about.
+    const gates = linkConsentGates('AdmittedTo', deps);
+    const consented = gates ? await filterLinksByConsent(admissions, gates, user.id, ctx) : admissions;
 
     // Flatten links to object shape for the profile-driven projection
     // (same approach as the FHIR Encounter path).
     // Redacted as the link listing is, before they take the shape of an object.
     const visible = deps.authorizationService
-      .redactFieldsBatch(user.id, user.roles, 'AdmittedTo', admissions).map(r => r.data);
+      .redactFieldsBatch(user.id, user.roles, 'AdmittedTo', consented).map(r => r.data);
     const encounterObjects = visible.map(link => ({
       _id: link._id,
       _version: link._version,
@@ -408,16 +410,8 @@ export async function handleEncounterSearch(
       status: link._deletedAt ? 'DISCHARGED' : 'ACTIVE',
     })) as unknown as Record<string, unknown>[];
 
-    let rows = encounterObjects;
-    if (deps.consentService) {
-      const consentResult = await deps.consentService.filterList(
-        rows, () => patientId, DataPurpose.DIRECT_CARE, user.id, user.tenantId,
-      );
-      rows = consentResult.edges as Record<string, unknown>[];
-    }
-
     const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, 'AdmittedTo')!;
-    const records: CdmRecord[] = rows.map(r => projectToCdm(r, mapping, NHS_ACUTE_CDM_PROFILE));
+    const records: CdmRecord[] = encounterObjects.map(r => projectToCdm(r, mapping, NHS_ACUTE_CDM_PROFILE));
 
     return {
       status: 200,

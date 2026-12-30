@@ -4,6 +4,7 @@ import type { ActionManifest } from '@openfoundry/actions';
 import { parse } from 'yaml';
 import type { FieldPermissions } from '../types.js';
 import { checkManifest } from '../values.js';
+import type { PacksSay } from '../values.js';
 
 const schema = parseOdl(`
 enum Status { ACTIVE GONE }
@@ -53,9 +54,13 @@ type Act @actionType {
   place: GeoPoint @param
 }`);
 
+const says = (person: string, purpose: string, permissions: FieldPermissions[] = []): PacksSay => (
+  { permissions, consent: { dataSubjects: new Map([[person, { purpose }]]), consentPurposes: [purpose] } }
+);
+
 const check = (rest: string): string[] => {
   const manifest = { preconditions: [], effects: [], sideEffects: [], ...parse(`action: Act\n${rest}`) as Pick<ActionManifest, 'action'> };
-  return checkManifest(schema, manifest).map(({ at, message }) => `${at.join('.')}: ${message}`);
+  return checkManifest(schema, manifest, says('Patient', 'DIRECT_CARE')).map(({ at, message }) => `${at.join('.')}: ${message}`);
 };
 const effect = (...effects: string[]): string[] => check(`effects:\n${effects.map((e) => `  - ${e}\n`).join('')}`);
 const set = (field: string, value: string): string[] => effect(`{ type: updateObject, target: patient, set: { ${field}: ${value} } }`);
@@ -170,7 +175,7 @@ type Register @actionType { name: String! @param  consent: Boolean @param }`);
   const HOME = { type: 'createObject', objectType: 'Home', properties: { name: 'params.name' } } as const;
   const PERSON = { type: 'createObject', objectType: 'Person', properties: { name: 'params.name', home: 'home' } } as const;
   const run = (effects: ActionManifest['effects'], sideEffects: ActionManifest['sideEffects'] = []): string[] => (
-    checkManifest(own, { action: 'Register', preconditions: [], effects, sideEffects }).map((p) => p.message)
+    checkManifest(own, { action: 'Register', preconditions: [], effects, sideEffects }, says('Person', 'DIRECT_CARE')).map((p) => p.message)
   );
 
   it('can be used by later effects, and by events', () => {
@@ -258,7 +263,7 @@ type Act @actionType { patient: Patient! @param  other: Patient! @param  alert: 
     { objectType: 'In', alwaysVisible: ['id', 'reason'], fieldsByRole: { clinician: ['why'] } },
   ];
   const run = (rest: string): string[] => checkManifest(
-    own, { preconditions: [], effects: [], sideEffects: [], ...parse(`action: Act\n${rest}`) as Pick<ActionManifest, 'action'> }, permissions,
+    own, { preconditions: [], effects: [], sideEffects: [], ...parse(`action: Act\n${rest}`) as Pick<ActionManifest, 'action'> }, says('Note', 'P', permissions),
   ).map(({ at, message }) => `${at.join('.')}: ${message}`);
   const write = (target: string, field: string, value: string, more = ''): string[] => (
     run(`effects:\n  - { type: updateObject, target: ${target}, set: { ${field}: ${value} }${more} }\n`)

@@ -131,7 +131,7 @@ describe('relationship grant/revoke routes', () => {
     d.query.mockRejectedValue(new Error('relation "public.patient" does not exist'));
     d.auditWrite.mockRejectedValue(new Error('relation "audit.audit_records" does not exist'));
     const schema = { objectTypes: [{ name: 'Patient', fields: [], directives: [] }], linkTypes: [], actionTypes: [], enums: [] };
-    const deps = { ...d.deps, schema, grantAllowlist: ALLOW, consentService: { recordConsent: async () => {} } } as unknown as ApiDependencies;
+    const deps = { ...d.deps, schema, grantAllowlist: ALLOW, consentService: { recordConsent: async () => {} }, dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]), consentPurposes: ['DIRECT_CARE'] } as unknown as ApiDependencies;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { Mutation } = generateResolvers(schema as never, deps).resolvers as any;
     for (const [name, input] of [['grantRelationship', body], ['recordConsent', { subject: 'p-1' }]] as const) {

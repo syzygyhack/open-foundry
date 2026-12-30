@@ -168,7 +168,7 @@ type Ward implements Identifiable & Locatable & Auditable @objectType {
 Links are first-class relationships between ObjectTypes. They are declared as GraphQL types with the `@linkType` directive.
 
 ```graphql
-type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE) {
+type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE, aboutSubject: NONE) {
   id: ID! @primary
   admissionDate: DateTime!
   expectedDischarge: DateTime
@@ -320,7 +320,7 @@ type Diagnosis @objectType {
 | Directive | Applies To | Description |
 |-----------|-----------|-------------|
 | `@objectType(plural?)` | type | Marks a type as an ontology ObjectType. `plural` is the name of its lists where the rules of English give a wrong one, as in `@objectType(plural: "StaffMembers")` for `Staff`. The API does not use it yet |
-| `@linkType(from, to, cardinality)` | type | Marks a type as a LinkType |
+| `@linkType(from, to, cardinality, aboutSubject?)` | type | Marks a type as a LinkType. `aboutSubject`: whether the object at one end is a record about the person at the other. See Section 7.3 |
 | `@link(type, direction, history?)` | field | References a link from an ObjectType field |
 | `@relation(name)` | field | Names the relation of the permission rules that this field stands behind. See Section 7.1.1 |
 | `@actionType(roles)` | type | Marks a type as an ActionType. `roles`: who may run it. See Section 7.1.4 |
@@ -2219,13 +2219,13 @@ The consent layer is **integrated into the Action and Query execution pipelines*
 ```typescript
 interface ConsentManager {
   // Single-subject operations
-  checkConsent(subjectId: string, purpose: DataPurpose, requestor: string): Promise<ConsentDecision>;
-  recordConsent(subjectId: string, purpose: DataPurpose, decision: 'GRANT' | 'DENY', evidence?: string): Promise<void>;
-  revokeConsent(subjectId: string, purpose: DataPurpose, reason: string): Promise<RevocationResult>;
-  getConsentRecord(subjectId: string): Promise<ConsentRecord[]>;
+  checkConsent(subject: ConsentSubject, purpose: DataPurpose, requestor: string): Promise<ConsentDecision>;
+  recordConsent(subject: ConsentSubject, purpose: DataPurpose, decision: 'GRANT' | 'DENY', evidence?: string): Promise<void>;
+  revokeConsent(subject: ConsentSubject, purpose: DataPurpose, reason: string): Promise<RevocationResult>;
+  getConsentRecord(subject: ConsentSubject): Promise<ConsentRecord[]>;
 
   // Batch operations (for list query pre-filtering)
-  checkConsentBatch(subjectIds: string[], purpose: DataPurpose, requestor: string): Promise<Map<string, ConsentDecision>>;
+  checkConsentBatch(subjects: ConsentSubject[], purpose: DataPurpose, requestor: string): Promise<ConsentDecision[]>;
 }
 
 interface ConsentDecision {
@@ -2235,22 +2235,30 @@ interface ConsentDecision {
   restrictions?: FieldRestriction[];  // Fields that MUST be redacted even if consent is granted
 }
 
-// DataPurpose is an OPEN string type — a deployment defines its own consent
-// vocabulary (e.g. an AML deployment uses KYC / AML_MONITORING). The platform
-// treats it opaquely (stored + matched as a string, never switched on). The
-// values below are the standard NHS/UK-IG preset shipped for convenience and
-// used as the back-compat default vocabulary, not the closed universe.
+// What data is used for, such as DIRECT_CARE or KYC. The packs name the purposes.
 type DataPurpose = string;
 
-const STANDARD_DATA_PURPOSES = [
-  'DIRECT_CARE', 'CARE_PLANNING', 'SERVICE_MANAGEMENT', 'RESEARCH', 'NATIONAL_REPORTING',
-];
+// Two types can have the same ID.
+interface ConsentSubject { type: string; id: string }
 ```
 
-The recordable vocabulary, the default purpose for access checks, and the object
-type(s) that are data subjects are all deployment policy
-(`CONSENT_PURPOSES`, `DEFAULT_CONSENT_PURPOSE`, `CONSENT_SUBJECT_TYPES`); the
-defaults preserve the NHS preset and `Patient` subject.
+**Whose consent counts** is said in the `pack.yaml` of the pack that defines the type. A pack with a schema MUST say it, `{}` for nobody:
+
+```yaml
+dataSubjects:
+  Patient:
+    purpose: DIRECT_CARE   # what reads of a patient, and actions on one, are for
+    exemption: viewer      # Section 7.3.3
+consentPurposes:           # what else consent can be recorded for
+  - RESEARCH
+```
+
+1. The consent of each person is asked for the purpose of their type.
+2. The settings of v0.4 (`CONSENT_SUBJECT_TYPES`, `CONSENT_PURPOSES`, `DEFAULT_CONSENT_PURPOSE`, `CONSENT_EXEMPTION_PURPOSE`) may still be set if they say the same as the packs. Otherwise the gateway does not start.
+3. A LinkType with such a person at exactly one end MUST have `aboutSubject`. `REQUIRED` and `OPTIONAL` make the object at the other end a record about them; `NONE` does not.
+4. The fields of a LinkType cannot refer to objects.
+
+> **Partly built.** `aboutSubject` is checked, but only a reference in a field makes a record one about a person so far.
 
 #### 7.3.1 Consent in the Query Pipeline
 
@@ -2270,9 +2278,7 @@ For write operations, the consent check is a dedicated step in the execution pip
 
 #### 7.3.3 Legitimate-Relationship Exemption (NHS Direct Care)
 
-> **Partly built.** It cannot be combined with several consent subject types: the gateway then does not start.
-
-The consent manager supports a configurable **legitimate-relationship exemption**: when the stated purpose matches the configured exemption purpose and the actor has a legitimate relationship with the subject (verified via ReBAC), consent is presumed. The exemption is **off by default** and enabled per-deployment (`CONSENT_DIRECT_CARE_EXEMPTION`), with a configurable purpose (`CONSENT_EXEMPTION_PURPOSE`, default `DIRECT_CARE`). The NHS instance of this is the direct-care exemption under Section 251 of the NHS Act 2006 (purpose `DIRECT_CARE`); the mechanism itself is purpose-agnostic. It MAY be overridden by subject-level opt-outs (e.g. the NHS National Data Opt-Out service).
+A pack can name an **`exemption`** for a type of person: a permission of that type. Whoever has it on the subject needs no recorded decision for the purpose of the type. It is **off by default** and enabled per deployment (`CONSENT_DIRECT_CARE_EXEMPTION`). For now only one type can have an exemption that is enabled; with more the gateway does not start. The NHS pack names `viewer`, which is the direct-care exemption under Section 251 of the NHS Act 2006; the mechanism itself is purpose-agnostic. It MAY be overridden by subject-level opt-outs (e.g. the NHS National Data Opt-Out service).
 
 #### 7.3.4 Consent Revocation
 
@@ -3396,7 +3402,7 @@ Degraded mode requirements:
 | Directive | Target | Signature |
 |-----------|--------|-----------|
 | `@objectType` | type | `@objectType(plural: String)` |
-| `@linkType` | type | `@linkType(from: String!, to: String!, cardinality: Cardinality!)` |
+| `@linkType` | type | `@linkType(from: String!, to: String!, cardinality: Cardinality!, aboutSubject: NONE \| OPTIONAL \| REQUIRED)` |
 | `@link` | field | `@link(type: String!, direction: Direction!, history: Boolean)` |
 | `@relation` | field | `@relation(name: String!)` |
 | `@actionType` | type | `@actionType(roles: [String!])` |

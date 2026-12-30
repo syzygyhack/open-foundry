@@ -1,0 +1,6 @@
+action: OpenFile
+effects:
+  - type: createObject
+    objectType: Client
+    properties:
+      name: "params.name"

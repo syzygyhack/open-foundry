@@ -8,9 +8,6 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  DataPurpose,
-  STANDARD_DATA_PURPOSES,
-  type ConsentRecord,
   type DateTime,
   type Duration,
   type PlatformError,
@@ -35,25 +32,6 @@ import {
 } from '../index.js';
 
 describe('@openfoundry/spi type exports', () => {
-  it('exports DataPurpose enum with correct values', () => {
-    expect(DataPurpose.DIRECT_CARE).toBe('DIRECT_CARE');
-    expect(DataPurpose.CARE_PLANNING).toBe('CARE_PLANNING');
-    expect(DataPurpose.SERVICE_MANAGEMENT).toBe('SERVICE_MANAGEMENT');
-    expect(DataPurpose.RESEARCH).toBe('RESEARCH');
-    expect(DataPurpose.NATIONAL_REPORTING).toBe('NATIONAL_REPORTING');
-  });
-
-  it('DataPurpose is an OPEN string type — STANDARD_DATA_PURPOSES is the preset, not the universe', () => {
-    expect(STANDARD_DATA_PURPOSES).toEqual([
-      'DIRECT_CARE', 'CARE_PLANNING', 'SERVICE_MANAGEMENT', 'RESEARCH', 'NATIONAL_REPORTING',
-    ]);
-    // A deployment-defined purpose is a valid DataPurpose (compiles + round-trips).
-    const record: ConsentRecord = {
-      subjectId: 'cust-1', purpose: 'KYC', decision: 'GRANT', grantedAt: '2026-01-01T00:00:00Z',
-    };
-    expect(record.purpose).toBe('KYC');
-  });
-
   it('can construct an OntologyObject', () => {
     const obj: OntologyObject = {
       _tenantId: 'tenant-1',
@@ -181,7 +159,7 @@ describe('@openfoundry/spi type exports', () => {
   it('can construct a ConsentDecision', () => {
     const decision: ConsentDecision = {
       allowed: true,
-      purpose: DataPurpose.DIRECT_CARE,
+      purpose: 'DIRECT_CARE',
       basis: 'legitimate_interest',
     };
     expect(decision.allowed).toBe(true);

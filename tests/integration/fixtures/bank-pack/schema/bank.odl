@@ -1,0 +1,8 @@
+type Client @objectType {
+  id: ID! @primary
+  name: String!
+}
+
+type OpenFile @actionType(roles: ["admin"]) {
+  name: String! @param
+}

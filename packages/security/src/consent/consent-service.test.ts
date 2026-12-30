@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-import { DataPurpose } from "@openfoundry/spi";
 
 import { AuthorizationService } from "../authz/authorization-service.js";
 import type { OpenFgaClientInterface } from "../authz/authorization-service.js";
@@ -110,16 +109,19 @@ interface PatientRecord {
 }
 
 const PATIENTS: PatientRecord[] = [
-  { id: "patient:1", nhsNumber: "1111111111", name: "Alice Patient" },
-  { id: "patient:2", nhsNumber: "2222222222", name: "Bob Patient" },
-  { id: "patient:3", nhsNumber: "3333333333", name: "Charlie Patient" },
-  { id: "patient:4", nhsNumber: "4444444444", name: "Diana Patient" },
-  { id: "patient:5", nhsNumber: "5555555555", name: "Eve Patient" },
+  { id: "1", nhsNumber: "1111111111", name: "Alice Patient" },
+  { id: "2", nhsNumber: "2222222222", name: "Bob Patient" },
+  { id: "3", nhsNumber: "3333333333", name: "Charlie Patient" },
+  { id: "4", nhsNumber: "4444444444", name: "Diana Patient" },
+  { id: "5", nhsNumber: "5555555555", name: "Eve Patient" },
 ];
 
 // ---------------------------------------------------------------------------
 // Tests — Section 7.3 Consent Management
 // ---------------------------------------------------------------------------
+
+const person = (id: string, type = "Patient") => ({ type, id });
+const EXEMPTION = { purpose: "DIRECT_CARE", permission: "viewer", resource: "patient" };
 
 describe("ConsentService", () => {
   let fga: ReturnType<typeof createInMemoryFgaClient>;
@@ -132,8 +134,7 @@ describe("ConsentService", () => {
     authz = new AuthorizationService(fga);
     store = new MemoryConsentStore();
     consent = new ConsentService(store, authz, {
-      directCareExemptionEnabled: true,
-      careRelation: "viewer",
+      exemptions: new Map([["Patient", EXEMPTION]]),
     });
   });
 
@@ -149,13 +150,13 @@ describe("ConsentService", () => {
       fga.addTuple({ user: "ward:cardiology", relation: "admitted_to", object: "patient:1" });
 
       const decision = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.DIRECT_CARE,
+        person("1"),
+        "DIRECT_CARE",
         "user:dr-smith",
       );
 
       expect(decision.allowed).toBe(true);
-      expect(decision.purpose).toBe(DataPurpose.DIRECT_CARE);
+      expect(decision.purpose).toBe("DIRECT_CARE");
       expect(decision.basis).toBe("legitimate_interest");
     });
 
@@ -165,8 +166,8 @@ describe("ConsentService", () => {
       fga.addTuple({ user: "ward:orthopaedics", relation: "admitted_to", object: "patient:2" });
 
       const decision = await consent.checkConsent(
-        "patient:2",
-        DataPurpose.DIRECT_CARE,
+        person("2"),
+        "DIRECT_CARE",
         "user:dr-smith",
       );
 
@@ -179,11 +180,11 @@ describe("ConsentService", () => {
       fga.addTuple({ user: "ward:cardiology", relation: "admitted_to", object: "patient:1" });
 
       // Patient opts out via National Data Opt-Out
-      await store.setOptOut("patient:1", true);
+      await store.setOptOut("1", true);
 
       const decision = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.DIRECT_CARE,
+        person("1"),
+        "DIRECT_CARE",
         "user:dr-smith",
       );
 
@@ -193,7 +194,6 @@ describe("ConsentService", () => {
 
     it("can be disabled via configuration", async () => {
       const noExemption = new ConsentService(store, authz, {
-        directCareExemptionEnabled: false,
       });
 
       // Setup legitimate relationship
@@ -201,8 +201,8 @@ describe("ConsentService", () => {
       fga.addTuple({ user: "ward:cardiology", relation: "admitted_to", object: "patient:1" });
 
       const decision = await noExemption.checkConsent(
-        "patient:1",
-        DataPurpose.DIRECT_CARE,
+        person("1"),
+        "DIRECT_CARE",
         "user:dr-smith",
       );
 
@@ -210,39 +210,19 @@ describe("ConsentService", () => {
       expect(decision.allowed).toBe(false);
     });
 
-    it("applies to a deployment-configured exemptionPurpose (non-NHS, v0.2.0 Epic C)", async () => {
+    it("applies to the types, purposes and permissions that are given, and to no others", async () => {
       const custom = new ConsentService(store, authz, {
-        directCareExemptionEnabled: true,
-        exemptionPurpose: "SERVICE_OPERATION",
-        careRelation: "viewer",
+        exemptions: new Map([["Customer", { purpose: "KYC", permission: "manager", resource: "bank_customer" }]]),
       });
-      fga.addTuple({ user: "user:agent-1", relation: "assigned", object: "ward:cardiology" });
-      fga.addTuple({ user: "ward:cardiology", relation: "admitted_to", object: "patient:1" });
+      const asked: string[] = [];
+      vi.spyOn(authz, "check").mockImplementation(async (...args) => { asked.push(args.join(" ")); return true; });
+      const decide = async (type: string, purpose: string) => (await custom.checkConsent(person("1", type), purpose, "agent-1"));
 
-      // Exemption fires for the configured purpose...
-      const ok = await custom.checkConsent("patient:1", "SERVICE_OPERATION", "user:agent-1");
-      expect(ok.allowed).toBe(true);
-      expect(ok.purpose).toBe("SERVICE_OPERATION");
-      expect(ok.basis).toBe("legitimate_interest");
-
-      // ...but NOT for DIRECT_CARE when that is not the configured exemption purpose.
-      const denied = await custom.checkConsent("patient:1", DataPurpose.DIRECT_CARE, "user:agent-1");
-      expect(denied.allowed).toBe(false);
-    });
-
-    it("formats the exemption FGA subject with the configured subjectType (non-NHS)", async () => {
-      // server.ts derives subjectType from CONSENT_SUBJECT_TYPES so a bare
-      // subject id is checked as `customer:<id>`, not `patient:<id>`.
-      const custom = new ConsentService(store, authz, {
-        directCareExemptionEnabled: true,
-        careRelation: "viewer",
-        subjectType: "customer",
-      });
-      const spy = vi.spyOn(authz, "check").mockResolvedValue(false);
-      await custom.checkConsent("cust-1", DataPurpose.DIRECT_CARE, "agent-1");
-      // 3rd arg (the FGA object/subject) uses the configured type prefix.
-      expect(spy).toHaveBeenCalledWith("user:agent-1", "viewer", "customer:cust-1");
-      spy.mockRestore();
+      expect(await decide("Customer", "KYC")).toEqual({ allowed: true, purpose: "KYC", basis: "legitimate_interest" });
+      expect(asked).toEqual(["user:agent-1 manager bank_customer:1"]);
+      expect((await decide("Customer", "DIRECT_CARE")).allowed).toBe(false);
+      expect((await decide("Patient", "KYC")).allowed).toBe(false);
+      expect(asked).toHaveLength(1);
     });
   });
 
@@ -252,11 +232,11 @@ describe("ConsentService", () => {
 
   describe("explicit consent", () => {
     it("grants access when explicit consent is recorded", async () => {
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT", "signed form");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT", "signed form");
 
       const decision = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.RESEARCH,
+        person("1"),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -265,11 +245,11 @@ describe("ConsentService", () => {
     });
 
     it("denies access when explicit denial is recorded", async () => {
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "DENY");
+      await consent.recordConsent(person("1"), "RESEARCH", "DENY");
 
       const decision = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.RESEARCH,
+        person("1"),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -279,24 +259,24 @@ describe("ConsentService", () => {
     it("research purpose denied without consent record", async () => {
       // No consent recorded for patient:1 for RESEARCH
       const decision = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.RESEARCH,
+        person("1"),
+        "RESEARCH",
         "user:researcher-1",
       );
 
       expect(decision.allowed).toBe(false);
-      expect(decision.purpose).toBe(DataPurpose.RESEARCH);
+      expect(decision.purpose).toBe("RESEARCH");
     });
 
     it("uses most recent consent record when multiple exist", async () => {
       // First: grant
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT", "initial consent");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT", "initial consent");
       // Then: revoke
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "DENY", "consent withdrawn");
+      await consent.recordConsent(person("1"), "RESEARCH", "DENY", "consent withdrawn");
 
       const decision = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.RESEARCH,
+        person("1"),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -304,17 +284,17 @@ describe("ConsentService", () => {
     });
 
     it("different purposes are independent", async () => {
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT");
       // No consent for NATIONAL_REPORTING
 
       const research = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.RESEARCH,
+        person("1"),
+        "RESEARCH",
         "user:researcher-1",
       );
       const reporting = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.NATIONAL_REPORTING,
+        person("1"),
+        "NATIONAL_REPORTING",
         "user:reporter-1",
       );
 
@@ -329,29 +309,29 @@ describe("ConsentService", () => {
 
   describe("consent record management", () => {
     it("records consent with evidence", async () => {
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT", "signed form ref:123");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT", "signed form ref:123");
 
-      const records = await consent.getConsentRecord("patient:1");
+      const records = await consent.getConsentRecord(person("1"));
 
       expect(records).toHaveLength(1);
-      expect(records[0]!.subjectId).toBe("patient:1");
-      expect(records[0]!.purpose).toBe(DataPurpose.RESEARCH);
+      expect(records[0]!.subjectId).toBe("1");
+      expect(records[0]!.purpose).toBe("RESEARCH");
       expect(records[0]!.decision).toBe("GRANT");
       expect(records[0]!.evidence).toBe("signed form ref:123");
       expect(records[0]!.grantedAt).toBeTruthy();
     });
 
     it("retrieves empty array for subject with no records", async () => {
-      const records = await consent.getConsentRecord("patient:unknown");
+      const records = await consent.getConsentRecord(person("unknown"));
       expect(records).toHaveLength(0);
     });
 
     it("retrieves all records for a subject", async () => {
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT");
-      await consent.recordConsent("patient:1", DataPurpose.NATIONAL_REPORTING, "DENY");
-      await consent.recordConsent("patient:1", DataPurpose.CARE_PLANNING, "GRANT");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT");
+      await consent.recordConsent(person("1"), "NATIONAL_REPORTING", "DENY");
+      await consent.recordConsent(person("1"), "CARE_PLANNING", "GRANT");
 
-      const records = await consent.getConsentRecord("patient:1");
+      const records = await consent.getConsentRecord(person("1"));
       expect(records).toHaveLength(3);
     });
   });
@@ -363,40 +343,40 @@ describe("ConsentService", () => {
   describe("filterList() — EXCLUDE mode (Section 7.3.1)", () => {
     it("excludes non-consented patients from list results", async () => {
       // Grant consent for patients 1-3, deny for 4-5
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT");
-      await consent.recordConsent("patient:2", DataPurpose.RESEARCH, "GRANT");
-      await consent.recordConsent("patient:3", DataPurpose.RESEARCH, "GRANT");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT");
+      await consent.recordConsent(person("2"), "RESEARCH", "GRANT");
+      await consent.recordConsent(person("3"), "RESEARCH", "GRANT");
       // patients 4 and 5 have no consent record → default deny
 
       const result = await consent.filterList(
         PATIENTS,
-        (p) => p.id,
-        DataPurpose.RESEARCH,
+        (p) => person(p.id),
+        "RESEARCH",
         "user:researcher-1",
       );
 
       expect(result.edges).toHaveLength(3);
-      expect(result.edges.map(p => p.id)).toEqual(["patient:1", "patient:2", "patient:3"]);
+      expect(result.edges.map(p => p.id)).toEqual(["1", "2", "3"]);
     });
 
     it("totalCount reflects only consent-visible patients", async () => {
       // 50 patients, 5 have not consented
       const manyPatients = Array.from({ length: 50 }, (_, i) => ({
-        id: `patient:${i}`,
+        id: String(i),
         nhsNumber: `${i}`.padStart(10, "0"),
         name: `Patient ${i}`,
       }));
 
       // Grant consent for first 45
       for (let i = 0; i < 45; i++) {
-        await consent.recordConsent(`patient:${i}`, DataPurpose.RESEARCH, "GRANT");
+        await consent.recordConsent(person(String(i)), "RESEARCH", "GRANT");
       }
       // Patients 45-49 have no consent → default deny
 
       const result = await consent.filterList(
         manyPatients,
-        (p) => p.id,
-        DataPurpose.RESEARCH,
+        (p) => person(p.id),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -405,24 +385,24 @@ describe("ConsentService", () => {
       // Verify excluded patients are NOT present
       const ids = result.edges.map(p => p.id);
       for (let i = 45; i < 50; i++) {
-        expect(ids).not.toContain(`patient:${i}`);
+        expect(ids).not.toContain(String(i));
       }
     });
 
     it("non-consented patients do not appear as redacted stubs", async () => {
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT");
       // patient:2 has no consent
 
       const result = await consent.filterList(
         PATIENTS.slice(0, 2),
-        (p) => p.id,
-        DataPurpose.RESEARCH,
+        (p) => person(p.id),
+        "RESEARCH",
         "user:researcher-1",
       );
 
       // Only patient:1 returned; patient:2 is fully excluded, not returned as a stub
       expect(result.edges).toHaveLength(1);
-      expect(result.edges[0]!.id).toBe("patient:1");
+      expect(result.edges[0]!.id).toBe("1");
       expect(result.edges[0]!.name).toBe("Alice Patient");
     });
 
@@ -430,13 +410,13 @@ describe("ConsentService", () => {
       // Dr-Smith has care relationship with all patients via ward
       fga.addTuple({ user: "user:dr-smith", relation: "assigned", object: "ward:cardiology" });
       for (const p of PATIENTS) {
-        fga.addTuple({ user: "ward:cardiology", relation: "admitted_to", object: p.id });
+        fga.addTuple({ user: "ward:cardiology", relation: "admitted_to", object: `patient:${p.id}` });
       }
 
       const result = await consent.filterList(
         PATIENTS,
-        (p) => p.id,
-        DataPurpose.DIRECT_CARE,
+        (p) => person(p.id),
+        "DIRECT_CARE",
         "user:dr-smith",
       );
 
@@ -448,8 +428,8 @@ describe("ConsentService", () => {
     it("returns empty list when no patients have consent", async () => {
       const result = await consent.filterList(
         PATIENTS,
-        (p) => p.id,
-        DataPurpose.RESEARCH,
+        (p) => person(p.id),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -464,12 +444,12 @@ describe("ConsentService", () => {
 
   describe("checkSingleObject() (Section 7.3.1)", () => {
     it("returns _consentRestricted: false when consent is given", async () => {
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT");
 
       const result = await consent.checkSingleObject(
         PATIENTS[0]!,
-        "patient:1",
-        DataPurpose.RESEARCH,
+        person("1"),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -481,8 +461,8 @@ describe("ConsentService", () => {
       // No consent for patient:1 for RESEARCH
       const result = await consent.checkSingleObject(
         PATIENTS[0]!,
-        "patient:1",
-        DataPurpose.RESEARCH,
+        person("1"),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -496,21 +476,21 @@ describe("ConsentService", () => {
 
   describe("guardAction() (Section 7.3.2)", () => {
     it("allows action when consent is granted", async () => {
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT");
 
       // Should not throw
       await expect(
-        consent.guardAction("patient:1", DataPurpose.RESEARCH, "user:researcher-1"),
+        consent.guardAction(person("1"), "RESEARCH", "user:researcher-1"),
       ).resolves.toBeUndefined();
     });
 
     it("throws CONSENT_DENIED when consent is not granted", async () => {
       await expect(
-        consent.guardAction("patient:1", DataPurpose.RESEARCH, "user:researcher-1"),
+        consent.guardAction(person("1"), "RESEARCH", "user:researcher-1"),
       ).rejects.toThrow(ConsentError);
 
       try {
-        await consent.guardAction("patient:1", DataPurpose.RESEARCH, "user:researcher-1");
+        await consent.guardAction(person("1"), "RESEARCH", "user:researcher-1");
       } catch (error) {
         expect(error).toBeInstanceOf(ConsentError);
         expect((error as ConsentError).code).toBe("CONSENT_DENIED");
@@ -522,16 +502,16 @@ describe("ConsentService", () => {
       fga.addTuple({ user: "ward:cardiology", relation: "admitted_to", object: "patient:1" });
 
       await expect(
-        consent.guardAction("patient:1", DataPurpose.DIRECT_CARE, "user:dr-smith"),
+        consent.guardAction(person("1"), "DIRECT_CARE", "user:dr-smith"),
       ).resolves.toBeUndefined();
     });
 
     it("prevents action when consent denied even with different purpose consented", async () => {
       // Consent for RESEARCH, but action is for NATIONAL_REPORTING
-      await consent.recordConsent("patient:1", DataPurpose.RESEARCH, "GRANT");
+      await consent.recordConsent(person("1"), "RESEARCH", "GRANT");
 
       await expect(
-        consent.guardAction("patient:1", DataPurpose.NATIONAL_REPORTING, "user:reporter-1"),
+        consent.guardAction(person("1"), "NATIONAL_REPORTING", "user:reporter-1"),
       ).rejects.toThrow(ConsentError);
     });
   });
@@ -549,8 +529,8 @@ describe("ConsentService", () => {
 
       // WHEN Dr-Smith queries Patient-1 for purpose DIRECT_CARE
       const decision = await consent.checkConsent(
-        "patient:1",
-        DataPurpose.DIRECT_CARE,
+        person("1"),
+        "DIRECT_CARE",
         "user:dr-smith",
       );
 
@@ -563,9 +543,9 @@ describe("ConsentService", () => {
       // GIVEN a researcher queries Patient-1 for purpose RESEARCH
       // AND Patient-1 has not consented to RESEARCH
       const result = await consent.checkSingleObject(
-        { id: "patient:1", nhsNumber: "1111111111", name: "Alice", clinicalNotes: "notes" },
-        "patient:1",
-        DataPurpose.RESEARCH,
+        { id: "1", nhsNumber: "1111111111", name: "Alice", clinicalNotes: "notes" },
+        person("1"),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -576,21 +556,21 @@ describe("ConsentService", () => {
     it("Scenario 3: list query excludes non-consented, totalCount correct", async () => {
       // GIVEN a list query returns 50 patients
       const fiftyPatients = Array.from({ length: 50 }, (_, i) => ({
-        id: `patient:${i}`,
+        id: String(i),
         nhsNumber: `${i}`.padStart(10, "0"),
         name: `Patient ${i}`,
       }));
 
       // AND 5 of those patients have not consented to the stated purpose
       for (let i = 0; i < 45; i++) {
-        await consent.recordConsent(`patient:${i}`, DataPurpose.RESEARCH, "GRANT");
+        await consent.recordConsent(person(String(i)), "RESEARCH", "GRANT");
       }
 
       // WHEN the query executes
       const result = await consent.filterList(
         fiftyPatients,
-        (p) => p.id,
-        DataPurpose.RESEARCH,
+        (p) => person(p.id),
+        "RESEARCH",
         "user:researcher-1",
       );
 
@@ -601,7 +581,7 @@ describe("ConsentService", () => {
       expect(result.edges).toHaveLength(45);
       const ids = result.edges.map(p => p.id);
       for (let i = 45; i < 50; i++) {
-        expect(ids).not.toContain(`patient:${i}`);
+        expect(ids).not.toContain(String(i));
       }
     });
   });
@@ -613,32 +593,32 @@ describe("ConsentService", () => {
   describe("MemoryConsentStore", () => {
     it("stores and retrieves records", async () => {
       await store.put({
-        subjectId: "patient:1",
-        purpose: DataPurpose.RESEARCH,
+        subjectId: "1",
+        purpose: "RESEARCH",
         decision: "GRANT",
         grantedAt: new Date().toISOString(),
         evidence: "form-123",
       });
 
-      const records = await store.getBySubject("patient:1");
+      const records = await store.getBySubject("1");
       expect(records).toHaveLength(1);
       expect(records[0]!.evidence).toBe("form-123");
     });
 
     it("tracks opt-out status", async () => {
-      expect(await store.hasOptOut("patient:1")).toBe(false);
+      expect(await store.hasOptOut("1")).toBe(false);
 
-      await store.setOptOut("patient:1", true);
-      expect(await store.hasOptOut("patient:1")).toBe(true);
+      await store.setOptOut("1", true);
+      expect(await store.hasOptOut("1")).toBe(true);
 
-      await store.setOptOut("patient:1", false);
-      expect(await store.hasOptOut("patient:1")).toBe(false);
+      await store.setOptOut("1", false);
+      expect(await store.hasOptOut("1")).toBe(false);
     });
 
     it("deep clones records to prevent external mutation", async () => {
       const record = {
-        subjectId: "patient:1",
-        purpose: DataPurpose.RESEARCH as DataPurpose,
+        subjectId: "1",
+        purpose: "RESEARCH",
         decision: "GRANT" as const,
         grantedAt: new Date().toISOString(),
       };
@@ -649,17 +629,17 @@ describe("ConsentService", () => {
       record.subjectId = "tampered";
 
       // Stored record should be unaffected
-      const stored = await store.getBySubject("patient:1");
+      const stored = await store.getBySubject("1");
       expect(stored).toHaveLength(1);
-      expect(stored[0]!.subjectId).toBe("patient:1");
+      expect(stored[0]!.subjectId).toBe("1");
     });
 
     it("reports size correctly", async () => {
       expect(store.size).toBe(0);
 
       await store.put({
-        subjectId: "patient:1",
-        purpose: DataPurpose.RESEARCH,
+        subjectId: "1",
+        purpose: "RESEARCH",
         decision: "GRANT",
         grantedAt: new Date().toISOString(),
       });

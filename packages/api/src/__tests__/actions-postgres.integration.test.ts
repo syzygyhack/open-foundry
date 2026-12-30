@@ -42,9 +42,7 @@ async function environment(packNames: string[], maxPoolSize: number) {
   const storage = new PostgresStorageProvider({ ...parsePostgresUrl(PG_TEST_URL!), maxPoolSize, dataSchema });
   await storage.pool.query(`CREATE SCHEMA "${dataSchema}"`);
   await storage.applySchema(ctx, toOntologySchema(packs.schema));
-  const consent = new ConsentService(new PostgresConsentStore(storage.pool), {} as AuthorizationService, {
-    directCareExemptionEnabled: false,
-  });
+  const consent = new ConsentService(new PostgresConsentStore(storage.pool), {} as AuthorizationService);
   const audit = new AuditWriter(new PostgresAuditStore(storage.pool));
   const ran = new Set<string>();
   let failConsentAfterWrite = false;
@@ -234,11 +232,11 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
 
     it('commits a consent record with the action, and rolls it back with it', async () => {
       const kept = await registered('1000000002');
-      expect(await nhs.consent.getConsentRecord(kept, ctx.tenantId)).toMatchObject([{ decision: 'GRANT', evidence: 'Recorded at registration' }]);
+      expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: kept }, ctx.tenantId)).toMatchObject([{ decision: 'GRANT', evidence: 'Recorded at registration' }]);
 
       // What nobody asked is not recorded, and a refusal is one.
-      expect(await nhs.consent.getConsentRecord(await registered('1000000004', null), ctx.tenantId)).toEqual([]);
-      expect(await nhs.consent.getConsentRecord(await registered('1000000005', false), ctx.tenantId)).toMatchObject([{ decision: 'DENY' }]);
+      expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: await registered('1000000004', null) }, ctx.tenantId)).toEqual([]);
+      expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: await registered('1000000005', false) }, ctx.tenantId)).toMatchObject([{ decision: 'DENY' }]);
 
       const count = async () => Number((await nhs.storage.pool.query(
         `SELECT count(*) AS n FROM "consent"."consent_records" WHERE "tenant_id" = $1`, [ctx.tenantId],

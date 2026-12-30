@@ -11,8 +11,8 @@ and is opt-in at every level —
   capability** (`capabilities: [fhir, cdm]` in `pack.yaml`). A deployment without
   such a pack returns 404 on those routes and omits the `cdm*` GraphQL fields.
 - **Governance roles default to generic** (`admin`), not clinical roles.
-- **The consent purpose vocabulary is deployment policy** (`CONSENT_PURPOSES`);
-  the NHS preset is a default, not a requirement.
+- **Whose consent counts, and for what, is said by each pack** (`dataSubjects` in
+  `pack.yaml`); only this one names patients and `DIRECT_CARE`.
 - **The direct-care consent exemption is off by default**.
 
 ## Documents

@@ -398,6 +398,7 @@ function generateSharedTypes(): string {
     '',
     'input ConsentInput {',
     '  subject: ID!',
+    '  subjectType: String',
     '  purpose: String',
     '  decision: String',
     '  evidence: String',

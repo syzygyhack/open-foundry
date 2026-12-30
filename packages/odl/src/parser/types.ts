@@ -103,11 +103,15 @@ export interface ObjectTypeDirective {
   plural?: string;
 }
 
+/** Whether the object at one end of a link is a record about the person at the other, and whether there has to be one. */
+export type AboutSubject = 'NONE' | 'OPTIONAL' | 'REQUIRED';
+
 export interface LinkTypeDirective {
   kind: 'linkType';
   from: string;
   to: string;
   cardinality: Cardinality;
+  aboutSubject?: AboutSubject;
 }
 
 export interface ActionTypeDirective {

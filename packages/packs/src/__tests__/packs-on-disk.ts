@@ -37,6 +37,7 @@ fieldPermissions:
   - permissions/fields.yaml
 seeds:
   - seeds/books.yaml
+dataSubjects: {}
 `,
   'schema/library.odl': `enum BookStatus {
   IN
@@ -121,6 +122,7 @@ schema:
   - schema/branches.odl
 permissions:
   - permissions/branches.fga
+dataSubjects: {}
 `,
   'schema/branches.odl': `type Branch @objectType {
   id: ID! @primary

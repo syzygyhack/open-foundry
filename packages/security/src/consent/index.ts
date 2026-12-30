@@ -3,6 +3,7 @@
  */
 
 export type {
+  ConsentExemption,
   ConsentManagerConfig,
   ConsentFilterResult,
   SingleObjectConsentResult,

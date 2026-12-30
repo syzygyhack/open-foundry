@@ -67,6 +67,7 @@ export type {
   DefaultDirective,
   SearchableDirective,
   ObjectTypeDirective,
+  AboutSubject,
   LinkTypeDirective,
   ActionTypeDirective,
   TypeConstraintDirective,

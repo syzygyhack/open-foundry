@@ -6,9 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { ConsentService, MemoryConsentStore } from '@openfoundry/security';
 import type { AuthorizationService } from '@openfoundry/security';
-import { DataPurpose } from '@openfoundry/spi';
 import type { FilterExpression, OntologyObject } from '@openfoundry/spi';
-import { assertConsentConfig } from '../consent/router.js';
+import { consentGateFor } from '../consent/subjects.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
@@ -64,10 +63,8 @@ describe('which records consent applies to', () => {
       data: Object.fromEntries(Object.entries(o).filter(([k]) => !hidden.includes(k))),
       _redactedFields: hidden.filter((k) => k in o),
     });
-    const consent = new ConsentService(new MemoryConsentStore(), authz as unknown as AuthorizationService, {
-      directCareExemptionEnabled: false,
-    });
-    await consent.recordConsent('yes', DataPurpose.DIRECT_CARE, 'GRANT', undefined, 't1');
+    const consent = new ConsentService(new MemoryConsentStore(), authz as unknown as AuthorizationService);
+    await consent.recordConsent({ type: 'Patient', id: 'yes' }, 'DIRECT_CARE', 'GRANT', undefined, 't1');
     const page = (type: string, _f: FilterExpression, p: { limit: number; offset: number }) => ({
       items: STORED[type]!.slice(p.offset, p.offset + p.limit),
       totalCount: STORED[type]!.length,
@@ -85,6 +82,7 @@ describe('which records consent applies to', () => {
       linkManager: {}, actionExecutor: {}, authorizationService: authz, authenticator: {},
       manifestRegistry: { get: () => undefined },
       consentService: consent,
+      dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
       storage: {},
     } as unknown as ApiDependencies;
     ctx = { requestContext: { tenantId: 't1', actorId: 'u1', traceId: 't' }, user, deps };
@@ -139,10 +137,29 @@ describe('which records consent applies to', () => {
     expect(ids(await query('incidents', { first: 10 }))).toEqual(['i2']);
   });
 
-  it('refuses to start on a subject type no pack declares', () => {
-    const base = { defaultPurpose: 'DIRECT_CARE', exemptionEnabled: false, objectTypes: ['Patient', 'Ward'] };
-    expect(() => assertConsentConfig({ ...base, consentSubjectTypes: ['Pateint'] })).toThrow(/Pateint/);
-    expect(() => assertConsentConfig({ ...base, consentSubjectTypes: ['Patient'] })).not.toThrow();
-    expect(() => assertConsentConfig({ ...base })).not.toThrow();
+  it('asks for the purpose of each type, and of nobody whom no pack names', async () => {
+    await deps.consentService!.recordConsent({ type: 'Patient', id: 'no' }, 'RESEARCH', 'GRANT', undefined, 't1');
+    deps.dataSubjects = new Map([['Patient', { purpose: 'RESEARCH' }]]);
+    expect(ids(await query('patients', { first: 10 }))).toEqual(['no']);
+    expect(ids(await query('dischargeRecords', { first: 10 }))).toEqual(['d2']);
+    deps.dataSubjects = new Map([['Ward', { purpose: 'DIRECT_CARE' }]]);
+    expect(ids(await query('patients', { first: 10 }))).toEqual(['yes', 'no']);
+    expect(ids(await query('wards', { first: 10 }))).toEqual([]);
+  });
+
+  it('does not take the decision of one type for that of another with the same ID', async () => {
+    const asked: string[] = [];
+    deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }], ['Ward', { purpose: 'KYC' }]]);
+    deps.consentService = {
+      checkConsentBatch: async (people: { type: string; id: string }[], purpose: string) => people.map(({ type, id }) => {
+        asked.push(`${type}:${id} ${purpose}`);
+        return { allowed: type === 'Patient' };
+      }),
+    } as unknown as ApiDependencies['consentService'];
+    const wardAsPatient = object('Ward', 'yes', { name: 'W' });
+    const filter = (type: string) => consentGateFor(parsed.objectTypes.find((t) => t.name === type)!, deps)!.filter;
+    expect(await filter('Ward')([wardAsPatient], 'u1', 't1')).toEqual([]);
+    expect(await filter('Patient')(STORED['Patient']!, 'u1', 't1')).toHaveLength(2);
+    expect(asked).toEqual(['Ward:yes KYC', 'Patient:yes DIRECT_CARE', 'Patient:no DIRECT_CARE']);
   });
 });

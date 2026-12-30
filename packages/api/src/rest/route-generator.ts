@@ -20,7 +20,7 @@ import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, Ag
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
-import { DEFAULT_CONSENT_PURPOSE, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../graphql/types.js';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../graphql/types.js';
 import type { RestRequest, RestResponse, RestRoute } from './types.js';
 import { createRestErrorResponse, wrapErrorToRest } from './errors.js';
 import {
@@ -912,10 +912,9 @@ function generateActionRoute(
         };
 
         // Every data subject the action's parameters name or refer to must
-        // consent, under the deployment's default purpose.
+        // consent, for the purpose of their type.
         const actionCtx: ActionContext = {
           requestContext,
-          consentPurpose: DEFAULT_CONSENT_PURPOSE,
           consentSubjects: (params) => actionConsentSubjects(action, params, requestContext, deps),
         };
 

@@ -77,11 +77,12 @@ export type {
 export type { FieldProvenance, ProvenanceSource } from './provenance.js';
 
 // Consent (Section 7.3)
-export { DataPurpose, STANDARD_DATA_PURPOSES } from './consent.js';
 export type {
   ConsentDecision,
   ConsentManager,
   ConsentRecord,
+  ConsentSubject,
+  DataPurpose,
   FieldRestriction,
   RevocationResult,
 } from './consent.js';

@@ -42,6 +42,8 @@ const schema: ParsedSchema = {
 function mockDeps(): ApiDependencies {
   return {
     schema: schema,
+    dataSubjects: new Map(),
+    consentPurposes: [],
     authenticator: {} as ApiDependencies['authenticator'],
     storage: {} as ApiDependencies['storage'],
     objectManager: {

@@ -1,4 +1,4 @@
-import type { ObjectManager, LinkManager, ObjectSetManager } from '@openfoundry/engine';
+import type { DataSubjects, ObjectManager, LinkManager, ObjectSetManager } from '@openfoundry/engine';
 import type { ActionExecutor, ActionManifest } from '@openfoundry/actions';
 import type {
   AuthorizationService,
@@ -8,7 +8,6 @@ import type {
 } from '@openfoundry/security';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type { RequestContext, StorageProvider } from '@openfoundry/spi';
-import { DataPurpose } from '@openfoundry/spi';
 
 /**
  * Registry that resolves action names to parsed YAML manifests.
@@ -50,20 +49,10 @@ export interface ApiDependencies {
    * (env CONSENT_RECORDER_ROLES). Absent → generic default (`admin`).
    */
   consentRecorderRoles?: readonly string[];
-  /**
-   * Allowed consent-purpose vocabulary for this deployment (env CONSENT_PURPOSES).
-   * `DataPurpose` is an open string type; this is the set accepted when recording
-   * consent. Absent → the standard NHS/UK-IG preset (back-compat). A non-NHS
-   * deployment sets its own (e.g. `KYC,AML_MONITORING`).
-   */
-  consentPurposes?: readonly string[];
-  /**
-   * Object types that are data subjects (env CONSENT_SUBJECT_TYPES): consent is
-   * checked when one is read, when a record that refers to one is read, and when
-   * one is an action's `@param`. Absent → `['Patient']` (back-compat).
-   * A non-NHS deployment sets its own subject type(s), e.g. `Customer`.
-   */
-  consentSubjectTypes?: readonly string[];
+  /** The types of people whose consent counts, as the packs say, and what reads of them and actions on them are for. */
+  dataSubjects: DataSubjects;
+  /** What consent can be recorded for, as the packs say. */
+  consentPurposes: readonly string[];
   /**
    * Whether the FDP/CDM projection surface (REST `/api/v1/cdm/*` + the GraphQL
    * cdm* queries) is enabled — true only when a loaded pack declares the `cdm`
@@ -125,41 +114,6 @@ export interface PageInfo {
   startCursor: string | null;
   endCursor: string | null;
 }
-
-/**
- * Consent purpose used for data access checks.
- */
-export type ConsentPurpose = DataPurpose;
-
-/**
- * Resolve the default consent purpose from an env value. `DataPurpose` is an
- * open string type, so ANY non-empty purpose is accepted (the consent vocabulary
- * is deployment-defined via CONSENT_PURPOSES, validated separately at boot).
- * Unset/blank → `DIRECT_CARE` (the NHS-preset back-compat default).
- */
-export function resolveDefaultConsentPurpose(value: string | undefined): DataPurpose {
-  return value && value.trim() !== '' ? value.trim() : DataPurpose.DIRECT_CARE;
-}
-
-/**
- * Default consent purpose applied to read/list access checks (REST + GraphQL)
- * and as the fallback when recording consent without an explicit purpose.
- *
- * Deployment policy: a non-NHS deployment sets `DEFAULT_CONSENT_PURPOSE` to a
- * purpose in its own vocabulary (e.g. `KYC`); the built-in default `DIRECT_CARE`
- * is the NHS-preset back-compat value. Resolved once at module load.
- */
-export const DEFAULT_CONSENT_PURPOSE: DataPurpose =
-  resolveDefaultConsentPurpose(process.env['DEFAULT_CONSENT_PURPOSE']);
-
-/**
- * Object types that are data subjects. Consent is checked when one is read
- * (see consent/subjects.ts), and before an action that has one as a `@param`
- * runs. Default
- * `Patient` (the NHS subject); a deployment overrides via `deps.consentSubjectTypes`
- * (env CONSENT_SUBJECT_TYPES), e.g. `Customer` for an AML deployment.
- */
-export const DEFAULT_CONSENT_SUBJECT_TYPES: readonly string[] = ['Patient'];
 
 /**
  * Default page size when first/last not specified.

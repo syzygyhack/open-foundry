@@ -290,19 +290,19 @@ enum DischargeDestination {
 ### 4.2 LinkTypes (6)
 
 ```graphql
-type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE) {
+type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE, aboutSubject: NONE) {
   id: ID! @primary
   admissionDate: DateTime!
   expectedDischarge: DateTime
   reason: String
 }
 
-type OccupiesBed @linkType(from: "Patient", to: "Bed", cardinality: ONE_TO_ONE) {
+type OccupiesBed @linkType(from: "Patient", to: "Bed", cardinality: ONE_TO_ONE, aboutSubject: NONE) {
   id: ID! @primary
   assignedAt: DateTime!
 }
 
-type UnderCareOf @linkType(from: "Patient", to: "Consultant", cardinality: MANY_TO_ONE) {
+type UnderCareOf @linkType(from: "Patient", to: "Consultant", cardinality: MANY_TO_ONE, aboutSubject: NONE) {
   id: ID! @primary
   assignedDate: DateTime!
   role: CareRole!
@@ -318,7 +318,7 @@ type BedInWard @linkType(from: "Bed", to: "Ward", cardinality: MANY_TO_ONE) {
   id: ID! @primary
 }
 
-type DischargedPatient @linkType(from: "DischargeRecord", to: "Patient", cardinality: MANY_TO_ONE) {
+type DischargedPatient @linkType(from: "DischargeRecord", to: "Patient", cardinality: MANY_TO_ONE, aboutSubject: OPTIONAL) {
   id: ID! @primary
 }
 

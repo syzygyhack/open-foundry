@@ -10,7 +10,7 @@ import type { CompiledPacks } from '@openfoundry/packs';
 import { AuthorizationService } from '@openfoundry/security';
 import type { OpenFgaClientInterface } from '@openfoundry/security';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { createSecurityLayer, linkTupleMapOf } from '../config.js';
+import { consentExemptionsOf, createSecurityLayer, linkTupleMapOf } from '../config.js';
 import { toOntologySchema } from '../storage-schema.js';
 
 const ROOT = resolve(import.meta.dirname, '../../../..');
@@ -173,5 +173,17 @@ describe('the relations between objects of the shipped packs', () => {
     const link = (objectIs: 'from' | 'to') => ({ kind: 'link', link: 'AdmittedTo', objectIs }) as const;
     expect(linkTupleMapOf(shipped.schema, { 'patient.admitted_to': link('from'), 'bed.of': { kind: 'reference', field: 'x' }, 'ward.holds': link('to') }).get('AdmittedTo'))
       .toEqual([expect.objectContaining({ relation: 'admitted_to', objectIs: 'from' }), expect.objectContaining({ relation: 'holds', objectIs: 'to' })]);
+  });
+});
+
+describe('the exemption from recorded consent', () => {
+  it('is that of the shipped packs', () => {
+    expect([...consentExemptionsOf(shipped.dataSubjects)]).toEqual([['Patient', { purpose: 'DIRECT_CARE', permission: 'viewer', resource: 'patient' }]]);
+    expect(consentExemptionsOf(new Map([['Client', { purpose: 'KYC' }]])).size).toBe(0);
+  });
+
+  it('can be that of one type only, since one setting turns it on', () => {
+    const both = new Map([['Patient', { purpose: 'DIRECT_CARE', exemption: 'viewer' }], ['Client', { purpose: 'KYC', exemption: 'manager' }]]);
+    expect(() => consentExemptionsOf(both)).toThrow(/CONSENT_DIRECT_CARE_EXEMPTION.*Patient, Client/);
   });
 });

@@ -28,6 +28,7 @@ import { readYaml } from './read.js';
 import type { Content, Kind } from './read.js';
 import { relationsOf } from './relations.js';
 import { checkRule } from './rule-types.js';
+import { checkLinkType, checkSubjectPermissions } from './subjects.js';
 import type { ActionAccess, CompiledPack, CompiledPacks, FieldPermissions, PackYaml, RelationSource, SeedLink, SeedObject } from './types.js';
 import { checkManifest, settingsOf } from './values.js';
 
@@ -66,7 +67,7 @@ interface Owned extends Definition {
 export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
   const packs = stage((problems) => sources.map((source) => readPack(source, problems)));
 
-  const { owners, manifests, schema, access, relations } = stage((problems) => {
+  const { owners, manifests, schema, access, relations, consent } = stage((problems) => {
     checkIdentity(packs, problems);
     const defined = collectDefinitions(packs, problems);
     checkNames([...defined.values()], problems);
@@ -74,9 +75,10 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     const merged = mergeSchemas(packs);
     const parsed = readManifests(packs, defined, problems);
     const access = checkAccess(packs, defined, merged, problems);
+    checkSubjects(packs, defined, merged, problems);
     checkFieldPermissions(packs, defined, merged, problems);
     checkSeeds(packs, defined, merged, problems);
-    return { owners: defined, manifests: parsed, schema: merged, ...access };
+    return { owners: defined, manifests: parsed, schema: merged, ...access, consent: consentOf(packs) };
   });
 
   const rules = stage((problems) => {
@@ -85,8 +87,11 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
       report(problems, owner?.file ?? 'packs', owner?.fields.get(fieldName ?? '') ?? owner?.line, message);
     }
     if (problems.length > 0) return [];
-    for (const { file, content: { value: { action }, lineOf } } of packs.flatMap((pack) => pack.actions)) {
-      for (const { at, message } of checkManifest(schema, manifests.get(action)!, fieldPermissionsOf(packs))) report(problems, file, lineOf(at), message);
+    for (const pack of packs) {
+      const known = { permissions: fieldPermissionsOf(packs), consent: consentOf(packs.filter((other) => canUse(pack, other))) };
+      for (const { file, content: { value: { action }, lineOf } } of pack.actions) {
+        for (const { at, message } of checkManifest(schema, manifests.get(action)!, known)) report(problems, file, lineOf(at), message);
+      }
     }
     checkSettings(packs, manifests, problems);
     return checkRules(packs, owners, manifests, schema, problems);
@@ -100,6 +105,7 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     manifests,
     access,
     relations,
+    ...consent,
     rules,
     permissionRules: `${joinRules(packs).map((l) => l.text).join('\n')}\n`,
     fieldPermissions: fieldPermissionsOf(packs),
@@ -354,6 +360,34 @@ function readAccessRules(packs: readonly Pack[], types: ReadonlyMap<string, Owne
   }
 }
 
+/** Whose consent counts in these packs, and for what it can be recorded. */
+function consentOf(packs: readonly Pack[]): Pick<CompiledPacks, 'dataSubjects' | 'consentPurposes'> {
+  const dataSubjects = new Map(packs.flatMap((pack) => Object.entries(pack.yaml.value.dataSubjects ?? {})));
+  const others = packs.flatMap((pack) => pack.yaml.value.consentPurposes ?? []);
+  return { dataSubjects, consentPurposes: [...new Set([...[...dataSubjects.values()].map((s) => s.purpose), ...others])] };
+}
+
+function checkSubjects(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, schema: ParsedSchema, problems: Problem[]): void {
+  const before = problems.length;
+  for (const pack of packs) {
+    const { yaml: { value, lineOf }, file } = pack;
+    for (const type of Object.keys(value.dataSubjects ?? {})) {
+      const owner = owners.get(type);
+      const line = lineOf(['dataSubjects', type]);
+      if (owner?.kind !== 'object type') report(problems, file, line, `There is no object type "${type}".`);
+      else if (owner.pack !== pack) report(problems, file, line, `"${type}" belongs to the pack "${owner.pack.yaml.value.name}", which says whether its consent counts.`);
+    }
+  }
+  if (problems.length > before) return;
+  const { dataSubjects } = consentOf(packs);
+  for (const type of schema.linkTypes) {
+    const owner = owners.get(type.name)!;
+    for (const { field, message } of checkLinkType(schema, type, dataSubjects)) {
+      report(problems, owner.file, field === undefined ? owner.line : owner.fields.get(field), message);
+    }
+  }
+}
+
 interface Access {
   access: Map<string, ActionAccess>;
   relations: Record<string, RelationSource>;
@@ -369,6 +403,12 @@ function checkAccess(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>,
   for (const { action, param, message } of found) {
     const owner = owners.get(action)!;
     report(problems, owner.file, param === undefined ? owner.line : owner.fields.get(param), message);
+  }
+  for (const { yaml: { value, lineOf }, file } of packs) {
+    for (const [type, subject] of Object.entries(value.dataSubjects ?? {})) {
+      if (owners.get(type)?.kind !== 'object type') continue;
+      for (const { key, message } of checkSubjectPermissions(type, subject, rules)) report(problems, file, lineOf(['dataSubjects', type, key]), message);
+    }
   }
   const { relations, problems: unclear } = relationsOf(schema, rules);
   const joined = joinRules(packs);

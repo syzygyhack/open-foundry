@@ -21,7 +21,6 @@ import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import { PubSub } from 'graphql-subscriptions';
 import type { ApiDependencies, ResolverContext, PaginationArgs } from './types.js';
-import { DEFAULT_CONSENT_PURPOSE } from './types.js';
 import { resolvePagination, buildConnection, decodeCursor } from './pagination.js';
 import { paginateWithConsent } from '../consent-pagination.js';
 import {
@@ -959,10 +958,9 @@ function generateMutationResolver(
       };
 
       // Every data subject the action's parameters name or refer to must
-      // consent, under the deployment's default purpose.
+      // consent, for the purpose of their type.
       const actionCtx: ActionContext = {
         requestContext,
-        consentPurpose: DEFAULT_CONSENT_PURPOSE,
         consentSubjects: (params) => actionConsentSubjects(action, params, requestContext, deps),
       };
 

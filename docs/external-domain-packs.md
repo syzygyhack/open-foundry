@@ -59,6 +59,11 @@ capabilities:
   - cdm
   - fhir
 
+# The types that are people whose consent counts, {} for nobody.
+dataSubjects:
+  Client:
+    purpose: KYC
+
 schema:
   - schema/types.odl
   - schema/links.odl
@@ -89,6 +94,8 @@ fieldPermissions:
 | `description` | No | Human-readable summary |
 | `dependencies` | No | Map of `namespace: ">=X.Y.Z"` constraints |
 | `capabilities` | No | Capability-gated facades this pack opts into (`cdm`, `fhir`). Omit unless the pack provides NHS/CDM-shaped data. |
+| `dataSubjects` | With `schema` | The object types that are people whose consent counts, or `{}`. See [Whose Consent Counts](#whose-consent-counts) |
+| `consentPurposes` | No | What else consent can be recorded for |
 | `schema` | No | ODL files to compile |
 | `actions` | No | Action manifest YAML files |
 | `connectors` | No | Connector configuration YAML files |
@@ -363,6 +370,44 @@ Use `actor.hasRole(...)` in a precondition only where a role depends on the fact
 time. If an action takes a report and its case, a caller could give the case of another
 report. Add a precondition: `sar.caseRef == investigationCase.id`.
 
+### Whose Consent Counts
+
+A pack with a schema says which of its types are people whose consent counts:
+
+```yaml
+dataSubjects:
+  Client:
+    purpose: KYC           # what reads of a client, and actions on one, are for
+    exemption: manager     # optional: who has this permission needs no recorded decision
+consentPurposes:           # optional: what else consent can be recorded for
+  - MARKETING
+```
+
+Without a recorded `GRANT` for that purpose, nobody sees a client, or a record that
+refers to one in a field (`client: Client!`), and no action on them runs. `{}` means that
+nobody is asked. Each type is named by the pack that defines it.
+
+The `exemption` is a permission of the type. It is in force only if the deployment sets
+`CONSENT_DIRECT_CARE_EXEMPTION=true`, and then only one type of all packs can have one.
+
+The purpose is the text under which consent is recorded. If you have records already, keep
+it exactly as it was.
+
+A link type with such a person at one end has to say whether the object at the other end
+is a record about them:
+
+```graphql
+type NoteAbout @linkType(from: "Note", to: "Client", cardinality: MANY_TO_ONE, aboutSubject: REQUIRED) {
+  id: ID! @primary
+}
+```
+
+`REQUIRED` and `OPTIONAL` mean that it is, with or without a link always being there.
+`NONE` means that it is not: a ward is no record about its patients. **Not built yet:** so
+far only a field that refers to a person makes a record one about them, not a link.
+
+The fields of a link cannot refer to objects. Use another link.
+
 ## Configuration
 
 ### Environment Variables
@@ -374,17 +419,11 @@ report. Add a precondition: `sar.caseRef == investigationCase.id`.
 | `DOMAIN_PACKS_HOST_DIR` | Docker Compose only — host path mounted at `/external-packs` in the container. | `../../my-pack` |
 | `SEED_TENANT` | Tenant that `seeds:` bootstrap data is written under. Default `system`, which is isolated from request tenants — seeds are stored but **not** readable by API queries in another tenant. Set to your request tenant to make seeded reference data visible. | `default` |
 
-**Governance is deployment policy, not NHS-fixed.** A non-NHS deployment sets its
-own consent vocabulary and grant roles rather than inheriting the NHS defaults:
-`CONSENT_PURPOSES` (open `DataPurpose` vocabulary; default = NHS preset),
-`DEFAULT_CONSENT_PURPOSE` (must be within `CONSENT_PURPOSES` when that is set —
-the gateway fails fast otherwise), `CONSENT_SUBJECT_TYPES` (the data
-subjects, whose consent covers their own object and any record with a field
-referring to them; default `Patient`; each must be a declared object type; a
-single type when the exemption is enabled), `CONSENT_DIRECT_CARE_EXEMPTION` (default off),
-`CONSENT_EXEMPTION_PURPOSE`, `RELATIONSHIP_GRANTER_ROLES` /
-`CONSENT_RECORDER_ROLES` (default `admin`). See `deploy/.env.example` and
-`deploy/README.md`.
+**Governance is deployment policy, not NHS-fixed.** A deployment decides who may grant
+relationships and record consent (`RELATIONSHIP_GRANTER_ROLES`,
+`CONSENT_RECORDER_ROLES`, default `admin`), and whether the exemptions that packs name are
+in force (`CONSENT_DIRECT_CARE_EXEMPTION`, default off). Whose consent counts, and for
+what, is said by the packs. See `deploy/.env.example` and `deploy/README.md`.
 
 ### Docker Compose
 
