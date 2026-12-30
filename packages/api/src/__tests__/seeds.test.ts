@@ -23,6 +23,7 @@ type Patient @objectType {
 type Book @objectType {
   id: ID! @primary
   title: String!
+  owner: Patient
   source: String @readonly
   copies: Int! @default(value: 1)
 }
@@ -60,7 +61,7 @@ describe('seeds', () => {
     (await storage.queryObjects(ctx, type, { field: 'name', operator: 'eq', value: name })).items[0]?._id;
 
   it('fill in defaults, and may write what no action may', async () => {
-    const book = { packName: 'test', objects: [{ type: 'Book', fields: { title: 'Dune', source: 'import' } }], links: [] };
+    const book = { packName: 'test', objects: [{ type: 'Book', ref: 'dune', fields: { title: 'Dune', source: 'import' } }], links: [] };
     expect(await start([book])).toMatchObject({ objects: 1 });
     expect((await storage.queryObjects(ctx, 'Book', { field: 'title', operator: 'eq', value: 'Dune' })).items).toMatchObject([{ title: 'Dune', source: 'import', copies: 1 }]);
     expect(await start([book])).toMatchObject({ objects: 0, skippedObjects: 1 });
@@ -101,11 +102,26 @@ describe('seeds', () => {
     expect(await start(links)).toMatchObject({ links: 0, existing: [link] });
   });
 
-  it('gives none for a ward that has been deleted, though the link was not', async () => {
+  it('takes a link to a ward that has been deleted as gone, though the link was not', async () => {
     const { existing: [link] } = await start(seed([{ from: 'p', to: 'a' }]));
     await storage.deleteObject(ctx, 'Ward', link!.toId, 'soft');
-    const byId = [{ packName: 'test', objects: [], links: [{ type: 'AdmittedTo', from: link!.fromId, to: link!.toId, fields: {} }] }];
-    expect(await start(byId)).toMatchObject({ links: 0, existing: [], gone: [link] });
+    expect(await findLink(storage, ctx, link!)).toBe('removed');
+  });
+
+  it('puts the ID of an object where a field refers to it, at every start', async () => {
+    const people = [{ type: 'Patient', ref: 'x:p', fields: { name: 'P', number: '1' } }];
+    const book = [{ type: 'Book', ref: 'y:b', fields: { title: 'Dune', owner: 'x:p' } }];
+    const seeds = [{ packName: 'x', objects: people, links: [] }, { packName: 'y', objects: book, links: [] }];
+    expect(await start(seeds)).toMatchObject({ objects: 2 });
+    const { items } = await storage.queryObjects(ctx, 'Book', { field: 'title', operator: 'eq', value: 'Dune' });
+    expect(items).toMatchObject([{ owner: await idOf('Patient', 'P') }]);
+    expect(await start(seeds)).toMatchObject({ objects: 0, skippedObjects: 2 });
+  });
+
+  it('makes nothing that refers to an object that could not be made', async () => {
+    const objects = [{ type: 'Patient', ref: 'p', fields: { name: null } }, { type: 'Book', ref: 'b', fields: { title: 'Dune', owner: 'p' } }];
+    expect(await start([{ packName: 'x', objects, links: [] }])).toMatchObject({ objects: 0 });
+    expect(logger.warn).toHaveBeenLastCalledWith('Seed: failed to create Book (b): "p", which it refers to, was not created');
   });
 
   it('tells apart two people with one name, and finds each again by what is unique', async () => {
@@ -127,9 +143,8 @@ describe('seeds', () => {
   it('gives several gateways that start at once the same links, and none as gone', async () => {
     const seeds = seed([{ from: 'p', to: 'a' }]);
     seeds[0]!.objects[2]!.fields = { name: 'P', number: '1' } as never;
-    seeds[0]!.objects.splice(0, 2);
+    seeds[0]!.objects.splice(1, 1);
     const ward = await storage.createObject(ctx, 'Ward', { name: 'A', capacity: 4 });
-    seeds[0]!.links[0]!.to = ward._id;
     // The other gateway is always a step ahead: whatever this one makes is there already.
     let other: { fromId: string } | undefined;
     const createObject = storage.createObject.bind(storage);
@@ -139,7 +154,7 @@ describe('seeds', () => {
       other = { fromId: made._id };
       throw new Error('a value that must be unique is already in use');
     });
-    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 1, existing: [other], gone: [] });
+    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 2, existing: [other], gone: [] });
   });
 
   it('does not take a link that is made while it looks for one that was removed', async () => {
@@ -158,5 +173,6 @@ describe('seeds', () => {
   it('refuses an object that breaks a constraint, and with it the links to it', async () => {
     expect(await start(seed([{ from: 'p', to: 'a' }], 0))).toMatchObject({ objects: 2, links: 0, existing: [] });
     expect(await idOf('Ward', 'A')).toBeUndefined();
+    expect(logger.warn).toHaveBeenLastCalledWith('Seed: no link AdmittedTo from p to a, since a was not created');
   });
 });

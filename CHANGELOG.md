@@ -76,7 +76,7 @@ are called out under **Breaking changes**.
     field under `alwaysVisible`. `@sensitive` had no effect before.
 
   Also refused: keys, directives and arguments that are not known; a primary field
-  that is not `id: ID!`; a `@link` field whose type is not what the link leads to; YAML aliases; a
+  that is not `id: ID!`; a `@link` field whose type is not what the link leads to; YAML aliases and tags; a
   file that is missing, or not listed in `pack.yaml`; a type, action or pack defined
   twice; a dependency that is not loaded or too old; a pack named in `DOMAIN_PACKS`
   that is not there; and permissions, field permissions or seeds for types or fields
@@ -204,6 +204,11 @@ are called out under **Breaking changes**.
   permission gets `INVALID_PARAM`, where it was `CONSENT_DENIED`.
 - **The consent API refuses a request if no pack names anybody,** and needs `subjectType` if
   packs name several types.
+- **Every seeded object needs a `ref`,** and everything that refers to one names it. Links took IDs
+  too, and a `ref` was looked for in all packs. Now an object of another pack is
+  `library:dune`, and the pack has to be among the `dependencies`. Seeds of a pack are applied after
+  those that it depends on. Values are checked when the pack loads; a wrong one was only logged.
+  Two objects that refer to each other cannot be seeded.
 - **The fields of a link cannot refer to objects.** A person named there was seen by no
   consent check. Use another link.
 - **`ConsentManager` in the SPI takes the type of a person with the ID,** and

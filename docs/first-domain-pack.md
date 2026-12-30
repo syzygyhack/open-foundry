@@ -321,8 +321,8 @@ objects:
 links: []
 ```
 
-Seeds are idempotent, so restarting does not duplicate them. `ref` labels let
-links reference objects created in the same seed.
+Restarting does not make them again. Every object needs a `ref`, by which links and other
+objects name it. Keep it as it is once the pack is in use.
 
 > **The trap:** seeds are written under `SEED_TENANT`, which defaults to the
 > isolated `system` tenant. Reads are tenant-scoped, so with the default your

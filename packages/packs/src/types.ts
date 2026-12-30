@@ -79,19 +79,20 @@ export interface FieldPermissions {
 
 export interface SeedObject {
   type: string;
-  /** The name by which the links of the seeds refer to it. */
-  ref?: string;
+  /** What other seeds call it. In compiled packs with the name of the pack in front: `library:dune`. */
+  ref: string;
   fields: Record<string, unknown>;
 }
 
 export interface SeedLink {
   type: string;
-  /** A `ref`, or the ID of an object. */
+  /** The `ref` of an object, as that has it. */
   from: string;
   to: string;
   fields?: Record<string, unknown>;
 }
 
+/** One file. A field that refers to an object holds its `ref`. */
 export interface SeedManifest {
   packName: string;
   objects: SeedObject[];

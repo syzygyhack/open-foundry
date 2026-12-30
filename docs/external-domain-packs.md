@@ -101,7 +101,7 @@ fieldPermissions:
 | `connectors` | No | Connector configuration YAML files |
 | `permissions` | With object types | Permission rules in the OpenFGA language, for every object type of the pack |
 | `fieldPermissions` | No | YAML files that say who sees which fields |
-| `seeds` | No | Seed data YAML files applied at boot (idempotent bootstrap) |
+| `seeds` | No | YAML files with objects and links to create at the start |
 
 Paths start at the folder of the pack. **Nothing is ignored:** a key that is not in
 this table stops the pack from loading, and so does a pack file in `schema`,
@@ -249,7 +249,7 @@ Approach objects) before any action can run.
 # seeds/bootstrap.yaml
 objects:
   - type: Instance
-    ref: default-instance     # Local label for link references
+    ref: default-instance     # What the other seeds call it
     fields:
       name: "Default Instance"
       status: ACTIVE
@@ -262,7 +262,7 @@ objects:
 
 links:
   - type: EmploysApproach
-    from: default-instance     # Resolves via ref map
+    from: default-instance
     to: risk-based
 ```
 
@@ -270,22 +270,40 @@ links:
 
 | Field | Description |
 |-------|-------------|
-| `objects[].type` | Object type name (must exist in schema) |
-| `objects[].ref` | Local label for linking — maps to the generated `_id` at runtime |
-| `objects[].fields` | Field values (same as create mutation input) |
-| `links[].type` | Link type name |
-| `links[].from` | Source ref label or literal UUID |
-| `links[].to` | Target ref label or literal UUID |
+| `objects[].type` | Object type |
+| `objects[].ref` | Required: what the pack calls this object. At most 128 letters, digits, `.`, `_` and `-`, beginning with a letter or digit. Once in the pack |
+| `objects[].fields` | The values. A field that refers to an object takes its `ref` |
+| `links[].type` | Link type |
+| `links[].from`, `links[].to` | The `ref` of each end |
 | `links[].fields` | Optional link properties |
 
-**Idempotency:** On repeated boots, the loader checks for existing objects by `name`
-field. Objects that already exist are skipped and their IDs are resolved into the ref
-map so links still wire up correctly. Duplicate links (same from/to) are silently
-skipped.
+An object of another pack is `library:dune`, the name of the pack and the `ref` there. The
+pack has to be among the `dependencies`, and its seeds are applied first. The seeds of packs
+that depend on each other cannot refer to each other. For an object of the same pack, write
+the `ref` alone. An ID cannot
+stand for an object. Within a pack, an object has to come before those that refer to it, and links
+are made after the objects of their file.
 
-**Execution:** Seeds run through `ObjectManager` and `LinkManager` — full validation,
-event emission, and audit trail apply. The boot context uses `actorId: 'boot'` and
-`tenantId: $SEED_TENANT`, which defaults to `'system'`.
+**Never change a `ref`, and never use it for another object.** It is how a later version
+will know which object is meant.
+
+All of this is checked when the pack loads, together with the types of the values and
+required fields. Constraints are checked when the object is written: one that breaks a
+constraint is left out, with a warning in the log.
+
+**At every start** the gateway looks for each object that an earlier start made: by its
+`@unique` fields, or if the type has none, by `name` or `title`. What is there is left as it is.
+A link that was removed since is not made again.
+
+**Not built yet:** an object cannot be found again by its `ref`. Until it can:
+
+- One without a value in a `@unique` field, and without `name` or `title`, is made again at every
+  start. So is one whose only `@unique` value refers to such an object.
+- Two objects of a type with the same `name` or `title`, and no value in a `@unique` field, are taken
+  for one.
+
+**No action is involved,** so nobody's permission or consent is asked, and there is no audit
+record. The tenant is `$SEED_TENANT`, by default `system`.
 
 > **Seeds are invisible to API reads unless `SEED_TENANT` matches your request
 > tenant.** `system` is deliberately isolated from ordinary request tenants, so
@@ -547,7 +565,7 @@ When the api-gateway starts:
 
 3. **Compilation** — Every file of the packs is read and checked: their structure, their references to each other, and every rule. If anything is wrong, the gateway lists all of it and exits before it has written anything.
 
-4. **Storage** — The schema is converted to an `OntologySchema` and applied. Seeds are then created idempotently.
+4. **Storage** — The schema is converted to an `OntologySchema` and applied. Seeds that are not there yet are then created.
 
 5. **Connectors** — Connector files are checked against the registered plugins.
 

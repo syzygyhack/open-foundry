@@ -284,7 +284,7 @@ describe('ObjectManager', () => {
 
     it('takes as JSON what is stored as it was given, and nothing else', async () => {
       const create = (extra: unknown) => manager.create('Patient', { nhsNumber: `${Math.random()}`, name: 'Jane Doe', status: 'ACTIVE', extra }, ctx);
-      for (const extra of [[], ['a'], { a: 1 }, 0, false, null]) expect((await create(extra))['extra']).toEqual(extra);
+      for (const extra of [[], ['a'], { a: 1 }, { toPostgres: false }, 0, false, null]) expect((await create(extra))['extra']).toEqual(extra);
       for (const extra of ['5', 'text', new Date(), Object.assign(Object.create({ toPostgres: () => '' }), { days: 1 }), NaN, Infinity]) {
         await expect(create(extra)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
       }

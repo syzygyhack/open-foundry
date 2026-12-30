@@ -58,7 +58,7 @@ const SCALAR_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   GeoPoint: (v) => typeof v === 'object' && v !== null,
   // PostgreSQL reads a text as JSON, so "5" would be stored as the number and "a" not at
   // all. Dates and intervals, copied from other fields, and NaN are no JSON either.
-  JSON: (v) => typeof v === 'object' && v !== null ? !(v instanceof Date) && !('toPostgres' in v) : typeof v === 'boolean' || Number.isFinite(v),
+  JSON: (v) => typeof v === 'object' && v !== null ? !(v instanceof Date) && typeof (v as { toPostgres?: unknown }).toPostgres !== 'function' : typeof v === 'boolean' || Number.isFinite(v),
   URI: (v) => typeof v === 'string',
 };
 
@@ -209,7 +209,7 @@ export function validateParameterValues(
     const matches = (v: unknown): boolean => {
       if (enumValues) return typeof v === 'string' && enumValues.includes(v);
       if (isObject) return typeof v === 'string';
-      return PARAMETER_TYPE_CHECKS[type.name]?.(v) ?? true;
+      return !Object.hasOwn(PARAMETER_TYPE_CHECKS, type.name) || PARAMETER_TYPE_CHECKS[type.name]!(v);
     };
     const valid = type.isList
       ? Array.isArray(value) && Array.from(value).every((v) => (v === null || v === undefined ? !type.listElementNonNull : matches(v)))

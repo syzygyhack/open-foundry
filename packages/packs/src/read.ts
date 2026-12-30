@@ -55,9 +55,16 @@ export function readYaml<T = unknown>(kind: Kind, file: string, text: string, pr
     report(issue.pos[0], issue.code === 'MULTIPLE_DOCS' ? 'A file holds one document; remove the "---".' : issue.message);
   }
 
+  /** A tag makes something else of a value, such as a date, and none is needed for what a pack can hold. */
+  const checkTag = ({ tag, range }: Node): void => {
+    if (tag) report(range?.[0], `The tag "${tag.replace('tag:yaml.org,2002:', '!!')}" is not allowed. Write the value without it, a text in quotes.`);
+  };
   visit(doc, {
+    Collection: (_key, node) => checkTag(node),
     Alias: (_key, node) => report(node.range?.[0], `The alias "*${node.source}" is not allowed; write the value out.`),
-    Scalar: (_key, { value, source, range }) => {
+    Scalar: (_key, node) => {
+      checkTag(node);
+      const { value, source, range } = node;
       if (typeof value === 'number' && !isKept(source ?? '')) report(range?.[0], `The number ${source} cannot be kept exactly. Write it as a decimal number with fewer digits, or as a text in quotes.`);
     },
     // It would become another text: the role 01 would be "1".

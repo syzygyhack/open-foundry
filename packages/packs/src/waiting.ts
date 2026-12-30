@@ -15,4 +15,5 @@ export const WAITING: Readonly<Record<string, string>> = {
   '@relation, on a field that holds an ID': 'it gives no access',
   'action: webhook.object': 'the receiver is not told which object the webhook is about',
   'pack: dataSubject.emergencyAccess': 'there is no emergency access',
+  'seeds: an object without a unique value, name or title': 'it is made again at every start',
 };

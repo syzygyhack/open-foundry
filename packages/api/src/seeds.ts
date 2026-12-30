@@ -60,7 +60,7 @@ export async function applySeeds(
   },
 ): Promise<SeedResult> {
   const result: SeedResult = { objects: 0, links: 0, skippedObjects: 0, existing: [], gone: [] };
-  // `ref` to the ID made for it, for all packs, which may refer to each other's objects.
+  // `ref` to the ID made for it. The compiler has put the name of the pack in front.
   const ids = new Map<string, string>();
 
   /**
@@ -79,30 +79,50 @@ export async function applySeeds(
     return undefined;
   };
 
+  /** The fields with IDs in place of refs. An object that is needed and was not made is an error. */
+  const withIds = (type: string, fields: Record<string, unknown>): Record<string, unknown> => {
+    const result = { ...fields };
+    for (const field of schema.objectTypes.find((o) => o.name === type)?.fields ?? []) {
+      const ref = fields[field.name];
+      if (typeof ref !== 'string' || !schema.objectTypes.some((o) => o.name === field.type.name)) continue;
+      const id = ids.get(ref);
+      if (id === undefined) throw new Error(`"${ref}", which it refers to, was not created`);
+      result[field.name] = id;
+    }
+    return result;
+  };
+
   for (const seed of seeds) {
-    for (const { type, ref, fields } of seed.objects) {
+    for (const { type, ref, fields: given } of seed.objects) {
+      let fields = given;
       const skip = async (): Promise<boolean> => {
         const earlier = await findObject(type, fields);
         if (!earlier) return false;
-        if (ref) ids.set(ref, earlier);
+        ids.set(ref, earlier);
         result.skippedObjects++;
         return true;
       };
       try {
+        fields = withIds(type, given);
         if (await skip()) continue;
         const { _id: id } = await objectManager.create(type, fields, ctx);
-        if (ref) ids.set(ref, id);
-        logger.info(`Seed: created ${type} '${id}' (ref: ${ref ?? 'none'}) from pack '${seed.packName}'`);
+        ids.set(ref, id);
+        logger.info(`Seed: created ${type} '${id}' (${ref})`);
         result.objects++;
       } catch (err) {
         // Another gateway that starts at the same time may have made it.
         if (await skip().catch(() => false)) continue;
-        logger.warn(`Seed: failed to create ${type} from pack '${seed.packName}': ${reasonOf(err)}`);
+        logger.warn(`Seed: failed to create ${type} (${ref}): ${reasonOf(err)}`);
       }
     }
 
     for (const { type, from, to, fields } of seed.links) {
-      const link = { type, fromId: ids.get(from) ?? from, toId: ids.get(to) ?? to };
+      const [fromId, toId] = [ids.get(from), ids.get(to)];
+      if (fromId === undefined || toId === undefined) {
+        logger.warn(`Seed: no link ${type} from ${from} to ${to}, since ${fromId === undefined ? from : to} was not created`);
+        continue;
+      }
+      const link = { type, fromId, toId };
       try {
         let state = await findLink(storage, ctx, link);
         if (state) {

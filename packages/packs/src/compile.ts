@@ -28,8 +28,9 @@ import { readYaml } from './read.js';
 import type { Content, Kind } from './read.js';
 import { relationsOf } from './relations.js';
 import { checkRule } from './rule-types.js';
+import { resolveSeeds } from './seeds.js';
 import { checkDespiteRefusal, checkLinkType, checkShowWithheld, checkSubjectPermissions } from './subjects.js';
-import type { ActionAccess, CompiledPack, CompiledPacks, FieldPermissions, PackYaml, RelationSource, SeedLink, SeedObject } from './types.js';
+import type { ActionAccess, CompiledPack, CompiledPacks, FieldPermissions, PackYaml, RelationSource, SeedLink, SeedManifest, SeedObject } from './types.js';
 import { checkManifest, settingsOf } from './values.js';
 
 interface SourceFile<T> {
@@ -67,7 +68,7 @@ interface Owned extends Definition {
 export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
   const packs = stage((problems) => sources.map((source) => readPack(source, problems)));
 
-  const { owners, manifests, schema, access, relations, permissions, consent } = stage((problems) => {
+  const { owners, manifests, schema, seeds, access, relations, permissions, consent } = stage((problems) => {
     checkIdentity(packs, problems);
     const defined = collectDefinitions(packs, problems);
     checkNames([...defined.values()], problems);
@@ -77,8 +78,8 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     const access = checkAccess(packs, defined, merged, problems);
     checkSubjects(packs, defined, merged, problems);
     checkFieldPermissions(packs, defined, merged, problems);
-    checkSeeds(packs, defined, merged, problems);
-    return { owners: defined, manifests: parsed, schema: merged, ...access, consent: consentOf(packs) };
+    const seeds = checkSeeds(packs, defined, merged, problems);
+    return { owners: defined, manifests: parsed, schema: merged, seeds, ...access, consent: consentOf(packs) };
   });
 
   const rules = stage((problems) => {
@@ -109,9 +110,7 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     rules,
     permissionRules: `${joinRules(packs).map((l) => l.text).join('\n')}\n`,
     fieldPermissions: fieldPermissionsOf(packs),
-    seeds: packs.flatMap((pack) => pack.seeds.map(({ content: { value: { objects = [], links = [] } } }) => (
-      { packName: pack.yaml.value.name, objects, links }
-    ))),
+    seeds,
     connectors: packs.flatMap((pack) => pack.connectors.map(({ content: { value } }) => (
       { packName: pack.yaml.value.name, connector: value.connector, config: value as Record<string, unknown> }
     ))),
@@ -499,9 +498,8 @@ function sensitiveFields(schema: ParsedSchema, typeName: string): string[] {
   return (type?.fields ?? []).filter((f) => f.directives.some((d) => d.kind === 'sensitive')).map((f) => f.name);
 }
 
-function checkSeeds(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, schema: ParsedSchema, problems: Problem[]): void {
+function checkSeeds(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, schema: ParsedSchema, problems: Problem[]): SeedManifest[] {
   for (const pack of packs) {
-    const refs = new Set<string>();
     for (const { file, content: { value, lineOf } } of pack.seeds) {
       const check = (key: 'objects' | 'links', kind: 'object type' | 'link type') => (
         (value[key] ?? []).forEach(({ type, fields = {} }: SeedObject | SeedLink, i: number) => {
@@ -514,13 +512,17 @@ function checkSeeds(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, 
       );
       check('objects', 'object type');
       check('links', 'link type');
-      (value.objects ?? []).forEach(({ ref }, i) => {
-        if (ref === undefined) return;
-        if (refs.has(ref)) report(problems, file, lineOf(['objects', i, 'ref']), `The seeds of this pack have the ref "${ref}" twice.`);
-        refs.add(ref);
-      });
     }
   }
+  // With two types of one name nobody can say what a value should be.
+  if ([...owners.values()].some((owner) => owner.twice)) return [];
+  return resolveSeeds(schema, packs.map((pack) => ({
+    name: pack.yaml.value.name,
+    needs: packs.filter((other) => other !== pack && canUse(pack, other)).map((other) => other.yaml.value.name),
+    files: pack.seeds.map(({ file, content: { value: { objects = [], links = [] }, lineOf } }) => (
+      { objects, links, report: (path, message) => report(problems, file, lineOf(path), message) }
+    )),
+  })));
 }
 
 // ─── What it means ───

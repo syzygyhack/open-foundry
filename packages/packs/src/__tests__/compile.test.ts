@@ -45,7 +45,7 @@ describe('compiling packs', () => {
       { param: 'book', type: 'book', permission: 'can_lend', required: true }, { param: 'member', type: 'member', permission: 'viewer', required: true },
     ] }]]);
     expect(fieldPermissions).toEqual([{ objectType: 'Member', alwaysVisible: ['id', 'name'], fieldsByRole: { librarian: ['email'] } }]);
-    expect(seeds).toEqual([{ packName: 'library', objects: expect.any(Array), links: [{ type: 'BorrowedBy', from: 'dune', to: 'ada' }] }]);
+    expect(seeds).toEqual([{ packName: 'library', objects: expect.any(Array), links: [{ type: 'BorrowedBy', from: 'library:dune', to: 'library:ada' }] }]);
     expect(rules.map((r) => r.expression)).toEqual(['size(this.title) > 0', "book.status == 'IN'"]);
   });
 
@@ -112,7 +112,7 @@ describe('compiling packs', () => {
     ['field permissions given twice', inLibrary('permissions/fields.yaml', '- objectType', '- objectType: Member\n  hidden: [name, email]\n- objectType'), 'library/permissions/fields.yaml', 3, /"Member" twice/],
     ['a seed of no type', inLibrary('seeds/books.yaml', 'type: Member', 'type: Membre'), 'library/seeds/books.yaml', 5, /no object type "Membre"/],
     ['a seed with no such field', inLibrary('seeds/books.yaml', 'title: Dune', 'titel: Dune'), 'library/seeds/books.yaml', 4, /"Book" has no stored field "titel"/],
-    ['two seeds with one ref', inLibrary('seeds/books.yaml', 'ref: ada', 'ref: dune'), 'library/seeds/books.yaml', 6, /"dune" twice/],
+    ['two seeds with one ref', inLibrary('seeds/books.yaml', '{ name: Ada }\n', '{ name: Ada }\n  - { type: Member, ref: ada, fields: { name: Eve } }\n'), 'library/seeds/books.yaml', 8, /"ada" twice/],
     ['a seeded link of no type', inLibrary('seeds/books.yaml', 'type: BorrowedBy', 'type: LentTo'), 'library/seeds/books.yaml', 9, /no link type "LentTo"/],
   ])('refuses %s, and says where', (_name, packs, file, line, message) => {
     const problems = problemsOf(() => load(packs));
@@ -185,7 +185,7 @@ describe('compiling packs', () => {
         'actions/buy.yaml': 'action: Buy\neffects:\n  - type: createObject\n    objectType: Book\n    properties: { title: title }\n',
       };
       expect(only({ library: LIBRARY, branches: alone })).toMatch(/^branches\/actions\/buy\.yaml:4 "Book" belongs to the pack "library"/);
-      const seeds = adding('seeds', 'seeds/a.yaml', 'objects:\n  - type: Book\n    fields: { title: Emma, status: IN }\n');
+      const seeds = adding('seeds', 'seeds/a.yaml', 'objects:\n  - type: Book\n    ref: emma\n    fields: { title: Emma, status: IN }\n');
       expect(load(seeds).seeds).toHaveLength(2);
       const seedsOnly = { 'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nseeds:\n  - seeds/a.yaml\n', 'seeds/a.yaml': seeds.branches['seeds/a.yaml']! };
       expect(only({ library: LIBRARY, branches: seedsOnly })).toMatch(/^branches\/seeds\/a\.yaml:2 "Book" belongs to the pack "library"/);
@@ -459,6 +459,114 @@ describe('compiling packs', () => {
   it('refuses a reference to an object on a link, which no check would follow', () => {
     expect(problemsOf(() => load(inLibrary(odl, '  note: String\n', '  note: String\n  witness: Member\n'))).map((p) => `${p.file}:${p.line} ${p.message}`))
       .toEqual([`library/${odl}:19 "witness" is a Member. The fields of a link cannot refer to objects; use another link.`]);
+  });
+
+  describe('seeds', () => {
+    const books = 'seeds/books.yaml';
+    const said = (packs: Record<string, Files>) => problemsOf(() => load(packs)).map((p) => `${p.file}:${p.line} ${p.message}`);
+    /** The branches, with these seeds. */
+    const branches = (text: string, more = ''): Files => ({
+      ...changed(changed(BRANCHES, 'pack.yaml', 'dataSubjects: {}\n', 'dataSubjects: {}\nseeds:\n  - seeds/a.yaml\n'), 'schema/branches.odl', '  name: String!\n', `  name: String!\n${more}`),
+      'seeds/a.yaml': text,
+    });
+    const TOWN = 'objects:\n  - { type: Branch, ref: town, fields: { name: Town } }\n';
+
+    it('name each other, also from one pack to another that it depends on', () => {
+      const town = 'objects:\n  - { type: Branch, ref: town, fields: { name: Town, first: "library:dune" } }\nlinks:\n  - { type: KeptAt, from: "library:dune", to: town }\n';
+      const { packs, seeds } = load({ library: LIBRARY, branches: branches(town, '  first: Book\n') });
+      // The library comes later in the alphabet, but its books are needed.
+      expect([packs.map((p) => p.name), seeds.map((s) => s.packName)]).toEqual([['branches', 'library'], ['library', 'branches']]);
+      expect(seeds[1]).toEqual({
+        packName: 'branches',
+        objects: [{ type: 'Branch', ref: 'branches:town', fields: { name: 'Town', first: 'library:dune' } }],
+        links: [{ type: 'KeptAt', from: 'library:dune', to: 'branches:town' }],
+      });
+    });
+
+    it.each<[string, string, string, RegExp]>([
+      ['an object without a ref', '    ref: ada\n', '', /:5 "objects\[1\]" needs "ref"\.$/],
+      ['a ref with a space', 'ref: ada', 'ref: "ada l"', /:6 "objects\[1\]\.ref" must begin with a letter or digit, and have only letters, digits, "\.", "_" and "-", at most 128\.$/],
+      ['a ref that looks like one of another pack', 'ref: ada', 'ref: "x:ada"', /:6 "objects\[1\]\.ref" must begin with/],
+      ['a link to what is not there, such as an ID', 'to: ada', 'to: 0190-7a', /:11 There is no seed "0190-7a" in this pack\. Name the "ref" of a seeded object; an ID cannot stand here\.$/],
+      ['a link to the wrong type', 'to: ada', 'to: dune', /:11 "to" of BorrowedBy is a Member, and "dune" a Book\.$/],
+      ['a link to a pack that is not there', 'to: ada', 'to: "libary:ada"', /:11 There is no pack "libary"\.$/],
+      ['a value of the wrong type', 'title: Dune', 'title: 12', /:4 "title" must be text, in quotes, without the character 0\.$/],
+      ['a text that PostgreSQL does not have', 'title: Dune', 'title: "Du\\0ne"', /:4 "title" must be text, in quotes, without the character 0\.$/],
+      ['a link that is an object type', 'type: BorrowedBy', 'type: Book', /:9 There is no link type "Book"\.$/],
+      ['the pack in front of its own ref', 'to: ada', 'to: "library:ada"', /:11 "library" is this pack\. Write "ada"\.$/],
+      ['a value that the enum does not have', 'status: IN', 'status: INN', /:4 "status" must be one of IN, OUT\.$/],
+      ['an object without what it needs', 'title: Dune, ', '', /:2 A new Book needs "title"\.$/],
+      ['nothing where something must be', 'title: Dune', 'title: null', /:4 "title" must have a value\.$/],
+    ])('cannot have %s', (_name, from, to, message) => {
+      expect(said({ library: changed(LIBRARY, books, from, to) })).toEqual([expect.stringMatching(message)]);
+    });
+
+    it('say whose seed is meant', () => {
+      const link = (from: string) => ({ library: LIBRARY, branches: branches(`${TOWN}links:\n  - { type: KeptAt, from: ${from}, to: town }\n`) });
+      expect(said(link('dune'))).toEqual([expect.stringMatching(/a\.yaml:4 There is no seed "dune" in this pack\. The pack "library" has one: write "library:dune"\.$/)]);
+      expect(said(link('"library:emma"'))).toEqual([expect.stringMatching(/a\.yaml:4 The pack "library" has no seed "emma"\.$/)]);
+      const back = changed(LIBRARY, books, 'to: ada', 'to: "branches:town"');
+      expect(said({ library: back, branches: branches(TOWN) })).toEqual([expect.stringMatching(/books\.yaml:11 "branches" is not among the dependencies of this pack\.$/)]);
+    });
+
+    it('cannot refer to one that is made later', () => {
+      const two = (first: string, second: string) => said({ library: LIBRARY, branches: branches(`objects:\n${first}${second}`, '  main: Branch\n') });
+      const town = '  - { type: Branch, ref: town, fields: { name: Town } }\n';
+      const quay = '  - { type: Branch, ref: quay, fields: { name: Quay, main: town } }\n';
+      expect(two(town, quay)).toEqual([]);
+      expect(two(quay, town)).toEqual([expect.stringMatching(/a\.yaml:2 "town" is made later\. Move it up\.$/)]);
+      expect(two(quay.replace('main: town', 'main: quay'), town)).toEqual([expect.stringMatching(/"quay" is made later/)]);
+    });
+
+    it('may leave out what has a default, and hold whatever JSON can', () => {
+      const more = '  floors: Int! @default(value: 1)\n  plan: JSON\n  since: Date\n';
+      const { seeds } = load({ library: LIBRARY, branches: branches('objects:\n  - { type: Branch, ref: town, fields: { name: Town, plan: [1, { a: b }], since: 2020-01-31 } }\n', more) });
+      expect(seeds[1]!.objects[0]!.fields).toEqual({ name: 'Town', plan: [1, { a: 'b' }], since: '2020-01-31' });
+    });
+
+    it.each([
+      ['Date', '2026-02-30', 'must be a day such as "2026-01-31"'],
+      ['DateTime', 'rubbish', 'must be a time such as "2026-01-31T10:00:00Z"'],
+      ['Duration', 'rubbish', 'must be a duration such as PT2H or P1DT12H'],
+      ['Int', '4294967296', 'must be a whole number of at most 32 bits'],
+      ['URI', 'rubbish', 'must be a URI such as "https://example.org"'],
+      ['JSON', '{ a: [{ b: "x\\0" }] }', 'has a text with the character 0, which PostgreSQL cannot hold'],
+    ])('cannot give a field of type %s the value %s, which could not be written', (type, value, message) => {
+      const packs = { library: LIBRARY, branches: branches(`objects:\n  - { type: Branch, ref: town, fields: { name: Town, extra: ${value} } }\n`, `  extra: ${type}\n`) };
+      expect(said(packs)).toEqual([`branches/seeds/a.yaml:2 "extra" ${message}.`]);
+    });
+
+    it('say nothing of a value whose type does not exist', () => {
+      const packs = { library: LIBRARY, branches: branches('objects:\n  - { type: Branch, ref: town, fields: { name: Town, extra: rubbish } }\n', '  extra: __proto__\n') };
+      expect(said(packs)).toEqual([expect.stringMatching(/branches\.odl:\d+ .*__proto__/)]);
+    });
+
+    it('of packs that depend on each other cannot refer to each other, whichever comes first', () => {
+      const library = changed(LIBRARY, 'pack.yaml', 'schema:', 'dependencies:\n  example.branches: ">=0.1.0"\nschema:');
+      const link = `${TOWN}links:\n  - { type: KeptAt, from: "library:dune", to: town }\n`;
+      expect(said({ library, branches: branches(TOWN) })).toEqual([]);
+      for (const [a, b] of [['a', 'b'], ['b', 'a']] as const) {
+        expect(said({ [a]: library, [b]: branches(link) }), a).toEqual([
+          expect.stringMatching(/a\.yaml:4 The packs "branches" and "library" depend on each other, so the seeds of one cannot refer to those of the other\.$/),
+        ]);
+      }
+    });
+
+    it('cannot put a bare text into a JSON field', () => {
+      const packs = { library: LIBRARY, branches: branches('objects:\n  - { type: Branch, ref: town, fields: { name: Town, plan: big } }\n', '  plan: JSON\n') };
+      expect(said(packs)).toEqual([expect.stringMatching(/a\.yaml:2 "plan" is JSON, and cannot be a text by itself\.$/)]);
+    });
+
+    it('are checked over all files of a pack', () => {
+      const files = (second: string): Record<string, Files> => ({ library: {
+        ...changed(LIBRARY, 'pack.yaml', '  - seeds/books.yaml\n', '  - seeds/books.yaml\n  - seeds/more.yaml\n'), 'seeds/more.yaml': second,
+      } });
+      expect(load(files('links:\n  - { type: BorrowedBy, from: dune, to: ada }\n')).seeds).toHaveLength(2);
+      expect(said(files('objects:\n  - { type: Member, ref: ada, fields: { name: Eve } }\n'))).toEqual([expect.stringMatching(/more\.yaml:2 The seeds of this pack have the ref "ada" twice\.$/)]);
+      const early = files('objects:\n  - { type: Member, ref: eve, fields: { name: Eve } }\n');
+      early['library'] = changed(early['library']!, books, 'to: ada', 'to: eve');
+      expect(said(early)).toEqual([expect.stringMatching(/books\.yaml:11 "eve" is made later\. Move it up\.$/)]);
+    });
   });
 
   it('needs rules for every object type, with who may see it', () => {

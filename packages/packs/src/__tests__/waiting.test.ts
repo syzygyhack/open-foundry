@@ -55,7 +55,7 @@ const WORKS = [
 ];
 
 /** What waits is not a word, but how it is used. */
-const USES = ['@relation, on a field that holds an ID', '@indexed, beside @searchable'];
+const USES = ['@relation, on a field that holds an ID', '@indexed, beside @searchable', 'seeds: an object without a unique value, name or title'];
 /** They wait with their directive. */
 const PARTS = ['@computed(fn)', '@computed(args)'];
 
@@ -70,6 +70,7 @@ describe('the words of a pack', () => {
     expect(Object.keys(WAITING).sort()).toEqual([
       '@computed', '@computed(operational)', '@indexed, beside @searchable', '@link(showWithheld)', '@linkType(aboutSubject)', '@objectType(auditReads)',
       '@objectType(plural)', '@param(despiteRefusal)', '@relation, on a field that holds an ID', 'action: webhook.object', 'pack: dataSubject.emergencyAccess',
-    ]);
+      'seeds: an object without a unique value, name or title',
+    ].sort());
   });
 });

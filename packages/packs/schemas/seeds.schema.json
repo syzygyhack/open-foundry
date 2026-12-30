@@ -12,6 +12,7 @@
         "additionalProperties": false,
         "required": [
           "type",
+          "ref",
           "fields"
         ],
         "properties": {
@@ -21,7 +22,8 @@
           },
           "ref": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "description": "must begin with a letter or digit, and have only letters, digits, \".\", \"_\" and \"-\", at most 128"
           },
           "fields": {
             "$ref": "#/$defs/fields"
