@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fgaDslToJson } from '../server.js';
-import type { FgaTypeDef } from '../server.js';
+import { fgaDslToJson } from '../fga-model.js';
+import type { FgaTypeDef } from '../fga-model.js';
 import { compilePacks, findPacks } from '@openfoundry/packs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
