@@ -53,7 +53,7 @@ export class SideEffectExecutor implements SideEffectHandler {
   /** Fills in `${NAME}` from the settings of the gateway. */
   private fill(text: string): string {
     return text.replace(/\$\{([^}]*)\}/g, (_all, name: string) => {
-      if (!WEBHOOK_SETTING.test(name)) throw new Misconfigured(`a pack cannot read the setting "${name}"; its name must contain WEBHOOK`);
+      if (!WEBHOOK_SETTING.test(name)) throw new Misconfigured(`a pack cannot read the setting "${name}"; its name must contain WEBHOOK, and only capital letters, digits and _`);
       const value = (this.config.settings ?? process.env)[name];
       if (!value) throw new Misconfigured(`the setting ${name} is missing`);
       return value;

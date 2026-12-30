@@ -240,7 +240,9 @@ describe('a side effect', () => {
       expect(webhook(`url: "${url}", body: { x: 1 }`)).toEqual([expect.stringMatching(/is no address/)]);
     }
     expect(webhook('url: "https://${EPR_WEBHOOK_HOST}/in/${EPR_WEBHOOK_ID}", body: { x: 1 }')).toEqual([]);
-    expect(webhook('url: "${DATABASE_URL}", body: { x: 1 }')).toEqual([expect.stringMatching(/setting "DATABASE_URL"; its name must contain WEBHOOK/)]);
+    for (const name of ['DATABASE_URL', 'acme_WEBHOOK_URL']) {
+      expect(webhook(`url: "\${${name}}", body: { x: 1 }`)).toEqual([expect.stringContaining(`setting "${name}"; its name must contain WEBHOOK, and only capital letters, digits and _`)]);
+    }
     expect(webhook('url: "https://example.org", headers: { X-Key: "${POSTGRES_PASSWORD}" }, body: { x: 1 }')).toEqual([expect.stringMatching(/"POSTGRES_PASSWORD"/)]);
   });
 });

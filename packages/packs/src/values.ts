@@ -278,7 +278,7 @@ class ManifestChecker {
 
   private settings(text: string, at: At): void {
     for (const name of settingsIn(text)) {
-      if (!WEBHOOK_SETTING.test(name)) this.report(at, `A pack cannot read the setting "${name}"; its name must contain WEBHOOK.`);
+      if (!WEBHOOK_SETTING.test(name)) this.report(at, `A pack cannot read the setting "${name}"; its name must contain WEBHOOK, and only capital letters, digits and _.`);
     }
   }
 }
