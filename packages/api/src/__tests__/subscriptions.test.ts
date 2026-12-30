@@ -245,6 +245,12 @@ describe('CloudEvent to ChangeEvent mapping', () => {
     expect(result!.changeEvent.object.id).toBe('p-3');
   });
 
+  it('takes no name that every object has for a type', () => {
+    for (const type of ['constructor', 'toString', '__proto__']) {
+      expect(mapObjectEvent({ specversion: '1.0', id: 'e', source: 's', type, time: '2026-01-01T00:00:00Z', data: { objectType: 'Patient', objectId: 'p1' } } as never)).toBeNull();
+    }
+  });
+
   it('returns null for unknown event types', () => {
     const event: CloudEvent<ObjectEventData> = {
       specversion: '1.0',

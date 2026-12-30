@@ -44,11 +44,11 @@ export type ConnectionAuthenticator = (
 
 // ─── CloudEvent to ChangeEvent mapping ───
 
-const OBJECT_EVENT_CHANGE_MAP: Record<string, ChangeEvent['changeType']> = {
-  'openfoundry.object.created': 'CREATED',
-  'openfoundry.object.updated': 'UPDATED',
-  'openfoundry.object.deleted': 'DELETED',
-};
+const OBJECT_EVENT_CHANGE_MAP = new Map<string, ChangeEvent['changeType']>([
+  ['openfoundry.object.created', 'CREATED'],
+  ['openfoundry.object.updated', 'UPDATED'],
+  ['openfoundry.object.deleted', 'DELETED'],
+]);
 
 const LINK_EVENT_TYPES: Set<string> = new Set([
   'openfoundry.link.created',
@@ -63,7 +63,7 @@ const LINK_EVENT_TYPES: Set<string> = new Set([
 export function mapObjectEvent(
   event: CloudEvent<ObjectEventData>,
 ): { topic: string; changeEvent: ChangeEvent } | null {
-  const changeType = OBJECT_EVENT_CHANGE_MAP[event.type];
+  const changeType = OBJECT_EVENT_CHANGE_MAP.get(event.type);
   if (!changeType || !event.data) return null;
 
   const data = event.data;
@@ -218,7 +218,7 @@ export class SubscriptionManager {
 
   private handleCloudEvent(event: CloudEvent): void {
     // Handle object lifecycle events
-    if (OBJECT_EVENT_CHANGE_MAP[event.type]) {
+    if (OBJECT_EVENT_CHANGE_MAP.has(event.type)) {
       const mapped = mapObjectEvent(event as CloudEvent<ObjectEventData>);
       if (mapped) {
         // CQ-19: Log errors from pubsub publish instead of silently swallowing
