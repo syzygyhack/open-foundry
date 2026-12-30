@@ -158,7 +158,8 @@ are called out under **Breaking changes**.
   `SubmitReport` and `ReceiveShipment` sent the text of the manifest, such as
   `"sar.sarNumber"`, to an address that was never filled in. They now send the values
   to `COREBANKING_WEBHOOK_URL`, `REGULATORY_WEBHOOK_URL` and `INVENTORY_WEBHOOK_URL`.
-  Without the variable nothing is sent, and the log says so. Every webhook is tried
+  Without the variable nothing is sent, and the log says so. `deploy/README.md` says
+  how to set them. Every webhook is tried
   three times; `SubmitReport` asked for five.
 - **`ToolDescriptor` has no `reversible` any more.** GraphQL always gave `false`.
 - **The gateway does not start with a rule that cannot work.** It lists every rule
@@ -183,6 +184,8 @@ are called out under **Breaking changes**.
 ### Added
 
 - **`deleteLink` takes a `condition`,** as updates and new links do.
+- **The chart takes a Secret with the settings of webhooks,** in
+  `webhooks.existingSecret`.
 - **Events of actions say what they are about:** `source` names the action, and
   `subject` is the ID of the object.
 - **`@default(value: ...)`** gives a new object or link a constant where a field was

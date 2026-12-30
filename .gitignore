@@ -59,3 +59,6 @@ yarn.lock
 .avril/
 # Local agent guidance (not part of the published project)
 AGENTS.md
+
+# Settings of one's own for Compose, which can hold tokens
+deploy/docker-compose.override.yaml

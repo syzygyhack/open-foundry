@@ -104,6 +104,13 @@ sync:
   debezium:
     url: http://debezium:8083
 
+# -- Webhooks of actions
+# The name of a Secret with the addresses and tokens that packs name in their webhooks,
+# such as REGULATORY_WEBHOOK_URL. Each key becomes an environment variable of the
+# api-gateway. Packs can only use those with WEBHOOK in their name.
+webhooks:
+  existingSecret: ""
+
 # -- CORS (comma-separated origins for production; empty = deny all cross-origin)
 cors:
   allowedOrigins: []
