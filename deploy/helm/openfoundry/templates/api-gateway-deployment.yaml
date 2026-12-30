@@ -72,6 +72,11 @@ spec:
             - name: POSTGRES_URL
               value: {{ include "openfoundry.postgresUrl" . | quote }}
           envFrom:
+            {{- /* First, so that the settings below win. */}}
+            {{- if (.Values.webhooks).existingSecret }}
+            - secretRef:
+                name: {{ .Values.webhooks.existingSecret }}
+            {{- end }}
             - configMapRef:
                 name: {{ include "openfoundry.fullname" . }}-config
           livenessProbe:

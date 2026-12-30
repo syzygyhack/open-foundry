@@ -518,6 +518,38 @@ To load domain packs from outside the monorepo:
 
 The host path is mounted read-only at `/external-packs` inside the container. The gateway looks there for packs as it does in the primary `domain-packs/` directory. If it finds none, or anything in a pack is wrong, it lists the problems and exits; `odl validate` gives the same list ([checking a pack](../docs/external-domain-packs.md#checking-a-pack)).
 
+### Webhooks of actions
+
+Actions can send webhooks to addresses that you give them as environment variables of
+the api-gateway:
+
+| Pack | Action | Variable |
+|------|--------|----------|
+| `aml` | `FreezeAccount` | `COREBANKING_WEBHOOK_URL` |
+| `aml` | `SubmitReport` | `REGULATORY_WEBHOOK_URL` |
+| `supply-chain` | `ReceiveShipment` | `INVENTORY_WEBHOOK_URL` |
+
+With Compose, put them in `deploy/docker-compose.override.yaml`, which Compose reads by
+itself unless you name files with `-f`:
+
+```yaml
+services:
+  api-gateway:
+    environment:
+      REGULATORY_WEBHOOK_URL: "https://regulator.example.org/reports"
+```
+
+With Helm, put them in a Secret and name it in `webhooks.existingSecret`:
+
+```bash
+kubectl create secret generic openfoundry-webhooks \
+  --from-literal=REGULATORY_WEBHOOK_URL=https://regulator.example.org/reports
+```
+
+Restart the gateway after a change. The chart lets it reach other hosts on port 443 only.
+If a variable is missing, the action is done all the same, and the log says that the
+webhook was not sent.
+
 ### Capability-gated facades (FHIR / CDM)
 
 The FHIR facade (`/fhir/*`) and the FDP/CDM projection (`/api/v1/cdm/*`) are
