@@ -67,7 +67,7 @@ interface Owned extends Definition {
 export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
   const packs = stage((problems) => sources.map((source) => readPack(source, problems)));
 
-  const { owners, manifests, schema, access, relations, consent } = stage((problems) => {
+  const { owners, manifests, schema, access, relations, permissions, consent } = stage((problems) => {
     checkIdentity(packs, problems);
     const defined = collectDefinitions(packs, problems);
     checkNames([...defined.values()], problems);
@@ -88,7 +88,7 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     }
     if (problems.length > 0) return [];
     for (const pack of packs) {
-      const known = { permissions: fieldPermissionsOf(packs), consent: consentOf(packs.filter((other) => canUse(pack, other))) };
+      const known = { permissions: fieldPermissionsOf(packs), access: permissions, consent: consentOf(packs.filter((other) => canUse(pack, other))) };
       for (const { file, content: { value: { action }, lineOf } } of pack.actions) {
         for (const { at, message } of checkManifest(schema, manifests.get(action)!, known)) report(problems, file, lineOf(at), message);
       }
@@ -391,6 +391,8 @@ function checkSubjects(packs: readonly Pack[], owners: ReadonlyMap<string, Owned
 interface Access {
   access: Map<string, ActionAccess>;
   relations: Record<string, RelationSource>;
+  /** What somebody can have on each type. */
+  permissions: AccessRules['permissions'];
 }
 
 /** Who may see and do what. */
@@ -398,7 +400,7 @@ function checkAccess(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>,
   const types = new Map([...owners.values()].filter((o) => o.kind === 'object type').map((o) => [accessTypeName(o.name), o]));
   const rules = readAccessRules(packs, types, problems);
   // What has been reported would be reported again, as a parameter without a type or a permission.
-  if (!rules || problems.length > 0) return { access: new Map(), relations: {} };
+  if (!rules || problems.length > 0) return { access: new Map(), relations: {}, permissions: new Map() };
   const { access, problems: found } = accessOf(schema, rules);
   for (const { action, param, message } of found) {
     const owner = owners.get(action)!;
@@ -417,7 +419,7 @@ function checkAccess(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>,
     const { file, line } = field === undefined ? joined[rules.lines.get(`${accessTypeName(type)}.${relation}`)! - 1]! : { file: owner.file, line: owner.fields.get(field) };
     report(problems, file, line, message);
   }
-  return { access, relations };
+  return { access, relations, permissions: rules.permissions };
 }
 
 /** The fields that an object or link holds itself, by type. */

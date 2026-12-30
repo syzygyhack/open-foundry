@@ -35,7 +35,7 @@ import {
 } from '../utils.js';
 import { paginateWithConsent } from '../consent-pagination.js';
 import {
-  actionConsentSubjects, consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates,
+  consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates,
 } from '../consent/subjects.js';
 
 // ─── Helpers ───
@@ -911,12 +911,7 @@ function generateActionRoute(
           roles: user.roles,
         };
 
-        // Every data subject the action's parameters name or refer to must
-        // consent, for the purpose of their type.
-        const actionCtx: ActionContext = {
-          requestContext,
-          consentSubjects: (params) => actionConsentSubjects(action, params, requestContext, deps),
-        };
+        const actionCtx: ActionContext = { requestContext };
 
         // Resolve manifest from registry — fail closed if not found
         const manifest = deps.manifestRegistry?.get(action.name);

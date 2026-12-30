@@ -1231,10 +1231,10 @@ effects:
     set:
       status: "'DISCHARGED'"
 
-  # Reset bed status (effects use immutable snapshot, so patient.currentBed
-  # still resolves to the pre-effect bed)
+  # The bed of before the action, which nobody gave to it (Section 5.3)
   - type: updateObject
     target: "patient.currentBed"
+    permission: none
     condition: "patient.currentBed != null"
     set:
       status: "'CLEANING'"
@@ -1243,6 +1243,7 @@ effects:
     linkType: "AdmittedTo"
     filter:
       from: "patient"
+    permission: none
     # When filter matches multiple links, `expect: ONE` (default) fails the action.
     # Use `expect: ALL` to delete all matching links.
     expect: ONE
@@ -1462,11 +1463,16 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
      └────┬──────┘
           │
      ┌────▼──────┐
-     │ Authorise  │  Roles, then a permission on every object (7.1.4)
+     │ Authorise  │  Roles, then a permission on every parameter (7.1.4)
      └────┬──────┘
           │
      ┌────▼──────┐
-     │  Consent   │  Consent layer checks data access consent (if active)
+     │    Read    │  Everything that the manifest names, once. Then a
+     │            │  permission on what it changes beside the parameters
+     └────┬──────┘
+          │
+     ┌────▼──────┐
+     │  Consent   │  Of everybody whom any of that is about (7.3.2)
      └────┬──────┘
           │
      ┌────▼──────────┐
@@ -1491,6 +1497,14 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
 ```
 
 **Pipeline ordering rationale:** Authorise and Consent run *before* Preconditions. This is a security requirement: precondition expressions read object state (e.g., `patient.status == 'ACTIVE'`), and their error messages can leak protected information. If preconditions ran first, an unauthorised user could probe object state by submitting actions and observing which precondition failed. Running authorisation first ensures that only users with permission to access the target objects can trigger precondition evaluation.
+
+**Objects that nobody gave to the action:** a manifest can reach further than its parameters, by a path such as `patient.currentBed`, or to the other end of links that it deletes.
+
+1. All of it is read once, before the first effect. Later effects do not change what a path leads to.
+2. An `updateObject` whose `target` is a path, and a `deleteLink` that names one end, MUST say what the caller needs on these objects: `permission: can_clean`, or `permission: none`. The gateway does not start otherwise. It is asked also if the effect has a `condition` that does not hold.
+3. `none` waives the permission, never consent.
+4. If `deleteLink` finds a link that was not there when the action asked, the action fails. A link that is made after `deleteLink` has looked is not deleted, and does not fail the action.
+5. What a manifest only reads needs no permission of the caller. Restricted fields that it passes on have to be declared (Section 5.1.3).
 
 **Effect evaluation semantics:** Effect execution is deterministic and ordered:
 
@@ -2088,10 +2102,11 @@ type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
 }
 ```
 
-1. **Every parameter that is an object** names a permission, which the rules of its type must have. An optional object is checked if it is given. In a list every object is checked. A required list must hold at least one.
+1. **Every parameter that is an object** names a permission, which the rules of its type must have. An optional object is checked if it is given. In a list every object is checked. A list holds at most 1,000, and a required one at least one.
 2. **`roles`** are those of the token, and one of them is enough. An action without a required object must have them.
 3. **Both are checked before anything is read.** The answer is `AUTHORIZATION_DENIED`. It depends on the roles and grants of the caller, not on what is stored. The refusal is audited.
-4. **Whether the objects belong together** is not a question of permission. A precondition has to check it, such as `sar.caseRef == investigationCase.id`.
+4. **What else the action changes** needs what its manifest says (Section 5.3).
+5. **Whether the objects belong together** is not a question of permission. A precondition has to check it, such as `sar.caseRef == investigationCase.id`.
 
 #### 7.1.5 Permission Check Batching
 
@@ -2274,7 +2289,7 @@ For read operations, the consent check runs **after** the ReBAC permission check
 
 #### 7.3.2 Consent in the Action Pipeline
 
-For write operations, the consent check is a dedicated step in the execution pipeline (see Section 5.3). It covers every data subject that the action's object parameters name, or that a record passed to it refers to, and a record whose subject cannot be identified is refused. A consent denial prevents the action from executing and returns a `CONSENT_DENIED` error.
+For write operations, the consent check is a dedicated step in the execution pipeline (see Section 5.3). It covers every data subject that the action reaches: in its parameters, at the end of a path or on the way, in a rule, a value, an event or a target, at the other end of links that it deletes, and whomever one of these objects refers to. If the subject of one of them cannot be identified, the action is refused. Somebody whom the action has just created is not asked. A consent denial prevents the action from executing and returns a `CONSENT_DENIED` error.
 
 #### 7.3.3 Legitimate-Relationship Exemption (NHS Direct Care)
 

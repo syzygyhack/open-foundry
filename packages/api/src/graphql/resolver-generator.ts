@@ -24,7 +24,7 @@ import type { ApiDependencies, ResolverContext, PaginationArgs } from './types.j
 import { resolvePagination, buildConnection, decodeCursor } from './pagination.js';
 import { paginateWithConsent } from '../consent-pagination.js';
 import {
-  actionConsentSubjects, consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates, mayFollowLinks,
+  consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates, mayFollowLinks,
 } from '../consent/subjects.js';
 import { createOpenFoundryError, wrapError } from './errors.js';
 import {
@@ -957,12 +957,7 @@ function generateMutationResolver(
         roles: user.roles,
       };
 
-      // Every data subject the action's parameters name or refer to must
-      // consent, for the purpose of their type.
-      const actionCtx: ActionContext = {
-        requestContext,
-        consentSubjects: (params) => actionConsentSubjects(action, params, requestContext, deps),
-      };
+      const actionCtx: ActionContext = { requestContext };
 
       // Resolve manifest from registry — fail closed if not found
       const manifest = deps.manifestRegistry?.get(action.name);

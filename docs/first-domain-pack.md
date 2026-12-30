@@ -212,8 +212,13 @@ effects:
     linkType: "BorrowedBy"
     filter:
       from: "book"
+    permission: none
     expect: ALL
 ```
+
+Nobody gives the borrower to `ReturnBook`, but ending the loan changes something for them
+too. So the effect has to say what the caller needs on that member: here `none`, as
+whoever may return the book may end its loan.
 
 ## 4. Write the permission model
 

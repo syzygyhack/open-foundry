@@ -4,8 +4,9 @@
  * need. Whether an optional value is there is only known when the action runs.
  */
 import { WEBHOOK_SETTING, createdName, namesOfAction } from '@openfoundry/actions';
-import type { ActionEffect, ActionManifest, SideEffect, Value } from '@openfoundry/actions';
+import type { ActionEffect, ActionManifest, DeleteLinkEffect, SideEffect, Value } from '@openfoundry/actions';
 import type { RuleType } from '@openfoundry/engine';
+import { accessTypeName } from '@openfoundry/odl';
 import type { FieldDefinition, ParsedSchema } from '@openfoundry/odl';
 import { checkDisclosures } from './disclosures.js';
 import { wrongConstant } from './fields.js';
@@ -22,6 +23,8 @@ export interface ManifestProblem {
 /** What else the packs say that a manifest depends on. */
 export interface PacksSay {
   permissions: readonly FieldPermissions[];
+  /** The permissions that somebody can have on each type, as the permission rules name both. */
+  access: ReadonlyMap<string, { has(name: string): boolean; keys(): Iterable<string> }>;
   consent: Pick<CompiledPacks, 'dataSubjects' | 'consentPurposes'>;
 }
 
@@ -29,8 +32,8 @@ type Names = Readonly<Record<string, RuleType>>;
 type At = ManifestProblem['at'];
 
 /** The effects must name types that exist. */
-export function checkManifest(schema: ParsedSchema, manifest: ActionManifest, { permissions, consent }: PacksSay): ManifestProblem[] {
-  const checker = new ManifestChecker(schema, manifest, consent);
+export function checkManifest(schema: ParsedSchema, manifest: ActionManifest, { permissions, access, consent }: PacksSay): ManifestProblem[] {
+  const checker = new ManifestChecker(schema, manifest, access, consent);
   manifest.effects.forEach((effect, i) => checker.effect(effect, i));
   manifest.sideEffects.forEach((effect, i) => checker.sideEffect(effect, ['sideEffects', i]));
   return [...checker.problems, ...checkDisclosures(schema, manifest, permissions, namesOfAction(manifest, schema))];
@@ -44,7 +47,7 @@ class ManifestChecker {
   /** The objects that effects have made so far. */
   private readonly created = new Set<string>();
 
-  constructor(private readonly schema: ParsedSchema, manifest: ActionManifest, private readonly consent: PacksSay['consent']) {
+  constructor(private readonly schema: ParsedSchema, manifest: ActionManifest, private readonly access: PacksSay['access'], private readonly consent: PacksSay['consent']) {
     this.parameters = schema.actionTypes.find((a) => a.name === manifest.action)!.fields;
     this.names = namesOfAction(manifest, schema);
   }
@@ -55,7 +58,13 @@ class ManifestChecker {
     switch (effect.type) {
       case 'updateObject': {
         const target = this.target(effect.target, names, [...at, 'target']);
-        if (target) this.fields(target, effect.set, names, [...at, 'set'], true);
+        if (!target) break;
+        this.fields(target, effect.set, names, [...at, 'set'], true);
+        if (effect.target.includes('.')) {
+          this.permission(target, effect.permission, at, 'target', `Nobody gives ${effect.target} to the action, so say what the caller needs on the ${target} to change it`);
+        } else if (effect.permission !== undefined) {
+          this.report([...at, 'permission'], `"permission" is for a target that a path leads to. What the caller needs on ${effect.target} is said where it comes from.`);
+        }
         break;
       }
       case 'createObject':
@@ -70,6 +79,7 @@ class ManifestChecker {
         break;
       case 'deleteLink':
         this.ends(effect.linkType, effect.filter, names, [...at, 'filter']);
+        this.otherEnd(effect, at);
         break;
       case 'recordConsent':
         this.subject(effect.subject, names, [...at, 'subject']);
@@ -143,6 +153,26 @@ class ManifestChecker {
     if (known?.is === 'object') return known.name;
     if (known) this.report(at, known.is === 'reference' ? `Nothing but the ID of ${path} is known, so it cannot be updated. Make it a parameter, or a link.` : `${path} is ${describe(known)}, and no object.`);
     return undefined;
+  }
+
+  /** What the caller needs on an object that nobody gave to the action. */
+  private permission(typeName: string, given: string | undefined, at: At, about: string | undefined, why: string): void {
+    const type = accessTypeName(typeName);
+    const known = this.access.get(type);
+    const has = [...known?.keys() ?? []].join(', ');
+    if (given === undefined) this.report(about === undefined ? at : [...at, about], `${why}: permission: "...", or none. Its rules have: ${has}.`);
+    else if (given !== 'none' && !known?.has(given)) this.report([...at, 'permission'], `The rules of "${type}" have no permission "${given}". They have: ${has}.`);
+  }
+
+  /** The objects at the end of links that an effect deletes, if it does not name that end. */
+  private otherEnd({ linkType, filter, permission }: DeleteLinkEffect, at: At): void {
+    if (filter.from !== undefined && filter.to !== undefined) {
+      if (permission !== undefined) this.report([...at, 'permission'], '"permission" is for the objects at an end that is not named, and here both ends are named.');
+      return;
+    }
+    const type = this.schema.linkTypes.find((t) => t.name === linkType)!;
+    const other = filter.from === undefined ? type.from : type.to;
+    this.permission(other, permission, at, undefined, `This changes every ${other} at the other end, so say what the caller needs on each`);
   }
 
   /** Whose consent is recorded. */

@@ -151,6 +151,10 @@ export function createSecurityLayer(authz: AuthorizationService, access: Compile
       }
       return { allowed: true };
     },
+    // `none` and what is missing never get here as a permission: the executor sees to both.
+    async checkObject(actor, permission, type, id) {
+      return { allowed: await authz.check(`user:${actor.id}`, permission, `${toSnakeCase(type)}:${id}`) };
+    },
   };
 }
 

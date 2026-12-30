@@ -12,6 +12,8 @@ export type Value = string | number | boolean | null;
 export interface UpdateObjectEffect {
   type: 'updateObject';
   target: string;
+  /** What the caller needs on a target that a path leads to, or `none`. Consent is asked for all the same. */
+  permission?: string;
   set: Record<string, Value>;
   condition?: string;
   /** The restricted fields that this gives to people who may not see them, as paths. It shows them to whoever installs the pack. */
@@ -33,6 +35,8 @@ export interface DeleteLinkEffect {
   linkType: string;
   /** At least one of them. */
   filter: { from?: string; to?: string };
+  /** If `filter` names one end: what the caller needs on the objects at the other, or `none`. Consent is asked for all the same. */
+  permission?: string;
   /** ONE, unless it says otherwise: any other number of links fails the action. */
   expect?: 'ONE' | 'ALL';
   condition?: string;

@@ -58,6 +58,7 @@ async function environment(packNames: string[], maxPoolSize: number) {
       evaluate: async (id, values, question) => !id.includes('condition of effect') || evaluator.evaluate(id, values, question),
     },
     auditWriter: { write: async (r) => { await audit.write(r); } },
+    dataSubjects: packs.dataSubjects,
     consentManager: new Proxy(consent, {
       get(target, key) {
         if (key !== 'recordConsent') return Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key);
@@ -74,8 +75,12 @@ async function environment(packNames: string[], maxPoolSize: number) {
     failConsentAfterWrite(on: boolean) { failConsentAfterWrite = on; },
     /** Actions of the pack that no test has run successfully yet. */
     notRun: () => packs.schema.actionTypes.map((a) => a.name).filter((name) => !ran.has(name)),
-    create: async (type: string, properties: Record<string, unknown>) =>
-      (await storage.createObject(ctx, type, properties))._id,
+    async create(type: string, properties: Record<string, unknown>) {
+      const { _id: id } = await storage.createObject(ctx, type, properties);
+      const purpose = packs.dataSubjects.get(type)?.purpose;
+      if (purpose) await consent.recordConsent({ type, id }, purpose, 'GRANT', undefined, ctx.tenantId);
+      return id;
+    },
     manifest: (name: string) => packs.manifests.get(name)!,
     /** Runs a manifest of the test's own, whose preconditions are evaluated. */
     async check(manifest: ActionManifest, params: Record<string, unknown>) {

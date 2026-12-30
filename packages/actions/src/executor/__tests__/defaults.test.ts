@@ -105,7 +105,7 @@ describe('fields with @default and @readonly', () => {
       const effect = `  - type: updateObject\n    target: ${target}\n    set: { title: params.title }\n`;
       expect((await run(effect, { title: 'changed', data: posing, case: holder._id })).success).toBe(false);
       expect((await cases()).map((c) => c['title'])).not.toContain('changed');
-      const real = '  - type: updateObject\n    target: case.parent\n    set: { title: params.title }\n';
+      const real = '  - type: updateObject\n    target: case.parent\n    permission: none\n    set: { title: params.title }\n';
       expect((await run(real, { title: 'changed', case: child._id })).success).toBe(true);
       expect((await storage.getObject(ctx, 'Case', parent._id))!['title']).toBe('changed');
     });

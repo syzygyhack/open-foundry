@@ -433,10 +433,10 @@ effects:
     set:
       status: "'DISCHARGED'"
 
-  # Reset bed status before deleting the link (effects use immutable snapshot,
-  # so patient.currentBed still resolves to the pre-effect bed)
+  # patient.currentBed is the bed of before the action, whatever the effects do
   - type: updateObject
     target: "patient.currentBed"
+    permission: none
     condition: "patient.currentBed != null"
     set:
       status: "'CLEANING'"
@@ -445,18 +445,21 @@ effects:
     linkType: "AdmittedTo"
     filter:
       from: "patient"
+    permission: none
     expect: ONE
 
   - type: deleteLink
     linkType: "OccupiesBed"
     filter:
       from: "patient"
+    permission: none
     expect: ALL
 
   - type: deleteLink
     linkType: "UnderCareOf"
     filter:
       from: "patient"
+    permission: none
     expect: ALL
 
   - type: createObject
@@ -508,10 +511,10 @@ preconditions:
     error: "Selected bed is not in this ward"
 
 effects:
-  # Reset old bed status (uses immutable snapshot, so patient.currentBed
-  # still resolves to the pre-effect bed)
+  # patient.currentBed is the bed of before the action, whatever the effects do
   - type: updateObject
     target: "patient.currentBed"
+    permission: none
     condition: "patient.currentBed != null"
     set:
       status: "'CLEANING'"
@@ -521,6 +524,7 @@ effects:
     linkType: "AdmittedTo"
     filter:
       from: "patient"
+    permission: none
     expect: ONE
 
   # Release current bed link
@@ -528,6 +532,7 @@ effects:
     linkType: "OccupiesBed"
     filter:
       from: "patient"
+    permission: none
     expect: ALL
 
   # Create new admission link to destination ward

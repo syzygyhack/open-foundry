@@ -55,7 +55,7 @@ type Act @actionType {
 }`);
 
 const says = (person: string, purpose: string, permissions: FieldPermissions[] = []): PacksSay => (
-  { permissions, consent: { dataSubjects: new Map([[person, { purpose }]]), consentPurposes: [purpose] } }
+  { permissions, access: new Map([['patient', new Set(['viewer'])], ['ward', new Set(['viewer', 'can_edit'])]]), consent: { dataSubjects: new Map([[person, { purpose }]]), consentPurposes: [purpose] } }
 );
 
 const check = (rest: string): string[] => {
@@ -139,10 +139,10 @@ describe('a value of a field', () => {
 describe('an effect', () => {
   const LINK = 'type: createLink, linkType: In';
   it.each([
-    ['updates an object behind a link', ['{ type: updateObject, target: patient.ward, set: { name: params.text } }']],
+    ['updates an object behind a link', ['{ type: updateObject, target: patient.ward, permission: can_edit, set: { name: params.text } }']],
     ['links two parameters', [`{ ${LINK}, from: patient, to: ward, properties: { since: now } }`]],
-    ['ends links at one end', ['{ type: deleteLink, linkType: In, filter: { to: ward } }']],
-    ['ends links if there is a reason to', ['{ type: deleteLink, linkType: In, filter: { from: patient }, condition: "params.yes == true" }']],
+    ['ends links at one end', ['{ type: deleteLink, linkType: In, filter: { to: ward }, permission: none }']],
+    ['ends links if there is a reason to', ['{ type: deleteLink, linkType: In, filter: { from: patient }, permission: viewer, condition: "params.yes == true" }']],
     ['ends links between two', ['{ type: deleteLink, linkType: In, filter: { from: patient, to: ward } }']],
   ])('%s', (_name, effects) => {
     expect(effect(...effects)).toEqual([]);
@@ -151,6 +151,12 @@ describe('an effect', () => {
   it.each([
     ['updates what is no object', ['{ type: updateObject, target: params.text, set: { name: params.text } }'], 'effects.0.target', /is a String, and no object/],
     ['updates what is only a reference', ['{ type: updateObject, target: patient.doctor, set: { name: params.text } }'], 'effects.0.target', /Nothing but the ID of patient\.doctor is known/],
+    ['updates an object behind a link without saying what that needs', ['{ type: updateObject, target: patient.ward, set: { name: params.text } }'], 'effects.0.target', /^effects\.0\.target: Nobody gives patient\.ward to the action, so say what the caller needs on the Ward to change it: permission: "\.\.\.", or none\. Its rules have: viewer, can_edit\.$/],
+    ['needs a permission that does not exist', ['{ type: updateObject, target: patient.ward, permission: can_edti, set: { name: params.text } }'], 'effects.0.permission', /The rules of "ward" have no permission "can_edti"\. They have: viewer, can_edit\.$/],
+    ['needs a permission on what was given', ['{ type: updateObject, target: patient, permission: viewer, set: { name: params.text } }'], 'effects.0.permission', /"permission" is for a target that a path leads to\. What the caller needs on patient is said where it comes from\.$/],
+    ['ends links at one end without saying what that needs', ['{ type: deleteLink, linkType: In, filter: { to: ward } }'], 'effects.0', /^effects\.0: This changes every Patient at the other end, so say what the caller needs on each: permission: "\.\.\.", or none\. Its rules have: viewer\.$/],
+    ['ends links at one end with a permission that does not exist', ['{ type: deleteLink, linkType: In, filter: { from: patient }, permission: can_x }'], 'effects.0.permission', /The rules of "ward" have no permission "can_x"/],
+    ['ends links between two with a permission', ['{ type: deleteLink, linkType: In, filter: { from: patient, to: ward }, permission: none }'], 'effects.0.permission', /both ends are named/],
     ['updates several at once', ['{ type: updateObject, target: others, set: { name: params.text } }'], 'effects.0.target', /is a list/],
     ['updates a target in quotes', ['{ type: updateObject, target: "\'patient\'", set: { name: params.text } }'], 'effects.0.target', /must be the name of an object/],
     ['leaves out what an object must have', ['{ type: createObject, objectType: Ward, properties: {} }'], 'effects.0', /Ward needs "name"/],
@@ -266,7 +272,7 @@ type Act @actionType { patient: Patient! @param  other: Patient! @param  alert: 
     own, { preconditions: [], effects: [], sideEffects: [], ...parse(`action: Act\n${rest}`) as Pick<ActionManifest, 'action'> }, says('Note', 'P', permissions),
   ).map(({ at, message }) => `${at.join('.')}: ${message}`);
   const write = (target: string, field: string, value: string, more = ''): string[] => (
-    run(`effects:\n  - { type: updateObject, target: ${target}, set: { ${field}: ${value} }${more} }\n`)
+    run(`effects:\n  - { type: updateObject, target: ${target}, set: { ${field}: ${value} }${target.includes('.') ? ', permission: none' : ''}${more} }\n`)
   );
   const send = (value: string, more = ''): string[] => run(`sideEffects:\n  - { name: tell, type: event, object: patient, config: { type: t, data: { x: ${value} } }${more} }\n`);
 

@@ -274,18 +274,21 @@ effects:
       status: "'DISCHARGED'"
 
   - type: deleteLink
+    permission: none
     linkType: "AdmittedTo"
     filter:
       from: "patient"
     expect: ONE
 
   - type: deleteLink
+    permission: none
     linkType: "OccupiesBed"
     filter:
       from: "patient"
     expect: ALL
 
   - type: deleteLink
+    permission: none
     linkType: "UnderCareOf"
     filter:
       from: "patient"
@@ -317,12 +320,14 @@ preconditions:
 
 effects:
   - type: deleteLink
+    permission: none
     linkType: "AdmittedTo"
     filter:
       from: "patient"
     expect: ONE
 
   - type: deleteLink
+    permission: none
     linkType: "OccupiesBed"
     filter:
       from: "patient"
@@ -1074,14 +1079,12 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
       });
 
       it('refuses a rule about a link whose object cannot be read', async () => {
-        const getObject = storage.getObject.bind(storage);
-        // The first ward that is read is the parameter, the next the one that the link leads to.
-        let wards = 0;
-        vi.spyOn(storage, 'getObject').mockImplementation(async (ctx, type, id) => (type === 'Ward' && wards++ > 0 ? null : getObject(ctx, type, id)));
-        for (const rule of ['patient.ward == null', '!has(patient.ward)']) {
-          wards = 0;
-          await refused(WITH_LINKS, rule);
-        }
+        const getLinks = storage.getLinks.bind(storage);
+        vi.spyOn(storage, 'getLinks').mockImplementation(async (...args) => {
+          const page = await getLinks(...args);
+          return { ...page, items: page.items.map((l) => ({ ...l, _toId: 'gone' })) };
+        });
+        for (const rule of ['patient.ward == null', '!has(patient.ward)']) await refused(WITH_LINKS, rule);
       });
 
       it('keeps what a rule looked at out of the audit record', async () => {
@@ -1161,7 +1164,7 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
     it.each([[true, 0], [false, 1]])('leaves the links if the condition is not met: %s', async (yes, left) => {
       await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
       const schema = { ...NHS_SCHEMA, actionTypes: parseOdl('type End @actionType { patient: Patient! @param  yes: Boolean! @param }').actionTypes };
-      const manifest = readManifest('action: End\neffects:\n  - { type: deleteLink, linkType: AdmittedTo, filter: { from: patient }, condition: params.yes }\n');
+      const manifest = readManifest('action: End\neffects:\n  - { type: deleteLink, linkType: AdmittedTo, permission: none, filter: { from: patient }, condition: params.yes }\n');
       expect((await executor.execute(manifest, { patient: patient._id, yes }, ACTOR, ACTION_CTX, schema)).errors).toEqual([]);
       expect((await storage.getLinks(REQ_CTX, patient._id, 'AdmittedTo', 'outbound')).items).toHaveLength(left);
     });
@@ -1182,6 +1185,7 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
 action: DischargePatient
 effects:
   - type: deleteLink
+    permission: none
     linkType: "AdmittedTo"
     filter:
       from: "patient"
@@ -1207,6 +1211,7 @@ effects:
 action: DischargePatient
 effects:
   - type: deleteLink
+    permission: none
     linkType: "AdmittedTo"
     filter:
       from: "patient"
@@ -1298,6 +1303,7 @@ effects:
 action: DischargePatient
 effects:
   - type: deleteLink
+    permission: none
     linkType: "AdmittedTo"
     filter:
       from: "patient"
@@ -1395,6 +1401,7 @@ effects:
 action: DischargePatient
 effects:
   - type: deleteLink
+    permission: none
     linkType: "OccupiesBed"
     filter:
       from: "patient"
@@ -1470,10 +1477,8 @@ effects:
     });
 
     it('denies the action and audits when consent is not granted (consent stage)', async () => {
-      // Step 3 of the pipeline: when a consentManager is wired and the context
-      // carries a consent purpose+subject, a denied decision must abort the
-      // action (CONSENT_DENIED) BEFORE any effect runs, and leave a denied audit
-      // record. Previously untested — only the authorize-stage denial was.
+      // A denied decision must abort the action (CONSENT_DENIED) BEFORE any effect
+      // runs, and leave a denied audit record.
       const denyConsent = {
         async checkConsent() { return { allowed: false }; },
         async checkConsentBatch() { return []; },
@@ -1486,10 +1491,7 @@ effects:
         auditWriter, sideEffectHandler, consentManager: denyConsent,
         dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
       });
-      const ctxWithConsent: ActionContext = {
-        requestContext: REQ_CTX,
-        consentSubjects: async () => [{ type: 'Patient', id: patient._id }],
-      };
+      const ctxWithConsent: ActionContext = { requestContext: REQ_CTX };
 
       const manifest = readManifest(ADMIT_PATIENT_YAML);
       const result = await consentExecutor.execute(
@@ -1600,7 +1602,7 @@ effects:
         actionTypes: parseOdl('type Probe @actionType { patient: Patient! @param  note: String @param  data: JSON @param }').actionTypes,
       };
       const yaml = `action: Probe\neffects:\n  - {type: recordConsent, subject: patient, purpose: DIRECT_CARE, decision: GRANT, evidence: "${evidence}"}\n`;
-      const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager })
+      const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager, dataSubjects: new Map() })
         .execute(readManifest(yaml), { patient: patient._id, data: { form: 'v2' } }, ACTOR, ACTION_CTX, schema);
       if (expected === 'refused') {
         expect(result.errors).toMatchObject([{ message: expect.stringContaining('evidence') }]);
@@ -1622,7 +1624,7 @@ effects:
         checkConsent: async () => ({ allowed: true }),
         recordConsent: async (...args: unknown[]) => { recorded.push(args.slice(0, 4)); },
       } as unknown as import('@openfoundry/spi').ConsentManager;
-      const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager })
+      const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager, dataSubjects: new Map() })
         .execute(readManifest(RECORD_CONSENT_YAML), { patient: patient._id, ...params }, ACTOR, ACTION_CTX, {
           ...NHS_SCHEMA,
           actionTypes: parseOdl('type RecordConsentProbe @actionType { patient: Patient! @param  consent: Boolean @param }').actionTypes,
@@ -1740,7 +1742,7 @@ effects:
         async getConsentRecord() { return []; },
       } as unknown as import('@openfoundry/spi').ConsentManager;
       const exec = executorWith({
-        storage, security: createAllowAllSecurity(), consentManager,
+        storage, security: createAllowAllSecurity(), consentManager, dataSubjects: new Map(),
       });
       return { exec, calls };
     }

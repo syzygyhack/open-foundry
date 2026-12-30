@@ -189,6 +189,19 @@ are called out under **Breaking changes**.
     of them disagrees with the packs, so that no check is lost without a word.
   - `recordConsent` in a manifest needs somebody whose consent counts, and a purpose that
     the packs name.
+- **An effect says what the caller needs on an object that nobody gave to the action.** Write
+  `permission` on an `updateObject` whose `target` is a path, such as `patient.currentBed`,
+  and on a `deleteLink` that names one end only. `permission: none` is what applied until
+  now. The shipped packs say `none` where they do this.
+- **An action asks for the consent of everybody whom it reaches,** not only of those whom its
+  parameters name: at the end of a path or on the way, in rules, values, events and
+  targets, and at the other end of links that it deletes.
+- **What a path leads to is settled before the first effect.** A link that an effect makes is
+  not followed by a later one. If a `deleteLink` finds a link that was made since the
+  action asked for permission and consent, the action fails.
+- **A list of objects holds at most 1,000.** A longer one is refused with `INVALID_PARAM`.
+- **An ID that does not exist is refused before consent is asked for.** Whoever has the
+  permission gets `INVALID_PARAM`, where it was `CONSENT_DENIED`.
 - **The consent API refuses a request if no pack names anybody,** and needs `subjectType` if
   packs name several types.
 - **The fields of a link cannot refer to objects.** A person named there was seen by no
@@ -321,7 +334,7 @@ are called out under **Breaking changes**.
   whomever the ward is a record about too, as the list of links does.
 - **Consent is asked of everybody in a list of more than 1,000 records.** Whom a record is
   about was looked up for the first 1,000. An action went on without asking the others,
-  and reads left out their records.
+  and reads left out their records. Actions now take no longer lists.
 - **An action on a record whose person cannot be told is always refused.** The gateway asked
   for consent under the ID of the record, which somebody could have recorded.
 - **An action looks up whose consent it needs only after the permission check.**

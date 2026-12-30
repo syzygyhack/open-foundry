@@ -30,7 +30,7 @@ import type {
 import { isPlatformError, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
-import { checkWritable, isReference, ruleFacts, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
+import { checkWritable, concernsSubjects, isReference, ruleFacts, subjectsOf, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
 import type { Rule, ValidationFailure } from '@openfoundry/engine';
 import type {
   ActionManifest,
@@ -71,12 +71,41 @@ function generateActionId(): string {
 /** Where an action reads objects and links: storage, or its open transaction. */
 type Reader = Pick<Transaction, 'getObject' | 'getLinks'>;
 
-/** Reads outside a transaction. */
-function storageReader(storage: StorageProvider, ctx: RequestContext): Reader {
-  return {
-    getObject: (type, id) => storage.getObject(ctx, type, id),
-    getLinks: (id, linkType, direction, options) => storage.getLinks(ctx, id, linkType, direction, options),
-  };
+/**
+ * What an action reads before its transaction. Each object is read once, however many
+ * ways lead to it, so that all steps see the same.
+ */
+class ReadOnce implements Reader {
+  private readonly objects = new Map<string, OntologyObject | null>();
+
+  constructor(private readonly storage: StorageProvider, private readonly ctx: RequestContext) {}
+
+  async getObject(type: string, id: string): Promise<OntologyObject | null> {
+    const key = `${type}:${id}`;
+    if (!this.objects.has(key)) this.objects.set(key, await this.storage.getObject(this.ctx, type, id));
+    const found = this.objects.get(key);
+    // A copy, as links are put into it: two objects that lead to each other would go round in a circle.
+    return found ? takeObject({ ...found }) : null;
+  }
+
+  getLinks(...[id, type, direction, options]: Parameters<Reader['getLinks']>): ReturnType<Reader['getLinks']> {
+    return this.storage.getLinks(this.ctx, id, type, direction, options);
+  }
+
+  /** Those objects, deleted ones too, or undefined if one of them is not there at all. */
+  async getAll(type: string, ids: ReadonlySet<string>): Promise<OntologyObject[] | undefined> {
+    const known = [...ids].flatMap((id) => this.objects.get(`${type}:${id}`) ?? []);
+    const missing = [...ids].filter((id) => !this.objects.get(`${type}:${id}`));
+    for (let i = 0; i < missing.length; i += MAX_LIST) {
+      const some = missing.slice(i, i + MAX_LIST);
+      const { items } = await this.storage.queryObjects(
+        this.ctx, type, { field: '_id', operator: 'in', value: some }, { limit: some.length, offset: 0, includeDeleted: true },
+      );
+      if (items.length < some.length) return undefined;
+      known.push(...items);
+    }
+    return known;
+  }
 }
 
 /** The transaction as the storage that validation's @unique check queries. */
@@ -155,6 +184,40 @@ class Reference {
 
 /** Whether a value is a text of its own, not a path. */
 const isText = (value: string): boolean => value.length > 1 && value.startsWith("'") && value.endsWith("'");
+
+/** How many objects a list can hold: each of them is asked about. */
+const MAX_LIST = 1000;
+
+/** What a path such as "patient.currentBed" leads to, along the links that have been followed. */
+function objectAt(path: string, context: Record<string, unknown>): OntologyObject | null {
+  let current: unknown = context;
+  for (const name of path.split('.')) {
+    if (typeof current !== 'object' || current === null || !Object.hasOwn(current, name)) return null;
+    current = (current as Record<string, unknown>)[name];
+  }
+  return isObject(current) ? current : null;
+}
+
+type LinksToEnd = Map<DeleteLinkEffect, OntologyLink[]>;
+
+/** The objects at the end of these links that the effect does not name. */
+function otherEnds({ filter, linkType }: DeleteLinkEffect, links: readonly OntologyLink[], schema: ParsedSchema): { type: string; id: string }[] {
+  if (filter.from !== undefined && filter.to !== undefined) return [];
+  const { from, to } = schema.linkTypes.find((t) => t.name === linkType)!;
+  return links.map((l) => (filter.from === undefined ? { type: from, id: l._fromId } : { type: to, id: l._toId }));
+}
+
+/** What an action changes without having been given it, with the permission that its manifest names. */
+function changedUnasked(manifest: ActionManifest, context: Context, ending: LinksToEnd, schema: ParsedSchema): { permission: string | undefined; type: string; id: string; what: string }[] {
+  return manifest.effects.flatMap((effect) => {
+    const { permission } = effect as UpdateObjectEffect | DeleteLinkEffect;
+    if (effect.type === 'deleteLink') {
+      return otherEnds(effect, ending.get(effect) ?? [], schema).map((end) => ({ ...end, permission, what: `at the other end of "${effect.linkType}"` }));
+    }
+    const target = effect.type === 'updateObject' && effect.target.includes('.') ? objectAt(effect.target, context) : null;
+    return target ? [{ type: target._type, id: target._id, permission, what: `at "${(effect as UpdateObjectEffect).target}"` }] : [];
+  });
+}
 
 /** Every value that a manifest gives to a field, an event or a webhook. */
 function valuesOf(manifest: ActionManifest): Value[] {
@@ -265,6 +328,7 @@ export class ActionExecutor {
   private readonly config: ActionExecutorConfig;
 
   constructor(config: ActionExecutorConfig) {
+    if (config.consentManager && !config.dataSubjects) throw new Error('With a consentManager, dataSubjects has to say whose consent counts');
     this.config = config;
   }
 
@@ -331,10 +395,52 @@ export class ActionExecutor {
     }
 
     // ------------------------------------------------------------------
-    // Step 3: CONSENT — call ConsentManager.checkConsent (if active)
+    // Step 3: READ — the parameters, and all that the manifest reaches from them
     // ------------------------------------------------------------------
-    if (this.config.consentManager && ctx.consentSubjects) {
-      const refusal = await this.refusalOf(await ctx.consentSubjects(params), actor, reqCtx);
+    // Everything is read here, once. What the later steps use is what was asked about.
+    const reader = new ReadOnce(this.config.storage, reqCtx);
+    const { resolved: resolvedVariables, missing } = await this.resolveParamObjects(
+      actionTypeDef,
+      params,
+      schema,
+      reader,
+    );
+    if (missing.length > 0) {
+      return failResult(actionId, missing.map((name) => (
+        { code: 'INVALID_PARAM', message: `Parameter "${name}" names an object that does not exist`, path: `params.${name}` }
+      )));
+    }
+    resolvedVariables['actor'] = { id: actor.id, roles: actor.roles, type: actor.type };
+    resolvedVariables['now'] = now();
+    resolvedVariables['params'] = params;
+
+    const reached = await this.followPaths(manifest, resolvedVariables, schema, reader);
+    let ending: LinksToEnd;
+    let about: OntologyObject[] | undefined;
+    try {
+      ending = await this.linksToEnd(manifest, resolvedVariables, reader);
+      if (this.config.consentManager) about = await this.concernedAtEnds(ending, schema, reader);
+    } catch (err) {
+      logger.error({ err: loggable(err), actionId, action: manifest.action }, 'The links to delete could not be read');
+      return failResult(actionId, [{ code: 'EFFECT_EXECUTION_ERROR', message: clientMessage(err) }]);
+    }
+
+    // The permission on what nobody gave to the action, but that it changes.
+    for (const { permission, type, id, what } of changedUnasked(manifest, resolvedVariables, ending, schema)) {
+      if (permission === 'none') continue;
+      const allowed = permission !== undefined
+        && (await this.config.security.checkObject?.(actor, permission, type, id, reqCtx))?.allowed === true;
+      if (allowed) continue;
+      const reason = `Actor ${actor.id} is not authorized to change the ${type} ${what}`;
+      await this.auditDenied(actionId, actor, actionType, reqCtx, reason);
+      return failResult(actionId, [{ code: 'AUTHORIZATION_DENIED', message: reason }]);
+    }
+
+    // ------------------------------------------------------------------
+    // Step 3b: CONSENT — of everybody whom any of that is about
+    // ------------------------------------------------------------------
+    if (this.config.consentManager) {
+      const refusal = await this.refusalOf(about && this.peopleIn([...reached, ...about], schema), actor, reqCtx);
       if (refusal) {
         const { reason, subject } = refusal;
         await this.auditDenied(actionId, actor, actionType, reqCtx, reason, { consentDenied: true, subject });
@@ -343,32 +449,8 @@ export class ActionExecutor {
     }
 
     // ------------------------------------------------------------------
-    // Step 4: PRECONDITIONS — resolve @param objects, evaluate CEL
+    // Step 4: PRECONDITIONS
     // ------------------------------------------------------------------
-    // Resolve object params from SPI before CEL evaluation
-    const { resolved: resolvedVariables, missing } = await this.resolveParamObjects(
-      actionTypeDef,
-      params,
-      schema,
-      reqCtx,
-    );
-    if (missing.length > 0) {
-      return failResult(actionId, missing.map((name) => (
-        { code: 'INVALID_PARAM', message: `Parameter "${name}" names an object that does not exist`, path: `params.${name}` }
-      )));
-    }
-
-    // Add standard variables
-    resolvedVariables['actor'] = { id: actor.id, roles: actor.roles, type: actor.type };
-    resolvedVariables['now'] = now();
-    resolvedVariables['params'] = params;
-
-    // Pre-resolve @link field paths referenced by the manifest.
-    // This populates link targets in the resolved objects so that
-    // preconditions, effects, and side-effects can traverse them
-    // (e.g. "patient.currentWard", "patient.currentBed").
-    await this.preResolveLinkPaths(manifest, resolvedVariables, schema, reqCtx);
-
     const rules = rulesOfAction(manifest, schema);
     for (const [i, rule] of rules.preconditions.entries()) {
       let holds: boolean;
@@ -411,6 +493,7 @@ export class ActionExecutor {
           affectedObjects,
           beforeStates,
           afterStates,
+          ending,
         );
       }
       await txn.commit();
@@ -552,6 +635,9 @@ export class ActionExecutor {
         });
       }
       const value = params[field.name];
+      if (Array.isArray(value) && value.length > MAX_LIST && schema.objectTypes.some((o) => o.name === field.type.name)) {
+        errors.push({ code: 'INVALID_PARAM', message: `Parameter "${field.name}" can hold at most ${MAX_LIST} objects`, path: `params.${field.name}` });
+      }
       if (Array.isArray(value) && value.includes(null) && schema.objectTypes.some((o) => o.name === field.type.name)) {
         errors.push({ code: 'INVALID_PARAM', message: `Parameter "${field.name}" is a list of objects, and none of them can be null`, path: `params.${field.name}` });
       }
@@ -568,7 +654,7 @@ export class ActionExecutor {
     actionTypeDef: ActionType,
     params: Record<string, unknown>,
     schema: ParsedSchema,
-    reqCtx: RequestContext,
+    reader: Reader,
   ): Promise<{ resolved: Context; missing: string[] }> {
     const leftOut = new Set<string>();
     const resolved: Context = { [LEFT_OUT]: leftOut };
@@ -594,8 +680,8 @@ export class ActionExecutor {
       if (isObjectType) {
         const objects: OntologyObject[] = [];
         for (const id of [paramValue].flat() as string[]) {
-          const obj = await this.config.storage.getObject(reqCtx, field.type.name, id);
-          if (obj) objects.push(takeObject(obj));
+          const obj = await reader.getObject(field.type.name, id);
+          if (obj) objects.push(obj);
           else if (!missing.includes(field.name)) missing.push(field.name);
         }
         resolved[field.name] = field.type.isList ? objects : objects[0] ?? null;
@@ -608,51 +694,91 @@ export class ActionExecutor {
     return { resolved, missing };
   }
 
-  // ─── Step 4b: Pre-resolve link paths ───
+  // ─── Step 3: What the manifest reaches ───
 
   /**
-   * Scan the manifest for dotted paths that traverse @link fields and
-   * eagerly resolve them into the context. This allows sync resolveExpression
-   * and precondition CEL evaluation to access linked objects without
-   * needing async resolution at each call site.
-   *
-   * For example, "patient.currentBed" in a transfer-ward manifest triggers:
-   *   1. Find Patient type in schema
-   *   2. Find "currentBed" field with @link(type: "OccupiesBed", direction: OUTBOUND)
-   *   3. Query getLinks(patientId, "OccupiesBed", "outbound")
-   *   4. Fetch the target Bed object
-   *   5. Cache it as patient.currentBed in the context
+   * Follows every path of the manifest along its links, and puts what it finds into the
+   * context: for "patient.currentBed" the bed of the patient. Nothing is followed again
+   * later, so rules, values and effects see the links as they were before the action.
+   * Gives every object that the action has read: the parameters, and all that a path leads
+   * to or passes through.
    */
-  private async preResolveLinkPaths(
-    manifest: ActionManifest,
-    context: Record<string, unknown>,
-    schema: ParsedSchema,
-    reqCtx: RequestContext,
-  ): Promise<void> {
-    // Collect all dotted paths from the manifest
+  private async followPaths(manifest: ActionManifest, context: Context, schema: ParsedSchema, reader: Reader): Promise<Set<OntologyObject>> {
+    const reached = new Set(Object.values(context).flat().filter(isObject));
     const paths = new Set<string>();
     const { preconditions, conditions } = rulesOfAction(manifest, schema);
     for (const rule of [...preconditions, ...conditions.values()]) {
       for (const path of this.config.rules.pathsOf(rule.id)) paths.add(path.join('.'));
     }
-
     for (const effect of manifest.effects) if (effect.type === 'updateObject') paths.add(effect.target);
     for (const value of valuesOf(manifest)) if (typeof value === 'string' && !isText(value)) paths.add(value);
 
-    // For each unique dotted path, resolve it via resolveTarget (which handles
-    // link traversal and caches results in context).
-    const resolved = new Set<string>();
     for (const path of paths) {
-      // Extract the link path prefix (e.g. "patient.currentWard" from "patient.currentWard.name")
-      const segments = path.split('.');
-      // Try progressively longer prefixes to resolve nested links
-      for (let i = 2; i <= segments.length; i++) {
-        const prefix = segments.slice(0, i).join('.');
-        if (resolved.has(prefix)) continue;
-        await this.resolveTarget(prefix, context, schema, storageReader(this.config.storage, reqCtx));
-        resolved.add(prefix);
+      const [first, ...rest] = path.split('.');
+      let current: unknown = context[first!];
+      for (const name of rest) {
+        if (typeof current !== 'object' || current === null) break;
+        if (isObject(current) && !Object.hasOwn(current, name)) await this.followLink(current, name, schema, reader);
+        // Of a list this can be one element.
+        current = Object.hasOwn(current, name) ? (current as Record<string, unknown>)[name] : undefined;
+        if (isObject(current)) reached.add(current);
       }
     }
+    return reached;
+  }
+
+  /** Puts the object that a link field leads to into the field, or null if there is no link. */
+  private async followLink(object: OntologyObject, name: string, schema: ParsedSchema, reader: Reader): Promise<void> {
+    const field = schema.objectTypes.find((t) => t.name === object._type)?.fields.find((f) => f.name === name);
+    const link = field?.directives.find((d) => d.kind === 'link');
+    // A list of links has no single target. Left out, so a rule that reads it is refused.
+    if (!link || field!.type.isList) return;
+    const outbound = link.direction === 'OUTBOUND';
+    const { items: [found] } = await reader.getLinks(object._id, link.type, outbound ? 'outbound' : 'inbound');
+    if (!found) {
+      object[name] = null;
+      return;
+    }
+    const target = await reader.getObject(field!.type.name, outbound ? found._toId : found._fromId);
+    // One that cannot be read is left out as well.
+    if (target) object[name] = target;
+  }
+
+  /** The links that each effect is to delete, as far as they are there before the action. */
+  private async linksToEnd(manifest: ActionManifest, context: Context, reader: Reader): Promise<LinksToEnd> {
+    const ending: LinksToEnd = new Map();
+    for (const effect of manifest.effects) {
+      if (effect.type !== 'deleteLink') continue;
+      const { from, to } = effect.filter;
+      // An end that the action creates has no links yet. One that is not given fails later.
+      if ([from, to].some((end) => end !== undefined && !objectAt(end, context))) continue;
+      ending.set(effect, await this.resolveDeleteLinkFilter(effect, context, reader));
+    }
+    return ending;
+  }
+
+  /** The records at the other end of these links that are about somebody, or undefined if one is not there. */
+  private async concernedAtEnds(ending: LinksToEnd, schema: ParsedSchema, reader: ReadOnce): Promise<OntologyObject[] | undefined> {
+    const idsByType = new Map<string, Set<string>>();
+    for (const { type, id } of [...ending].flatMap(([effect, links]) => otherEnds(effect, links, schema))) {
+      if (!idsByType.has(type)) idsByType.set(type, new Set());
+      idsByType.get(type)!.add(id);
+    }
+    const found: OntologyObject[] = [];
+    for (const [type, ids] of idsByType) {
+      if (!concernsSubjects(schema.objectTypes.find((t) => t.name === type)!, this.config.dataSubjects!)) continue;
+      const objects = await reader.getAll(type, ids);
+      if (!objects) return undefined;
+      // One by one: a call cannot take a hundred thousand arguments.
+      for (const object of objects) found.push(object);
+    }
+    return found;
+  }
+
+  /** Everybody whom these objects are about, or undefined if that cannot be told of one of them. */
+  private peopleIn(objects: readonly OntologyObject[], schema: ParsedSchema): ConsentSubject[] | undefined {
+    const people = objects.map((object) => subjectsOf(schema, this.config.dataSubjects!, object));
+    return people.includes(undefined) ? undefined : people.flatMap((some) => some!);
   }
 
   // ─── Step 5: Effect execution ───
@@ -666,6 +792,7 @@ export class ActionExecutor {
     affectedObjects: AffectedObject[],
     beforeStates: Map<string, Record<string, unknown>>,
     afterStates: Map<string, Record<string, unknown>>,
+    ending: LinksToEnd,
   ): Promise<void> {
     switch (effect.type) {
       case 'updateObject':
@@ -675,7 +802,7 @@ export class ActionExecutor {
         await this.executeCreateLink(effect, context, txn, schema, affectedObjects, afterStates);
         break;
       case 'deleteLink':
-        await this.executeDeleteLink(effect, context, txn, affectedObjects, beforeStates, schema);
+        await this.executeDeleteLink(effect, context, txn, affectedObjects, beforeStates, afterStates, ending);
         break;
       case 'createObject':
         await this.executeCreateObject(effect, context, txn, reqCtx, schema, affectedObjects, afterStates);
@@ -744,7 +871,7 @@ export class ActionExecutor {
     schema: ParsedSchema,
   ): Promise<void> {
     // Resolve target to an object (supports dotted paths like "patient.currentBed")
-    const target = await this.resolveTarget(effect.target, context, schema, txn);
+    const target = objectAt(effect.target, context);
     if (!target) {
       throw effectError(`Target "${effect.target}" not found in context`);
     }
@@ -794,8 +921,8 @@ export class ActionExecutor {
     affectedObjects: AffectedObject[],
     afterStates: Map<string, Record<string, unknown>>,
   ): Promise<void> {
-    const fromObj = await this.resolveTarget(effect.from, context, schema, txn);
-    const toObj = await this.resolveTarget(effect.to, context, schema, txn);
+    const fromObj = objectAt(effect.from, context);
+    const toObj = objectAt(effect.to, context);
     if (!fromObj) throw effectError(`createLink "from" param "${effect.from}" not found in context`);
     if (!toObj) throw effectError(`createLink "to" param "${effect.to}" not found in context`);
 
@@ -822,15 +949,20 @@ export class ActionExecutor {
     txn: Transaction,
     affectedObjects: AffectedObject[],
     beforeStates: Map<string, Record<string, unknown>>,
-    schema?: ParsedSchema,
+    afterStates: ReadonlyMap<string, Record<string, unknown>>,
+    ending: LinksToEnd,
   ): Promise<void> {
     // Resolve filter to concrete link IDs (Section 5.3 deleteLink resolution)
     const matchingLinks = await this.resolveDeleteLinkFilter(
       effect,
       context,
       txn,
-      schema,
     );
+    // Of any other link nobody has asked whether it may go.
+    const asked = new Set(ending.get(effect)?.map((link) => link._id));
+    if (matchingLinks.some(({ _id }) => !asked.has(_id) && !afterStates.has(`link:${effect.linkType}:${_id}`))) {
+      throw effectError(`deleteLink ${effect.linkType}: the links changed while the action ran. Try again`);
+    }
 
     const expect = effect.expect ?? 'ONE';
 
@@ -897,7 +1029,6 @@ export class ActionExecutor {
     effect: DeleteLinkEffect,
     context: Record<string, unknown>,
     reader: Reader,
-    schema?: ParsedSchema,
   ): Promise<OntologyLink[]> {
     // An end that is given has to lead to an object: without it the filter would match
     // the links of every other object as well.
@@ -905,12 +1036,12 @@ export class ActionExecutor {
     let toId: string | undefined;
 
     if (effect.filter.from) {
-      fromId = (await this.resolveTarget(effect.filter.from, context, schema, reader))?._id;
+      fromId = objectAt(effect.filter.from, context)?._id;
       if (!fromId) throw effectError(`deleteLink ${effect.linkType}: "from: ${effect.filter.from}" leads nowhere`);
     }
 
     if (effect.filter.to) {
-      toId = (await this.resolveTarget(effect.filter.to, context, schema, reader))?._id;
+      toId = objectAt(effect.filter.to, context)?._id;
       if (!toId) throw effectError(`deleteLink ${effect.linkType}: "to: ${effect.filter.to}" leads nowhere`);
     }
 
@@ -1088,84 +1219,5 @@ export class ActionExecutor {
     if (Array.isArray(current)) return current.map((item: unknown) => (isObject(item) ? item._id : item));
 
     return current ?? null;
-  }
-
-  /**
-   * Resolve a dotted target path to an OntologyObject.
-   *
-   * Unlike resolveExpression (which returns _id for objects), this returns
-   * the full object so the executor can read _type and _id from it.
-   * Supports both flat keys ("patient") and dotted paths ("patient.currentBed").
-   *
-   * When a path segment refers to a @link field (e.g. "currentBed" on Patient),
-   * the link is followed via `reader` to resolve the target object.
-   * Resolved link targets are cached in context to avoid redundant queries.
-   */
-  private async resolveTarget(
-    target: string,
-    context: Record<string, unknown>,
-    schema?: ParsedSchema,
-    reader?: Reader,
-  ): Promise<OntologyObject | null> {
-    const parts = target.split('.');
-    let current: unknown = context;
-
-    for (const part of parts) {
-      if (current === null || current === undefined) return null;
-      if (typeof current !== 'object') return null;
-
-      // A link that was absent is looked up again: an earlier effect may have made it.
-      const next = (current as Record<string, unknown>)[part];
-      if (next !== undefined && next !== null) {
-        current = next;
-        continue;
-      }
-
-      // Property not found directly. If current is an OntologyObject,
-      // check if 'part' is a @link field and follow the link.
-      const obj = current as Record<string, unknown>;
-      if (schema && reader && isObject(obj)) {
-        const objTypeDef = schema.objectTypes.find((ot) => ot.name === obj['_type']);
-        if (objTypeDef) {
-          const linkField = objTypeDef.fields.find((f) => f.name === part);
-          const linkDir = linkField?.directives.find((d) => d.kind === 'link') as
-            | { kind: 'link'; type: string; direction: string }
-            | undefined;
-
-          // A list of links has no single target. Left out, so a rule that reads it is refused.
-          if (linkDir && linkField?.type.isList) return null;
-          if (linkDir) {
-            const direction = linkDir.direction.toLowerCase() as 'outbound' | 'inbound';
-            const page = await reader.getLinks(
-              obj['_id'] as string,
-              linkDir.type,
-              direction,
-            );
-            const link = page.items[0];
-            if (link) {
-              const targetId = direction === 'outbound' ? link._toId : link._fromId;
-              const targetType = direction === 'outbound' ? link._toType : link._fromType;
-              const resolved = await reader.getObject(targetType, targetId);
-              if (resolved) {
-                takeObject(resolved);
-                // Cache in context so subsequent references don't re-query
-                (current as Record<string, unknown>)[part] = resolved;
-                current = resolved;
-                continue;
-              }
-            }
-            // No link (e.g. patient has no current bed) is null to rules. One whose
-            // object cannot be read is left out, so a rule that asks is refused.
-            if (!link) (current as Record<string, unknown>)[part] = null;
-            return null;
-          }
-        }
-      }
-
-      // Truly not found
-      return null;
-    }
-
-    return isObject(current) ? current : null;
   }
 }

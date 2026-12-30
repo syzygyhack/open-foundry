@@ -370,6 +370,29 @@ Use `actor.hasRole(...)` in a precondition only where a role depends on the fact
 time. If an action takes a report and its case, a caller could give the case of another
 report. Add a precondition: `sar.caseRef == investigationCase.id`.
 
+**Objects that nobody gave to the action.** An effect can change an object at the end of a
+path, or delete links and so change what is at their other end. Say what the caller needs
+there, or `none`:
+
+```yaml
+effects:
+  - type: updateObject
+    target: "patient.currentBed"
+    permission: can_clean
+    set:
+      status: "'CLEANING'"
+  - type: deleteLink
+    linkType: "OccupiesBed"
+    filter:
+      from: "patient"
+    permission: none
+    expect: ALL
+```
+
+If the target is a parameter, or both ends of the link are named, leave it out: that is
+said where they come from. `none` never waives consent: everybody whom the action
+reaches by a path is asked, also where it only reads something.
+
 ### Whose Consent Counts
 
 A pack with a schema says which of its types are people whose consent counts:

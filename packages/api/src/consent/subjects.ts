@@ -18,7 +18,7 @@
  */
 
 import { concernsSubjects, subjectFields, subjectsOf } from '@openfoundry/engine';
-import type { ActionType, ObjectType } from '@openfoundry/odl';
+import type { ObjectType } from '@openfoundry/odl';
 import type { ConsentSubject, FilterExpression, OntologyLink, OntologyObject, RequestContext } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
@@ -182,32 +182,4 @@ export async function consentingFilter(
   }
   const allowed = await gate.filter(page.items, user.id, requestContext.tenantId);
   return { and: [{ field: '_id', operator: 'in', value: allowed.map((o) => o._id) }, filter] };
-}
-
-/**
- * Every data subject an action's object parameters name or refer to, for the
- * consent step, or undefined if one of them cannot be told: the action is then
- * refused.
- */
-export async function actionConsentSubjects(
-  action: ActionType,
-  params: Record<string, unknown>,
-  ctx: RequestContext,
-  deps: ApiDependencies,
-): Promise<ConsentSubject[] | undefined> {
-  const found: ConsentSubject[] = [];
-  for (const field of action.fields) {
-    const obj = deps.schema.objectTypes.find((o) => o.name === field.type.name);
-    if (!obj) continue;
-    // The executor has refused anything but IDs.
-    const ids = [params[field.name] ?? []].flat().filter((v): v is string => typeof v === 'string' && v !== '');
-    if (deps.dataSubjects.has(obj.name)) found.push(...ids.map((id) => ({ type: obj.name, id })));
-    if (subjectFields(obj, deps.dataSubjects).length === 0) continue;
-    for (const object of await loadByIds(obj.name, [...new Set(ids)], deps, ctx)) {
-      const subjects = subjectsOf(deps.schema, deps.dataSubjects, object);
-      if (!subjects) return undefined;
-      found.push(...subjects);
-    }
-  }
-  return found;
 }

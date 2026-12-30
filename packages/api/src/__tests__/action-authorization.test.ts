@@ -176,6 +176,26 @@ describe('the relations between objects of the shipped packs', () => {
   });
 });
 
+describe('an object that an action reaches by itself', () => {
+  it('is asked about by its name in the permission rules', async () => {
+    const { security, checked } = layer(new Map(), ['editor bank_account:a1']);
+    const ask = (permission: string, id: string) => security.checkObject!(actor(), permission, 'BankAccount', id, ctx);
+    expect([(await ask('editor', 'a1')).allowed, (await ask('editor', 'a2')).allowed, (await ask('viewer', 'a1')).allowed]).toEqual([true, false, false]);
+    expect(checked).toHaveLength(3);
+  });
+
+  it('needs this permission in the shipped actions', () => {
+    const reached = [...shipped.manifests.values()].flatMap(({ action, effects }) => effects.flatMap((e) => (
+      e.type === 'updateObject' && e.target.includes('.') ? [`${action} changes ${e.target}: ${e.permission}`]
+        : e.type === 'deleteLink' && !(e.filter.from && e.filter.to) ? [`${action} ends ${e.linkType}: ${e.permission}`] : []
+    )));
+    expect(reached.sort()).toEqual([
+      'DischargePatient changes patient.currentBed: none', 'DischargePatient ends AdmittedTo: none', 'DischargePatient ends OccupiesBed: none', 'DischargePatient ends UnderCareOf: none',
+      'TransferWard changes patient.currentBed: none', 'TransferWard ends AdmittedTo: none', 'TransferWard ends OccupiesBed: none',
+    ]);
+  });
+});
+
 describe('the exemption from recorded consent', () => {
   it('is that of the shipped packs', () => {
     expect([...consentExemptionsOf(shipped.dataSubjects)]).toEqual([['Patient', { purpose: 'DIRECT_CARE', permission: 'viewer', resource: 'patient' }]]);

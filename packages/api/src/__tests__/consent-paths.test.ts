@@ -295,9 +295,11 @@ type Paint @actionType { room: Room! @param  text: String! @param }
     const notes: string[] = [];
     for (let i = 0; i <= 1000; i += 1) notes.push(await env.create('Note', { patient: a }));
     const seen = async () => (await consentGateForType('Note', env.deps)!.filterIds(notes, 'u', T1)).size;
-    expect([await seen(), await run('Review', { notes })]).toEqual([1001, 'ok']);
+    expect(await seen()).toBe(1001);
+    // An action takes 1,000 at most, and asks about the last of them too.
+    expect([await run('Review', { notes }), await run('Review', { notes: notes.slice(1) })]).toEqual(['INVALID_PARAM', 'ok']);
     notes.push(await env.create('Note', { patient: refuses }));
-    expect([await seen(), await run('Review', { notes })]).toEqual([1001, 'CONSENT_DENIED']);
+    expect([await seen(), await run('Review', { notes: notes.slice(2) })]).toEqual([1001, 'CONSENT_DENIED']);
   });
 
   it('asks for no consent when no subject is involved', async () => {

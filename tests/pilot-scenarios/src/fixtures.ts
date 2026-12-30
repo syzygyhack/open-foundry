@@ -316,18 +316,21 @@ effects:
       status: "'DISCHARGED'"
 
   - type: deleteLink
+    permission: none
     linkType: "AdmittedTo"
     filter:
       from: "patient"
     expect: ONE
 
   - type: deleteLink
+    permission: none
     linkType: "OccupiesBed"
     filter:
       from: "patient"
     expect: ALL
 
   - type: deleteLink
+    permission: none
     linkType: "UnderCareOf"
     filter:
       from: "patient"
@@ -360,12 +363,14 @@ preconditions:
 
 effects:
   - type: deleteLink
+    permission: none
     linkType: "AdmittedTo"
     filter:
       from: "patient"
     expect: ONE
 
   - type: deleteLink
+    permission: none
     linkType: "OccupiesBed"
     filter:
       from: "patient"

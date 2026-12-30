@@ -2,9 +2,8 @@
  * Values of the wrong type, and names that the action does not have, are refused
  * before any rule sees them. REST passes on whatever JSON the client sent.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
-import type { AuditRecord } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { readManifest } from './read-manifest.js';
 import { executorWith } from './with-rules.js';
@@ -98,49 +97,4 @@ describe('the types of action parameters', () => {
     expect(seen).toMatchObject({ flag: false, texts: ['a'], params: { flag: false, texts: ['a'] } });
   });
 
-  it('looks for the people concerned only when the parameters and the permission are right', async () => {
-    const consentSubjects = vi.fn(async () => [{ type: 'Patient', id: 'p1' }]);
-    const attempt = async (params: Record<string, unknown>, allowed: boolean) => (await executorWith({
-      storage: new MemoryStorageProvider(),
-      security: { checkPermission: async () => ({ allowed }) },
-      consentManager: { checkConsent: async () => ({ allowed: false }) } as never,
-      dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
-    }).execute(manifest, params, { id: 'u1', type: 'user', roles: [] }, {
-      requestContext: { tenantId: 't1', actorId: 'u1' }, consentSubjects,
-    }, schema)).errors[0]?.code;
-    expect(await attempt({ needed: 'true' }, true)).toBe('INVALID_PARAM');
-    expect(await attempt({ needed: true }, false)).toBe('AUTHORIZATION_DENIED');
-    expect(consentSubjects).not.toHaveBeenCalled();
-    expect(await attempt({ needed: true }, true)).toBe('CONSENT_DENIED');
-    expect(consentSubjects).toHaveBeenCalledWith({ needed: true });
-  });
-
-  it('asks each person once, for the purpose of their type, and stops at the first refusal', async () => {
-    const audited: AuditRecord[] = [];
-    const attempt = async (people: { type: string; id: string }[] | undefined) => {
-      const asked: unknown[] = [];
-      const { errors } = await executorWith({
-        storage: new MemoryStorageProvider(),
-        security: { checkPermission: async () => ({ allowed: true }) },
-        auditWriter: { write: async (record) => { audited.push(record); } },
-        consentManager: { checkConsent: async (person: { id: string }, purpose: string) => { asked.push([person, purpose]); return { allowed: person.id !== 'no' }; } } as never,
-        dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }], ['Client', { purpose: 'KYC' }]]),
-      }).execute(manifest, { needed: true }, { id: 'u1', type: 'user', roles: [] }, {
-        requestContext: { tenantId: 't1', actorId: 'u1' }, consentSubjects: async () => people,
-      }, schema);
-      return { error: errors[0], asked };
-    };
-    const [patient, client] = [{ type: 'Patient', id: '1' }, { type: 'Client', id: '1' }];
-    expect((await attempt([patient, client, { ...patient }])).asked).toEqual([[patient, 'DIRECT_CARE'], [client, 'KYC']]);
-    expect((await attempt([])).error).toBeUndefined();
-
-    audited.length = 0;
-    const refusing = { type: 'Client', id: 'no' };
-    expect(await attempt([refusing, patient])).toEqual({ error: { code: 'CONSENT_DENIED', message: 'Consent denied for purpose KYC' }, asked: [[refusing, 'KYC']] });
-    expect(audited).toEqual([expect.objectContaining({ operation: expect.objectContaining({ objectType: 'Client', objectId: 'no' }) as unknown })]);
-
-    for (const unclear of [undefined, [{ type: 'Ward', id: '1' }]]) {
-      expect(await attempt(unclear)).toMatchObject({ error: { code: 'CONSENT_DENIED' }, asked: [] });
-    }
-  });
 });

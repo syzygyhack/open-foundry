@@ -6,7 +6,7 @@
  */
 
 import type { SideEffect } from '../manifest.js';
-import type { AuditRecord, ConsentSubject, StorageProvider, RequestContext } from '@openfoundry/spi';
+import type { AuditRecord, StorageProvider, RequestContext } from '@openfoundry/spi';
 
 // ---------------------------------------------------------------------------
 // Actor identity
@@ -28,12 +28,6 @@ export interface ActionActor {
 export interface ActionContext {
   /** SPI request context (tenant, traceId). */
   requestContext: RequestContext;
-  /**
-   * Finds everybody whom the action concerns; each must consent. Undefined if that cannot
-   * be told, and then the action is refused. Asked with the checked parameters, and only
-   * once the actor is known to have permission.
-   */
-  consentSubjects?: (params: Record<string, unknown>) => Promise<readonly ConsentSubject[] | undefined>;
 }
 
 // ---------------------------------------------------------------------------
@@ -49,6 +43,20 @@ export interface SecurityLayer {
     actor: ActionActor,
     actionType: string,
     params: Record<string, unknown>,
+    ctx: RequestContext,
+  ): Promise<PermissionResult>;
+
+  /**
+   * Whether the actor has a permission on an object that an action changes without having
+   * been given it: at the end of a path, or of a link that it deletes. Without this
+   * method, an action for which a manifest names such a permission is refused.
+   */
+  checkObject?(
+    actor: ActionActor,
+    permission: string,
+    /** The object type, as the schema names it. */
+    type: string,
+    id: string,
     ctx: RequestContext,
   ): Promise<PermissionResult>;
 }
@@ -191,7 +199,7 @@ export interface ActionExecutorConfig {
   /** Holds the rules that `packRules` gives for the schema and the manifests. */
   rules: import('@openfoundry/engine').Rules;
   consentManager?: import('@openfoundry/spi').ConsentManager;
-  /** Whose consent counts, by the name of their type, and what an action on them is for. */
+  /** Whose consent counts, by the name of their type, and what an action on them is for. Required with a `consentManager`. */
   dataSubjects?: ReadonlyMap<string, { readonly purpose: string }>;
   sideEffectHandler?: SideEffectHandler;
   auditWriter?: AuditWriter;

@@ -102,6 +102,10 @@
           "type": "string",
           "minLength": 1
         },
+        "permission": {
+          "type": "string",
+          "minLength": 1
+        },
         "set": {
           "type": "object",
           "additionalProperties": {
@@ -188,6 +192,10 @@
             }
           },
           "minProperties": 1
+        },
+        "permission": {
+          "type": "string",
+          "minLength": 1
         },
         "expect": {
           "enum": [

@@ -25,10 +25,11 @@ effects:
       toWard: "toWard"
       transferDate: "now"
       reason: "params.reason"
-  # Reset old bed status (uses immutable snapshot, so patient.currentBed
-  # still resolves to the pre-effect bed)
+  # patient.currentBed is the bed of before the action, whatever the effects do. Whoever may
+  # transfer the patient frees it, with no right on the bed or on the ward that they leave.
   - type: updateObject
     target: "patient.currentBed"
+    permission: none
     condition: "patient.currentBed != null"
     set:
       status: "'CLEANING'"
@@ -38,6 +39,7 @@ effects:
     linkType: "AdmittedTo"
     filter:
       from: "patient"
+    permission: none
     expect: ONE
 
   # Release current bed
@@ -45,6 +47,7 @@ effects:
     linkType: "OccupiesBed"
     filter:
       from: "patient"
+    permission: none
     expect: ALL
 
   # Create new admission link to destination ward
