@@ -30,19 +30,22 @@ my-pack/
     links.odl
     actions.odl
   actions/
-    do-something.yaml      # Action manifests (CEL preconditions + effects)
+    activate-widget.yaml   # Action manifests (CEL preconditions + effects)
   seeds/
     bootstrap.yaml         # Bootstrap seed data (optional)
   connectors/
-    source-jdbc.yaml       # Connector configs (optional)
+    widgets-rest.yaml      # Connector configs (optional)
   permissions/
     roles.fga              # Who may see and do what (required for object types)
     field-permissions.yaml # Who sees which fields (optional)
 ```
 
+The examples below whose first line names one of these files make up this pack, and it loads.
+
 ### pack.yaml
 
 ```yaml
+# pack.yaml
 format: 1
 name: my-pack
 version: 0.1.0
@@ -56,14 +59,12 @@ dependencies:
 # and the FDP/CDM projection (/api/v1/cdm/*) are NHS-shaped and only mounted when
 # a loaded pack declares them — so a deployment without an NHS-style pack does
 # not expose these endpoints. Most packs omit this.
-capabilities:
-  - cdm
-  - fhir
+# capabilities:
+#   - cdm
+#   - fhir
 
-# The types that are people whose consent counts, {} for nobody.
-dataSubjects:
-  Client:
-    purpose: KYC
+# The types that are people whose consent counts, here nobody.
+dataSubjects: {}
 
 schema:
   - schema/types.odl
@@ -71,13 +72,13 @@ schema:
   - schema/actions.odl
 
 actions:
-  - actions/do-something.yaml
+  - actions/activate-widget.yaml
 
 seeds:
   - seeds/bootstrap.yaml
 
 connectors:
-  - connectors/source-jdbc.yaml
+  - connectors/widgets-rest.yaml
 
 permissions:
   - permissions/roles.fga
@@ -122,8 +123,10 @@ pnpm --filter @openfoundry/packs... build
 node packages/packs/dist/cli.js validate path/to/my-pack domain-packs/core
 ```
 
-This runs every check that the gateway runs when it starts, and prints everything
-that is wrong with its file and line. Name the packs that yours depends on as well.
+This checks the packs as the gateway does when it starts, and prints everything that is
+wrong with its file and line. Name the packs that yours depends on as well. It does not know the
+settings of a deployment, which the gateway compares with the packs: the
+[exemption from consent](#whose-consent-counts), for example.
 If nothing is wrong, it lists what the actions of each pack send and where. Read that
 before you install a pack.
 
@@ -132,6 +135,7 @@ A pack for v0.4 has to be [moved over](migrating-packs.md) first.
 ### ODL Schema Files
 
 ```graphql
+# schema/types.odl
 type Widget @objectType {
   id: ID! @primary
   serialNumber: String @unique @indexed
@@ -144,11 +148,17 @@ enum WidgetStatus {
   INACTIVE
   RETIRED
 }
+```
 
-type BelongsTo @linkType(from: "Widget", to: "Widget", cardinality: MANY_TO_ONE) {
+```graphql
+# schema/links.odl
+type PartOf @linkType(from: "Widget", to: "Widget", cardinality: MANY_TO_ONE) {
   id: ID! @primary
 }
+```
 
+```graphql
+# schema/actions.odl
 type ActivateWidget @actionType {
   widget: Widget! @param(permission: "can_activate")
   reason: String @param
@@ -181,6 +191,7 @@ objects. Interfaces and own scalars do not exist. The
 types, by the roles that a login gives:
 
 ```yaml
+# permissions/field-permissions.yaml
 - objectType: Widget
   alwaysVisible: [name, status]
   fieldsByRole:
@@ -197,6 +208,7 @@ other packs that use it must list its namespace under `dependencies`.
 ### Action Manifests
 
 ```yaml
+# actions/activate-widget.yaml
 action: ActivateWidget
 
 preconditions:
@@ -208,11 +220,36 @@ effects:
     target: "widget"
     set:
       status: "'ACTIVE'"
+
+sideEffects:
+  - type: event
+    name: widgetActivated
+    object: widget
+    config:
+      type: example.widget.activated
+      data:
+        widgetId: "widget.id"
+
+  - type: webhook
+    name: tellMaintenance
+    object: widget
+    config:
+      url: "${MAINTENANCE_WEBHOOK_URL}"
+      body:
+        widgetId: "widget.id"
 ```
 
 Action names must match an `@actionType` declared in the pack's ODL schema. A value is a
 path, such as `widget.name` or `params.reason`, or a text in quotes of its own, as above.
 Paths, types and required fields are checked when the pack loads.
+
+**Events and webhooks** are sent once the effects are stored. One that cannot be sent is logged,
+and does not undo the action. Each names the `object` that it is about. An event carries the ID of that
+object, the name of the action, the time, and what stands under `data`. A webhook sends what stands under
+`body`, and nothing else of the action. The `url` of a webhook is an address, or takes it from a setting of the
+gateway, as here; `headers` can do the same. A pack can read only settings whose name contains
+`WEBHOOK` and consists of capital letters, digits and `_`, and two packs cannot read the same one. The
+[deployment guide](../deploy/README.md#webhooks-of-actions) says where to set them.
 
 If an action sends a field that not everybody may see, or copies it to where others see
 it, list the path under `discloses` of that effect, event or webhook. The
@@ -221,6 +258,7 @@ it, list the path under `discloses` of that effect, event or webhook. The
 ### Connector Configs
 
 ```yaml
+# connectors/widgets-rest.yaml
 datasource: Widget_API
 connector: rest              # Must match a registered ConnectorPlugin (rest, jdbc)
 connection:
@@ -250,28 +288,29 @@ The `connector` field must reference a plugin type registered in the `ConnectorR
 ### Seed Data (Bootstrap)
 
 Seed manifests declare objects and links to create at startup. This solves the
-bootstrap problem — packs that require initial data (e.g., a root Instance, default
-Approach objects) before any action can run.
+bootstrap problem: a pack can need data that is there before any action can run.
 
 ```yaml
 # seeds/bootstrap.yaml
 objects:
-  - type: Instance
-    ref: default-instance     # What the other seeds call it
+  - type: Widget
+    ref: pump                 # What the other seeds call it
     fields:
-      name: "Default Instance"
+      serialNumber: "W-0001"
+      name: "Pump"
       status: ACTIVE
 
-  - type: Approach
-    ref: risk-based
+  - type: Widget
+    ref: valve
     fields:
-      name: "Risk-Based Approach"
-      description: "Standard RBA methodology"
+      serialNumber: "W-0002"
+      name: "Valve"
+      status: INACTIVE
 
 links:
-  - type: EmploysApproach
-    from: default-instance
-    to: risk-based
+  - type: PartOf
+    from: valve
+    to: pump
 ```
 
 **Seed format:**
@@ -336,6 +375,7 @@ seeds:
 ### Permission Rules
 
 ```
+# permissions/roles.fga
 type widget
   relations
     define owner: [user]
@@ -437,7 +477,9 @@ refers to one in a field (`client: Client!`), and no action on them runs. `{}` m
 nobody is asked. Each type is named by the pack that defines it.
 
 The `exemption` is a permission of the type. It is in force only if the deployment sets
-`CONSENT_DIRECT_CARE_EXEMPTION=true`, and then only one type of all packs can have one.
+`CONSENT_DIRECT_CARE_EXEMPTION=true`, and then only one type of all packs can have one, or the
+gateway does not start. The Compose stack sets it, for `nhs-acute`: to load another pack with an exemption
+beside that one, set it to `false`, or leave one of the two out.
 
 The purpose is the text under which consent is recorded. If you have records already, keep
 it exactly as it was.
@@ -482,7 +524,7 @@ checked, and has no effect so far:
 **Governance is deployment policy, not NHS-fixed.** A deployment decides who may grant
 relationships and record consent (`RELATIONSHIP_GRANTER_ROLES`,
 `CONSENT_RECORDER_ROLES`, default `admin`), and whether the exemptions that packs name are
-in force (`CONSENT_DIRECT_CARE_EXEMPTION`, default off). Whose consent counts, and for
+in force (`CONSENT_DIRECT_CARE_EXEMPTION`, default off, but on in the Compose stack). Whose consent counts, and for
 what, is said by the packs. See `deploy/.env.example` and `deploy/README.md`.
 
 ### Docker Compose
@@ -518,9 +560,14 @@ docker compose up -d api-gateway
 
 ### Helm / Kubernetes
 
-Add entries to `domainPacksExtra.sources` in `values.yaml`:
+Add the pack to `domainPacks` and its volume to `domainPacksExtra.sources` in your values:
 
 ```yaml
+# The packs to load. An empty list loads all that are found.
+domainPacks:
+  - name: nhs-acute
+  - name: my-pack
+
 domainPacksExtra:
   sources:
     - name: my-pack
@@ -537,31 +584,8 @@ Supported volume types:
 | Type | Use Case |
 |------|----------|
 | `persistentVolumeClaim` | Pre-provisioned PVC with pack files |
-| `configMap` | Small packs stored as ConfigMap data |
-| `emptyDir` | Combined with an init container (e.g. git clone) |
-
-Example with a git-sync init container:
-
-```yaml
-domainPacksExtra:
-  sources:
-    - name: partner-pack
-      mountPath: /external-packs/partner
-      emptyDir: {}
-
-# Add to api-gateway pod spec:
-apiGateway:
-  initContainers:
-    - name: git-sync
-      image: k8s.gcr.io/git-sync/git-sync:v4.0.0
-      args:
-        - --repo=https://github.com/org/partner-pack.git
-        - --root=/external-packs/partner
-        - --one-time
-      volumeMounts:
-        - name: pack-partner-pack
-          mountPath: /external-packs/partner
-```
+| `configMap` | The name of a ConfigMap. It has no folders, so `pack.yaml` lists the files by their names alone |
+| `emptyDir` | A folder that something else fills before the gateway starts. The chart has no setting for that: add an init container to the deployment yourself, for example with Kustomize |
 
 ## Boot Sequence
 
@@ -573,15 +597,17 @@ When the api-gateway starts:
 
 3. **Compilation** — Every file of the packs is read and checked: their structure, their references to each other, and every rule. If anything is wrong, the gateway lists all of it and exits before it has written anything.
 
-4. **Storage** — The schema is converted to an `OntologySchema` and applied. Seeds that are not there yet are then created.
+4. **Storage** — The schema is converted to an `OntologySchema` and applied.
 
-5. **Connectors** — Connector files are checked against the registered plugins.
+5. **Registration** — Each loaded pack is recorded in the `_domain_packs` table, if storage is PostgreSQL.
 
-6. **OpenFGA Sync** — The permission rules of all packs are written to the OpenFGA store as one model.
+6. **Seeds** — Seeds that are not there yet are created.
 
-7. **Registration** — Each loaded pack is recorded in the `_domain_packs` Postgres table and exposed via Prometheus gauge `openfoundry_pack_loaded{name,version,origin}`.
+7. **OpenFGA** — The permission rules of all packs are written to the OpenFGA store as one model, and then the permissions of the seeded links.
 
-8. **OpenAPI** — An OpenAPI 3.0.3 spec is generated from the merged schema and served at `/api/v1/openapi.json`.
+8. **Connectors** — Connector files are checked against the registered plugins.
+
+9. **Serving** — The API is made from the merged schema, with its OpenAPI 3.0.3 specification at `/api/v1/openapi.json`. The gauge `openfoundry_pack_loaded{name,version,origin}` names each pack.
 
 ## Introspection
 
@@ -633,7 +659,7 @@ curl http://localhost:4000/admin/packs | jq .
 ### GET /api/v1/openapi.json
 
 Returns a full OpenAPI 3.0.3 specification for the REST API, auto-generated from the
-merged schema. Includes all object type CRUD routes, action execution endpoints,
+merged schema. Includes the routes that read each object type, action execution endpoints,
 filter parameters, component schemas (with enums), and security definitions.
 
 ```bash
@@ -680,7 +706,8 @@ start if a dependency is not loaded or too old.
 | "This folder of packs is not there" | A path in `DOMAIN_PACKS_EXTRA_DIRS` does not exist in the container | Check the mount |
 | Pack discovered but not loaded | `DOMAIN_PACKS` filter doesn't include the pack name | Add pack name to `DOMAIN_PACKS` or remove the filter |
 | The gateway exits with "The packs cannot be loaded" | Something in a pack is wrong or unknown | The message lists every problem with file and line; `odl validate` gives the same list |
-| "this is a pack for v0.4" | `pack.yaml` has no `format: 1` | Move the pack over; see *Breaking changes* in the changelog |
+| "this is a pack for v0.4" | `pack.yaml` has no `format: 1` | [Move the pack over](migrating-packs.md) |
+| "odl migrate" left points to settle | `pack.yaml` still has the list `unsettled` | Go through it, then delete it |
 | Connector type warning | `connector` field doesn't match a registered plugin | Use `jdbc` or `rest`; custom plugins require code changes |
 | Boot log says `Seed: created N object(s)` but API queries return `totalCount: 0` | Seeds were written under the default `system` tenant, which is isolated from request tenants | Set `SEED_TENANT` to the tenant your API requests use (e.g. `default`) and re-seed |
 | Seeded objects look empty in the database | Inspecting the Apache AGE label table, whose vertices are id-only by design | Read the relational table `public.<snake_case_type>` — one column per property |
@@ -698,18 +725,15 @@ config is well-formed and uses a known plugin type, but no data ingestion occurs
 
 ## Testing
 
-The API package includes CI fixture tests using a minimal external pack at
-`packages/api/src/__tests__/fixtures/external-pack/`. These tests verify schema loading,
-action manifest cross-referencing, permission rules, connector parsing,
-seed manifest loading, origin tracking, env var loading, and dependency validation —
-without requiring any external repository.
+`odl validate` finds what the gateway would refuse in the pack itself. It does not know the settings of
+the deployment, nor which connectors the gateway has: for an unknown one, look for a warning in
+its log. To see the actions work, load it in development mode, as the [tutorial](first-domain-pack.md#6-load-the-pack) does,
+and run each of them. To see roles and permissions refuse somebody, run in
+[production mode](../deploy/README.md#development-mode-vs-production-mode).
 
-A separate OpenAPI test verifies spec generation from the nhs-acute schema, covering
-path generation, component schemas, enum definitions, filter parameters, and security
-definitions.
-
-Run fixture tests:
+The repository tests the loading of an external pack with the one in
+`packages/api/src/__tests__/fixtures/external-pack/`, and the examples on this page:
 
 ```bash
-cd packages/api && pnpm vitest run -t "CI fixture"
+pnpm --filter @openfoundry/packs exec vitest run guide
 ```

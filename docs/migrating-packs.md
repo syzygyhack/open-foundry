@@ -87,7 +87,9 @@ Neither command can tell whether these matter to you:
 Remove `CONSENT_SUBJECT_TYPES`, `CONSENT_PURPOSES`, `DEFAULT_CONSENT_PURPOSE` and
 `CONSENT_EXEMPTION_PURPOSE` from your settings, but only once `dataSubjects` in the packs says the
 same. While they are set, the gateway compares them with the packs and does not start if they disagree:
-start it once with them, and then remove them. `CONSENT_DIRECT_CARE_EXEMPTION` stays. Webhooks need their addresses in settings whose name contains `WEBHOOK`.
+start it once with them, and then remove them. `CONSENT_DIRECT_CARE_EXEMPTION` stays. A webhook that takes its address
+or a header from a setting can read only those whose name contains `WEBHOOK` and consists of capital
+letters, digits and `_`.
 
 Try the pack against a copy of your data before you upgrade: run each action as somebody who
 may, and as somebody who may not.

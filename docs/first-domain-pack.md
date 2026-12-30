@@ -22,8 +22,8 @@ guide](../deploy/README.md), and about twenty minutes.
 
 ## 1. The manifest
 
-A pack is a directory with a `pack.yaml` that lists its parts. Create
-`library-pack/pack.yaml`:
+A pack is a directory with a `pack.yaml` that lists its parts. In your checkout of
+this repository, create `library-pack/pack.yaml`:
 
 ```yaml
 format: 1
@@ -327,24 +327,24 @@ objects name it. Keep it as it is once the pack is in use.
 > **The trap:** seeds are written under `SEED_TENANT`, which defaults to the
 > isolated `system` tenant. Reads are tenant-scoped, so with the default your
 > data is stored correctly but **invisible** to API queries — the boot log will
-> cheerfully say `Seed: created 3 object(s)`. Set `SEED_TENANT` to the tenant
+> cheerfully say `Seed: created 2 object(s)`. Set `SEED_TENANT` to the tenant
 > your requests use.
 
 ## 6. Load the pack
 
-Check it first. This runs every check that the gateway runs when it starts, and
-prints what is wrong with its file and line:
+Check it first, from the root of the checkout. This prints what is wrong with its file
+and line:
 
 ```bash
 pnpm --filter @openfoundry/packs... build
-node packages/packs/dist/cli.js validate examples/library-pack domain-packs/core
+node packages/packs/dist/cli.js validate library-pack domain-packs/core
 ```
 
 Point the gateway at your pack directory and name it in `DOMAIN_PACKS`:
 
 ```bash
 cd deploy
-DOMAIN_PACKS_HOST_DIR=../examples/library-pack \
+DOMAIN_PACKS_HOST_DIR=../library-pack \
 DOMAIN_PACKS_EXTRA_DIRS=/external-packs \
 DOMAIN_PACKS=core,library \
 SEED_TENANT=default \
@@ -362,8 +362,8 @@ missing:
 docker compose logs api-gateway | grep -E "Schema:|Seed:|Capabilities:"
 ```
 
-You should see your object and link types counted, and `Seed: created 3
-object(s) ... (tenant 'default')`.
+You should see your object and link types counted, and `Seed: created 2
+object(s) ... (tenant 'default')`. At a later start nothing is created again.
 
 ## 7. Lend a book
 
