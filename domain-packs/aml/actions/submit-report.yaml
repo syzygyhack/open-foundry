@@ -1,7 +1,5 @@
 # actions/submit-report.yaml
 action: SubmitReport
-version: 1
-reversible: false
 
 preconditions:
   - expr: "sar.status == 'DRAFT'"
@@ -13,17 +11,18 @@ effects:
   - type: updateObject
     target: "sar"
     set:
-      status: "SUBMITTED"
+      status: "'SUBMITTED'"
 
   - type: updateObject
     target: "investigationCase"
     set:
-      status: "CLOSED_SAR_FILED"
+      status: "'CLOSED_SAR_FILED'"
       closeDate: "now"
 
 sideEffects:
   - name: emitSarSubmittedEvent
     type: event
+    object: "sar"
     config:
       type: "aml.sar.submitted"
       data:
@@ -33,14 +32,10 @@ sideEffects:
 
   - name: notifyRegulatorySystem
     type: webhook
+    object: "sar"
     config:
       url: "${REGULATORY_WEBHOOK_URL}"
-      method: POST
       body:
         sarNumber: "sar.sarNumber"
         filingDate: "sar.filingDate"
         reportingEntity: "sar.reportingEntity"
-    retries: 5
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

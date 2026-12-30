@@ -18,10 +18,11 @@ export type {
   PermissionResult,
   SideEffectHandler,
   SideEffectResult,
+  SideEffectSubject,
   AuditWriter,
   ActionEventPublisher,
   RelationshipWriter,
   LinkTupleMap,
 } from './types.js';
 
-export { packRules } from './rules.js';
+export { createdName, namesOfAction, packRules } from './rules.js';

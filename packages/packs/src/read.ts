@@ -11,6 +11,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
 import { LineCounter, isMap, isNode, isScalar, parseDocument, visit } from 'yaml';
 import type { Document, Node } from 'yaml';
+import { isKept } from './fields.js';
 import type { Problem } from './problems.js';
 
 /** The files that have a schema of their own. */
@@ -56,6 +57,9 @@ export function readYaml<T = unknown>(kind: Kind, file: string, text: string, pr
 
   visit(doc, {
     Alias: (_key, node) => report(node.range?.[0], `The alias "*${node.source}" is not allowed; write the value out.`),
+    Scalar: (_key, { value, source, range }) => {
+      if (typeof value === 'number' && !isKept(source ?? '')) report(range?.[0], `The number ${source} cannot be kept exactly. Write it as a decimal number with fewer digits, or as a text in quotes.`);
+    },
     // It would become another text: the role 01 would be "1".
     Pair: (_key, { key }) => {
       const offset = isNode(key) ? key.range?.[0] : undefined;

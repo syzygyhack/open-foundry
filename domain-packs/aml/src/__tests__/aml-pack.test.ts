@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseOdl, validateSchema } from '@openfoundry/odl';
-import { parseActionManifest } from '@openfoundry/actions';
+import type { ActionManifest } from '@openfoundry/actions';
 import { parse as parseYaml } from 'yaml';
 import type { ParsedSchema, FieldDirective } from '@openfoundry/odl';
 
@@ -29,6 +29,11 @@ function readOdl(filename: string): string {
 function readAction(filename: string): string {
   return readFileSync(resolve(PACK_ROOT, 'actions', filename), 'utf-8');
 }
+
+/** A manifest as the packs give it. Whether it is right is checked there. */
+const readManifest = (text: string): ActionManifest => (
+  { preconditions: [], effects: [], sideEffects: [], ...parseYaml(text) as Pick<ActionManifest, 'action'> }
+);
 
 function findDirective<K extends FieldDirective['kind']>(
   directives: FieldDirective[],
@@ -444,161 +449,130 @@ describe('AML Domain Pack — Individual ODL Files', () => {
 });
 
 describe('AML Domain Pack — Action Manifests', () => {
-  const actionFiles = [
-    'flag-transaction.yaml',
-    'open-case.yaml',
-    'assign-alert-to-case.yaml',
-    'file-report.yaml',
-    'submit-report.yaml',
-    'freeze-account.yaml',
-  ];
-
-  for (const file of actionFiles) {
-    describe(file, () => {
-      it('parses without errors', () => {
-        const yaml = readAction(file);
-        const result = parseActionManifest(yaml);
-        expect(result.errors).toEqual([]);
-        expect(result.valid).toBe(true);
-        expect(result.manifest).toBeDefined();
-      });
-    });
-  }
-
   describe('flag-transaction.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('flag-transaction.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('flag-transaction.yaml'));
+      const m = result;
       expect(m.action).toBe('FlagTransaction');
-      expect(m.version).toBe(1);
-      expect(m.reversible).toBe(false);
       expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(2);
       expect(m.sideEffects).toHaveLength(1);
-      expect(m.rollback!.onSideEffectFailure).toBe('LOG_AND_CONTINUE');
     });
 
     it('effects have correct types', () => {
-      const result = parseActionManifest(readAction('flag-transaction.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('flag-transaction.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['updateObject', 'createObject']);
     });
   });
 
   describe('open-case.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('open-case.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('open-case.yaml'));
+      const m = result;
       expect(m.action).toBe('OpenCase');
-      expect(m.version).toBe(1);
       expect(m.preconditions).toHaveLength(1);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(1);
     });
 
     it('effects have correct types', () => {
-      const result = parseActionManifest(readAction('open-case.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('open-case.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['createObject']);
     });
   });
 
   describe('assign-alert-to-case.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('assign-alert-to-case.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('assign-alert-to-case.yaml'));
+      const m = result;
       expect(m.action).toBe('AssignAlertToCase');
-      expect(m.version).toBe(1);
       expect(m.preconditions).toHaveLength(3);
       expect(m.effects).toHaveLength(3);
       expect(m.sideEffects).toHaveLength(1);
     });
 
     it('effects have correct types', () => {
-      const result = parseActionManifest(readAction('assign-alert-to-case.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('assign-alert-to-case.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['updateObject', 'updateObject', 'createLink']);
     });
   });
 
   describe('file-report.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('file-report.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('file-report.yaml'));
+      const m = result;
       expect(m.action).toBe('FileReport');
-      expect(m.version).toBe(1);
       expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(1);
     });
 
     it('creates SAR in DRAFT status only (no case closure)', () => {
-      const result = parseActionManifest(readAction('file-report.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('file-report.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['createObject']);
     });
 
     it('emits event but no webhook (submission is separate)', () => {
-      const result = parseActionManifest(readAction('file-report.yaml'));
-      const types = result.manifest!.sideEffects.map(se => se.type);
+      const result = readManifest(readAction('file-report.yaml'));
+      const types = result.sideEffects.map(se => se.type);
       expect(types).toEqual(['event']);
     });
   });
 
   describe('submit-report.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('submit-report.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('submit-report.yaml'));
+      const m = result;
       expect(m.action).toBe('SubmitReport');
-      expect(m.version).toBe(1);
       expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(2);
       expect(m.sideEffects).toHaveLength(2);
     });
 
     it('requires bsa_officer role only', () => {
-      const result = parseActionManifest(readAction('submit-report.yaml'));
-      const rolePrecondition = result.manifest!.preconditions[1]!;
+      const result = readManifest(readAction('submit-report.yaml'));
+      const rolePrecondition = result.preconditions[1]!;
       expect(rolePrecondition.expr).toContain('bsa_officer');
       expect(rolePrecondition.expr).not.toContain('compliance_officer');
     });
 
     it('effects update SAR status and close case', () => {
-      const result = parseActionManifest(readAction('submit-report.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('submit-report.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['updateObject', 'updateObject']);
     });
 
-    it('includes webhook side effect with retries for regulator', () => {
-      const result = parseActionManifest(readAction('submit-report.yaml'));
-      const webhook = result.manifest!.sideEffects.find(se => se.type === 'webhook');
+    it('includes webhook side effect for regulator', () => {
+      const result = readManifest(readAction('submit-report.yaml'));
+      const webhook = result.sideEffects.find(se => se.type === 'webhook');
       expect(webhook).toBeDefined();
-      expect(webhook!.retries).toBe(5);
     });
   });
 
   describe('freeze-account.yaml', () => {
     it('has correct action name and structure', () => {
-      const result = parseActionManifest(readAction('freeze-account.yaml'));
-      const m = result.manifest!;
+      const result = readManifest(readAction('freeze-account.yaml'));
+      const m = result;
       expect(m.action).toBe('FreezeAccount');
-      expect(m.version).toBe(1);
       expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(2);
     });
 
     it('effects have correct types', () => {
-      const result = parseActionManifest(readAction('freeze-account.yaml'));
-      const types = result.manifest!.effects.map(e => e.type);
+      const result = readManifest(readAction('freeze-account.yaml'));
+      const types = result.effects.map(e => e.type);
       expect(types).toEqual(['updateObject']);
     });
 
-    it('includes webhook side effect with retries', () => {
-      const result = parseActionManifest(readAction('freeze-account.yaml'));
-      const webhook = result.manifest!.sideEffects.find(se => se.type === 'webhook');
+    it('includes webhook side effect', () => {
+      const result = readManifest(readAction('freeze-account.yaml'));
+      const webhook = result.sideEffects.find(se => se.type === 'webhook');
       expect(webhook).toBeDefined();
-      expect(webhook!.retries).toBe(3);
     });
   });
 });

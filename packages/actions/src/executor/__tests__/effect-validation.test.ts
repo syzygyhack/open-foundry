@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import type { OntologySchema, RequestContext } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { parseActionManifest } from '../../parser/index.js';
+import { readManifest } from './read-manifest.js';
 import { executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
@@ -63,7 +63,7 @@ const spi: OntologySchema = {
 };
 
 const manifest = (action: string, effects: string) =>
-  parseActionManifest(`action: ${action}\nversion: 1\nreversible: false\neffects:\n${effects}`).manifest!;
+  readManifest(`action: ${action}\neffects:\n${effects}`);
 
 const OPEN = manifest('OpenCase', `
   - type: createObject

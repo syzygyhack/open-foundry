@@ -9,8 +9,6 @@
 # clinician without a ward tuple would be denied by FGA before the CEL check —
 # making the manifest lie about who can act. Preconditions assert state only.
 action: CleanBed
-version: 1
-reversible: false
 
 preconditions:
   - expr: "bed.status == 'CLEANING'"
@@ -20,16 +18,14 @@ effects:
   - type: updateObject
     target: "bed"
     set:
-      status: "AVAILABLE"
+      status: "'AVAILABLE'"
 
 sideEffects:
   - name: emitBedReadyEvent
     type: event
+    object: "bed"
     config:
       type: "nhs.acute.bed.ready"
       data:
         bedId: "bed.id"
         wardId: "bed.ward.id"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

@@ -40,7 +40,9 @@ import type {
   DeleteLinkEffect,
   CreateObjectEffect,
   RecordConsentEffect,
-} from '../parser/types.js';
+  SideEffect,
+  Value,
+} from '../manifest.js';
 import type {
   ActionActor,
   ActionContext,
@@ -149,12 +151,29 @@ class Reference {
   constructor(readonly id: string) {}
 }
 
+/** Whether a value is a text of its own, not a path. */
+const isText = (value: string): boolean => value.length > 1 && value.startsWith("'") && value.endsWith("'");
+
+/** Every value that a manifest gives to a field, an event or a webhook. */
+function valuesOf(manifest: ActionManifest): Value[] {
+  const groups = manifest.effects.map((effect) => {
+    switch (effect.type) {
+      case 'updateObject': return effect.set;
+      case 'createObject': case 'createLink': return effect.properties ?? {};
+      case 'recordConsent': return { evidence: effect.evidence ?? null };
+      default: return {};
+    }
+  });
+  return [...groups, ...manifest.sideEffects.map(({ config }) => ('body' in config ? config.body : config.data ?? {}))].flatMap((group) => Object.values(group));
+}
+
 /** In the context of an action: its parameters that the caller left out. To rules and paths they are null. */
 const LEFT_OUT = Symbol('left out');
 type Context = Record<string, unknown> & { [LEFT_OUT]?: ReadonlySet<string> };
 
 /** Whether a value is just a parameter that the caller left out: `params.x`, or `x`. */
-function isLeftOut(expr: string, context: Context): boolean {
+function isLeftOut(expr: Value, context: Context): boolean {
+  if (typeof expr !== 'string') return false;
   const [, name] = /^(?:params\.)?(\w+)$/.exec(expr) ?? [];
   return name !== undefined && (context[LEFT_OUT]?.has(name) ?? false);
 }
@@ -428,89 +447,14 @@ export class ActionExecutor {
     // ------------------------------------------------------------------
     // Step 6: SIDE-EFFECTS — execute inline with retry
     // ------------------------------------------------------------------
-    if (this.config.sideEffectHandler && manifest.sideEffects.length > 0) {
-      for (const se of manifest.sideEffects) {
-        // Interpolate event `data` values against the action context so
-        // payloads carry resolved IDs/values (e.g. "bed.id" → the bed's id),
-        // not the literal expression strings. Link paths (e.g. "bed.ward.id")
-        // were pre-resolved into the context by preResolveLinkPaths.
-        const seConfig = this.resolveSideEffectConfig(se.type, se.config, effectContext, schema);
-        const seResult = await this.config.sideEffectHandler.execute(
-          se.name,
-          se.type,
-          seConfig,
-          effectContext,
-          se.retries,
-        );
-
-        if (!seResult.success) {
-          const policy = manifest.rollback?.onSideEffectFailure ?? 'LOG_AND_CONTINUE';
-          logger.error({ err: seResult.error, actionId, sideEffect: se.name }, 'Side effect failed');
-          if (policy === 'ROLLBACK_ALL') {
-            // CQ-24: Attempt compensating transaction to undo committed effects.
-            // Reverses both object and link effects using beforeStates snapshots.
-            try {
-              const compensatingTxn = await this.config.storage.beginTransaction(reqCtx);
-              try {
-                for (const affected of affectedObjects) {
-                  // Discriminate links from objects via the schema, not the
-                  // beforeStates key: a `link:<type>:<id>` snapshot is only
-                  // written for DELETED links (executeDeleteLink), so keying on
-                  // it would mis-route a CREATED link's compensation through the
-                  // object branch (deleteObject) instead of deleteLink.
-                  const isLink = schema.linkTypes.some((lt) => lt.name === affected.type);
-
-                  if (isLink) {
-                    if (affected.changeType === 'created') {
-                      // Undo link creation by deleting the link
-                      await compensatingTxn.deleteLink(affected.type, affected.id);
-                    } else if (affected.changeType === 'deleted') {
-                      // Undo link deletion by recreating from beforeStates snapshot
-                      const before = beforeStates.get(`link:${affected.type}:${affected.id}`);
-                      if (before && before['_fromId'] && before['_toId']) {
-                        const { _fromId, _toId, _type, _id, _tenantId, _version, _createdAt, _updatedAt, _deletedAt, _fromType, _toType, ...props } = before;
-                        await compensatingTxn.createLink(
-                          affected.type,
-                          _fromId as string,
-                          _toId as string,
-                          props,
-                        );
-                      }
-                    }
-                  } else {
-                    const before = beforeStates.get(`${affected.type}:${affected.id}`);
-                    if (affected.changeType === 'created') {
-                      // Undo object create by soft-deleting
-                      await compensatingTxn.deleteObject(affected.type, affected.id, 'soft');
-                    } else if (affected.changeType === 'updated' && before) {
-                      // Undo object update by restoring prior state.
-                      // Strip system fields — storage manages these internally
-                      // and they would cause column-mapping errors in Postgres.
-                      const userProps = stripSystemFields(before);
-                      await compensatingTxn.updateObject(affected.type, affected.id, userProps);
-                    }
-                    // 'deleted' object rollbacks are best-effort; recreating deleted objects
-                    // requires the full prior state which may not always be available
-                  }
-                }
-                await compensatingTxn.commit();
-              } catch (innerErr) {
-                logger.error({ err: loggable(innerErr), actionId }, 'Compensating transaction rollback failed');
-                await compensatingTxn.rollback();
-              }
-            } catch (outerErr) {
-              logger.error({ err: loggable(outerErr), actionId }, 'Failed to begin compensating transaction');
-            }
-            return failResult(actionId, [
-              {
-                code: 'SIDE_EFFECT_FAILURE',
-                message: `Side-effect "${se.name}" failed. Compensating transaction attempted.`,
-              },
-            ]);
-          }
-          // LOG_AND_CONTINUE / RETRY_INDEFINITELY: continue execution
-        }
+    for (const { name, type, object, config } of this.config.sideEffectHandler ? manifest.sideEffects : []) {
+      const about = effectContext[object];
+      let error: string | undefined = `"${object}" is no object of the action`;
+      if (isObject(about)) {
+        const subject = { action: manifest.action, object: { type: about._type, id: about._id } };
+        ({ error } = await this.config.sideEffectHandler!.execute(name, type, this.withValues(config, effectContext, schema), subject));
       }
+      if (error !== undefined) logger.error({ err: error, actionId, sideEffect: name }, 'Side effect failed');
     }
 
     // ------------------------------------------------------------------
@@ -705,50 +649,8 @@ export class ActionExecutor {
       for (const path of this.config.rules.pathsOf(rule.id)) paths.add(path.join('.'));
     }
 
-    for (const effect of manifest.effects) {
-      if (effect.type === 'updateObject' && effect.target.includes('.')) {
-        paths.add(effect.target);
-      }
-      if (effect.type === 'updateObject') {
-        for (const expr of Object.values(effect.set)) {
-          if (typeof expr === 'string' && expr.includes('.') && !expr.startsWith("'")) {
-            paths.add(expr);
-          }
-        }
-      }
-      if (effect.type === 'recordConsent' && effect.evidence?.includes('.') && !effect.evidence.startsWith("'")) {
-        paths.add(effect.evidence);
-      }
-      if (effect.type === 'createObject') {
-        for (const expr of Object.values(effect.properties)) {
-          if (typeof expr === 'string' && expr.includes('.') && !expr.startsWith("'")) {
-            paths.add(expr);
-          }
-        }
-      }
-      if (effect.type === 'createLink' && effect.properties) {
-        for (const expr of Object.values(effect.properties)) {
-          if (typeof expr === 'string' && expr.includes('.') && !expr.startsWith("'")) {
-            paths.add(expr);
-          }
-        }
-      }
-    }
-
-    // Side-effect event `data` values may reference link paths (e.g.
-    // "bed.ward.id"); scan them so the link prefix is pre-resolved and the
-    // interpolation at emit time can read it from context.
-    for (const se of manifest.sideEffects ?? []) {
-      const cfg = se.config as Record<string, unknown> | undefined;
-      const data = cfg?.['data'];
-      if (data && typeof data === 'object') {
-        for (const expr of Object.values(data as Record<string, unknown>)) {
-          if (typeof expr === 'string' && expr.includes('.') && !expr.startsWith("'")) {
-            paths.add(expr);
-          }
-        }
-      }
-    }
+    for (const effect of manifest.effects) if (effect.type === 'updateObject') paths.add(effect.target);
+    for (const value of valuesOf(manifest)) if (typeof value === 'string' && !isText(value)) paths.add(value);
 
     // For each unique dotted path, resolve it via resolveTarget (which handles
     // link traversal and caches results in context).
@@ -799,8 +701,7 @@ export class ActionExecutor {
 
   /**
    * Record a consent decision via the ConsentManager. Resolves `subject` from
-   * context (e.g. a just-created patient), and defaults purpose=DIRECT_CARE, decision=GRANT. No-op if no
-   * consent manager is wired. The record is part of the action's transaction
+   * context (e.g. a just-created patient). No-op if no consent manager is wired. The record is part of the action's transaction
    * when the consent store shares its database (PostgreSQL); the in-memory
    * store cannot roll back, so there it should be the last effect.
    */
@@ -812,18 +713,18 @@ export class ActionExecutor {
     schema: ParsedSchema,
   ): Promise<void> {
     if (!this.config.consentManager) return;
-    const subjectId = String(this.resolveExpression(effect.subject, context, schema) ?? '');
+    const { subject, purpose, decision } = effect;
+    const subjectId = String(this.resolveExpression(subject, context, schema) ?? '');
     if (!subjectId) {
       throw effectError(`recordConsent: subject "${effect.subject}" did not resolve to an id`);
     }
-    const purpose = (effect.purpose ?? 'DIRECT_CARE') as DataPurpose;
-    const decision = (effect.decision ?? 'GRANT') === 'DENY' ? 'DENY' : 'GRANT';
     const evidence = effect.evidence === undefined ? null : this.resolveExpression(effect.evidence, context, schema);
+    if (evidence !== null && typeof evidence !== 'string') throw effectError(`recordConsent: the evidence "${effect.evidence}" is not a text`);
     await this.config.consentManager.recordConsent(
       subjectId,
-      purpose,
+      purpose as DataPurpose,
       decision,
-      evidence === null ? undefined : String(evidence),
+      evidence ?? undefined,
       reqCtx.tenantId,
       txn,
     );
@@ -1018,13 +919,11 @@ export class ActionExecutor {
       const links = await this.allLinks(reader, fromId, effect.linkType, 'outbound');
       for (const link of links) {
         if (toId && link._toId !== toId) continue;
-        if (effect.filter.active !== undefined && effect.filter.active && link._deletedAt) continue;
         results.push(link);
       }
     } else if (toId) {
       const links = await this.allLinks(reader, toId, effect.linkType, 'inbound');
       for (const link of links) {
-        if (effect.filter.active !== undefined && effect.filter.active && link._deletedAt) continue;
         results.push(link);
       }
     }
@@ -1064,39 +963,13 @@ export class ActionExecutor {
 
   // ─── Expression resolution ───
 
-  /**
-   * Resolve a simple expression from the immutable action context.
-   *
-   * Resolution order:
-   * 1. "'literal'" -> string literal (single-quoted within double-quoted YAML)
-   * 2. "now" -> current timestamp
-   * 3. Dot-path resolution: "params.field", "patient.status", etc.
-   *    - If the root key exists in context, resolve the path
-   *    - If an OntologyObject is reached, return its _id
-   * 4. Fallback: if the root key is NOT in context, treat as literal string
-   *    (e.g. "ACTIVE", "DISCHARGED", "OCCUPIED")
-   */
-  /**
-   * For event side-effects, resolve each `data` value as a context expression
-   * (string values only) so the emitted CloudEvent carries resolved values
-   * rather than literal expression strings. Non-event configs are returned
-   * unchanged. Returns a shallow copy; the original manifest config is not
-   * mutated.
-   */
-  private resolveSideEffectConfig(
-    type: string,
-    config: Record<string, unknown>,
-    context: Record<string, unknown>,
-    schema: ParsedSchema,
-  ): Record<string, unknown> {
-    if (type !== 'event') return config;
-    const data = config['data'];
-    if (!data || typeof data !== 'object') return config;
-    const resolvedData: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
-      resolvedData[key] = typeof value === 'string' ? this.resolveExpression(value, context, schema) : value;
-    }
-    return { ...config, data: resolvedData };
+  /** What an event or webhook says, with its values worked out: `data` of the one, `body` of the other. */
+  private withValues(config: SideEffect['config'], context: Record<string, unknown>, schema: ParsedSchema): Record<string, unknown> {
+    const values = (group: Record<string, Value>) => (
+      Object.fromEntries(Object.entries(group).map(([key, value]) => [key, this.resolveExpression(value, context, schema)]))
+    );
+    if ('body' in config) return { ...config, body: values(config.body) };
+    return 'data' in config && config.data ? { ...config, data: values(config.data) } : { ...config };
   }
 
   /**
@@ -1190,7 +1063,7 @@ export class ActionExecutor {
 
   /** The values of a new object or link. A parameter that the caller left out leaves its field to `@default`. */
   private newProperties(
-    schema: ParsedSchema, typeName: string, expressions: Record<string, string> | undefined, context: Record<string, unknown>,
+    schema: ParsedSchema, typeName: string, expressions: Record<string, Value> | undefined, context: Record<string, unknown>,
   ): Record<string, unknown> {
     const given: Record<string, unknown> = {};
     for (const [field, expr] of Object.entries(expressions ?? {})) {
@@ -1201,33 +1074,20 @@ export class ActionExecutor {
     return properties;
   }
 
-  private resolveExpression(expr: string, context: Record<string, unknown>, schema: ParsedSchema): unknown {
-    // String literal: 'VALUE'
-    if (expr.startsWith("'") && expr.endsWith("'")) {
-      return expr.slice(1, -1);
-    }
+  /** The value that a manifest gives: itself, a text in quotes, or what a path leads to. */
+  private resolveExpression(value: Value, context: Record<string, unknown>, schema: ParsedSchema): unknown {
+    if (typeof value !== 'string') return value;
+    if (isText(value)) return value.slice(1, -1);
 
-    // "now" -> timestamp
-    if (expr === 'now') {
-      return context['now'] ?? now();
-    }
-
-    // Dot-path resolution: "params.destination", "patient.currentWard", etc.
-    const parts = expr.split('.');
-    const rootKey = parts[0]!;
-
-    // If the root key doesn't exist in context, treat the whole expression
-    // as a literal string value (e.g. "ACTIVE", "DISCHARGED", "HOME")
-    if (!(rootKey in context)) {
-      return expr;
-    }
+    const parts = value.split('.');
+    if (!Object.hasOwn(context, parts[0]!)) throw effectError(`"${value}" is not a name here. For a text write "'${value}'"`);
 
     let current: unknown = context;
 
     for (const part of parts) {
       if (current === null || current === undefined) return null;
       if (typeof current === 'object') {
-        const next = (current as Record<string, unknown>)[part];
+        const next = Object.hasOwn(current, part) ? (current as Record<string, unknown>)[part] : undefined;
         current = isObject(current) && typeof next === 'string' && isReference(schema, current._type, part) ? new Reference(next) : next;
       } else {
         return null;

@@ -1,6 +1,4 @@
 action: ActivateWidget
-version: 1
-reversible: false
 
 preconditions:
   - expr: "widget.status == 'INACTIVE'"
@@ -10,4 +8,4 @@ effects:
   - type: updateObject
     target: "widget"
     set:
-      status: "ACTIVE"
+      status: "'ACTIVE'"

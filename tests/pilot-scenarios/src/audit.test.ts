@@ -11,7 +11,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { ActionExecutor, parseActionManifest } from '@openfoundry/actions';
+import { ActionExecutor } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
 import type { RequestContext, AuditRecord } from '@openfoundry/spi';
 
@@ -29,23 +29,12 @@ import {
   createRequestContext,
   createClinicianActor,
   createActionContext,
+  readManifest,
 } from './fixtures.js';
 
-// ---------------------------------------------------------------------------
-// Parse manifests (extract .manifest from ManifestValidationResult)
-// ---------------------------------------------------------------------------
-
-function mustParseManifest(yaml: string): ActionManifest {
-  const result = parseActionManifest(yaml);
-  if (!result.valid || !result.manifest) {
-    throw new Error(`Failed to parse manifest: ${result.errors.map(e => e.message).join(', ')}`);
-  }
-  return result.manifest;
-}
-
-const admitManifest = mustParseManifest(ADMIT_PATIENT_YAML);
-const dischargeManifest = mustParseManifest(DISCHARGE_PATIENT_YAML);
-const transferManifest = mustParseManifest(TRANSFER_WARD_YAML);
+const admitManifest = readManifest(ADMIT_PATIENT_YAML);
+const dischargeManifest = readManifest(DISCHARGE_PATIENT_YAML);
+const transferManifest = readManifest(TRANSFER_WARD_YAML);
 const actor = createClinicianActor('dr-jones', ['clinician', 'consultant']);
 
 // ---------------------------------------------------------------------------

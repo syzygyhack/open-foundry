@@ -156,8 +156,6 @@ The manifest supplies the behaviour, in `actions/borrow-book.yaml`:
 
 ```yaml
 action: BorrowBook
-version: 1
-reversible: false
 
 preconditions:
   - expr: "book.status == 'AVAILABLE'"
@@ -169,7 +167,7 @@ effects:
   - type: updateObject
     target: "book"
     set:
-      status: "ON_LOAN"
+      status: "'ON_LOAN'"
 
   - type: createLink
     linkType: "BorrowedBy"
@@ -182,40 +180,38 @@ effects:
 sideEffects:
   - name: emitBorrowedEvent
     type: event
+    object: "book"
     config:
       type: "example.library.book.borrowed"
       data:
         bookId: "book.id"
         memberId: "member.id"
-
-rollback:
-  onSideEffectFailure: ROLLBACK_ALL
 ```
 
 Preconditions are CEL expressions evaluated against the resolved parameters;
 failing one aborts the action with your error message and nothing is written.
-All effects run in a single transaction. Side effects fire *after* commit, and
-`ROLLBACK_ALL` runs a compensating transaction if one fails.
+All effects run in a single transaction. Side effects are sent *after* commit; one
+that cannot be sent is logged, and does not undo the action.
+
+A value is a path, such as `params.dueAt`, or a text in quotes of its own:
+`"'ON_LOAN'"`. Without the inner quotes `ON_LOAN` would be a name, and refused.
 
 `ReturnBook` is the mirror image — set the status back and delete the link. In
 `actions/return-book.yaml`, with its preconditions and side effects left out here:
 
 ```yaml
 action: ReturnBook
-version: 1
-reversible: false
 
 effects:
   - type: updateObject
     target: "book"
     set:
-      status: "AVAILABLE"
+      status: "'AVAILABLE'"
 
   - type: deleteLink
     linkType: "BorrowedBy"
     filter:
       from: "book"
-      active: true
     expect: ALL
 ```
 

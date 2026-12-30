@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { parseActionManifest } from '../../parser/index.js';
+import { readManifest } from './read-manifest.js';
 import { executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
@@ -51,12 +51,11 @@ describe('a reference', () => {
     shipment = (await storage.createObject(ctx, 'Shipment', { order, replaces: null, depot, data: { order: 'mine' }, note: 'x' }))._id;
   });
   const run = async (rest: string, params: Record<string, unknown> = {}) => {
-    const { manifest, errors } = parseActionManifest(`action: Send\nversion: 1\n${rest}`);
-    expect(errors).toEqual([]);
+    const manifest = readManifest(`action: Send\n${rest}`);
     return executorWith({
       storage, security: { checkPermission: async () => ({ allowed: true }) },
       sideEffectHandler: { execute: async (_name, _type, config) => { sent.push(config['data']); return { success: true }; } },
-    }).execute(manifest!, { shipment, order, shipments: [shipment], ...params }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
+    }).execute(manifest, { shipment, order, shipments: [shipment], ...params }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
   };
   const rules = (...exprs: string[]) => `preconditions:\n${exprs.map((e) => `  - { expr: ${JSON.stringify(e)}, error: ${JSON.stringify(e)} }\n`).join('')}effects: []\n`;
 
@@ -79,7 +78,7 @@ describe('a reference', () => {
   it('is its ID as a value, by itself and as `id`', async () => {
     const data = "config: { type: t, data: { whole: shipment.order, id: shipment.order.id, none: shipment.replaces.id, json: shipment.data.order, posing: data.order.id } }";
     const effect = "  - { type: updateObject, target: shipment, set: { note: shipment.order.id, order: shipment.order } }\n";
-    expect((await run(`effects:\n${effect}sideEffects:\n  - { name: tell, type: event, ${data} }\n`, { data: { _type: 'Shipment', order: 'text' } })).errors).toEqual([]);
+    expect((await run(`effects:\n${effect}sideEffects:\n  - { name: tell, type: event, object: shipment, ${data} }\n`, { data: { _type: 'Shipment', order: 'text' } })).errors).toEqual([]);
     expect(sent).toEqual([{ whole: order, id: order, none: null, json: 'mine', posing: null }]);
     expect(await storage.getObject(ctx, 'Shipment', shipment)).toMatchObject({ note: order, order });
   });

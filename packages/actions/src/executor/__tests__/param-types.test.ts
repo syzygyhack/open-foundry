@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { parseActionManifest } from '../../parser/index.js';
+import { readManifest } from './read-manifest.js';
 import { executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
@@ -33,14 +33,14 @@ type Try @actionType {
   constructor: String @param
   needed: Boolean! @param
 }`);
-const { manifest } = parseActionManifest('action: Try\nversion: 1\nreversible: false\npreconditions:\n  - expr: "true"\n    error: "no"\neffects: []');
+const manifest = readManifest('action: Try\npreconditions:\n  - expr: "true"\n    error: "no"\neffects: []');
 
 async function run(params: Record<string, unknown>) {
   let rules = 0;
   const { success, errors } = await executorWith({
     storage: new MemoryStorageProvider(),
     security: { checkPermission: async () => { rules++; return { allowed: true }; } },
-  }, (real) => ({ evaluate: (...question) => { rules++; return real.evaluate(...question); } })).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
+  }, (real) => ({ evaluate: (...question) => { rules++; return real.evaluate(...question); } })).execute(manifest, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
   return { success, errors, rules };
 }
 
@@ -93,7 +93,7 @@ describe('the types of action parameters', () => {
     await executorWith({
       storage: new MemoryStorageProvider(),
       security: { checkPermission: async () => { params['flag'] = 'false'; (params['texts'] as unknown[]).push(1); return { allowed: true }; } },
-    }, () => ({ evaluate: async (_id, values) => { seen = structuredClone(values); return true; } })).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
+    }, () => ({ evaluate: async (_id, values) => { seen = structuredClone(values); return true; } })).execute(manifest, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
     expect(seen).toMatchObject({ flag: false, texts: ['a'], params: { flag: false, texts: ['a'] } });
   });
 
@@ -103,7 +103,7 @@ describe('the types of action parameters', () => {
       storage: new MemoryStorageProvider(),
       security: { checkPermission: async () => ({ allowed }) },
       consentManager: { checkConsent: async () => ({ allowed: false }) } as never,
-    }).execute(manifest!, params, { id: 'u1', type: 'user', roles: [] }, {
+    }).execute(manifest, params, { id: 'u1', type: 'user', roles: [] }, {
       requestContext: { tenantId: 't1', actorId: 'u1' }, consentPurpose: 'DIRECT_CARE', consentSubjects,
     }, schema)).errors[0]?.code;
     expect(await attempt({ needed: 'true' }, true)).toBe('INVALID_PARAM');

@@ -350,8 +350,6 @@ type AdmitPatient @actionType {
 ```yaml
 # actions/admit-patient.yaml
 action: AdmitPatient
-version: 1
-reversible: false
 
 preconditions:
   - expr: "patient.currentWard == null"
@@ -365,7 +363,7 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "ACTIVE"
+      status: "'ACTIVE'"
 
   - type: createLink
     linkType: "AdmittedTo"
@@ -387,7 +385,7 @@ effects:
     target: "bed"
     condition: "bed != null"
     set:
-      status: "OCCUPIED"
+      status: "'OCCUPIED'"
 
   - type: createLink
     linkType: "OccupiesBed"
@@ -400,15 +398,13 @@ effects:
 sideEffects:
   - name: emitAdmissionEvent
     type: event
+    object: "patient"
     config:
       type: "nhs.acute.patient.admitted"
       data:
         patientId: "patient.id"
         wardName: "ward.name"
         consultantName: "consultant.name"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
 ```
 
 #### DischargePatient
@@ -424,8 +420,6 @@ type DischargePatient @actionType {
 ```yaml
 # actions/discharge-patient.yaml
 action: DischargePatient
-version: 1
-reversible: false
 
 preconditions:
   - expr: "patient.status == 'ACTIVE'"
@@ -439,7 +433,7 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "DISCHARGED"
+      status: "'DISCHARGED'"
 
   # Reset bed status before deleting the link (effects use immutable snapshot,
   # so patient.currentBed still resolves to the pre-effect bed)
@@ -447,27 +441,24 @@ effects:
     target: "patient.currentBed"
     condition: "patient.currentBed != null"
     set:
-      status: "CLEANING"
+      status: "'CLEANING'"
 
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 
   - type: deleteLink
     linkType: "OccupiesBed"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: deleteLink
     linkType: "UnderCareOf"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   - type: createObject
@@ -482,15 +473,13 @@ effects:
 sideEffects:
   - name: emitDischargeEvent
     type: event
+    object: "patient"
     config:
       type: "nhs.acute.patient.discharged"
       data:
         patientId: "patient.id"
         ward: "patient.currentWard.name"
         destination: "params.destination"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
 ```
 
 #### TransferWard
@@ -507,8 +496,6 @@ type TransferWard @actionType {
 ```yaml
 # actions/transfer-ward.yaml
 action: TransferWard
-version: 1
-reversible: false
 
 preconditions:
   - expr: "patient.status == 'ACTIVE'"
@@ -529,14 +516,13 @@ effects:
     target: "patient.currentBed"
     condition: "patient.currentBed != null"
     set:
-      status: "CLEANING"
+      status: "'CLEANING'"
 
   # Terminate current admission link
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      active: true
     expect: ONE
 
   # Release current bed link
@@ -544,7 +530,6 @@ effects:
     linkType: "OccupiesBed"
     filter:
       from: "patient"
-      active: true
     expect: ALL
 
   # Create new admission link to destination ward
@@ -561,7 +546,7 @@ effects:
     target: "toBed"
     condition: "toBed != null"
     set:
-      status: "OCCUPIED"
+      status: "'OCCUPIED'"
 
   - type: createLink
     linkType: "OccupiesBed"
@@ -574,15 +559,13 @@ effects:
 sideEffects:
   - name: emitTransferEvent
     type: event
+    object: "patient"
     config:
       type: "nhs.acute.patient.transferred"
       data:
         patientId: "patient.id"
         fromWard: "patient.currentWard.name"
         toWard: "toWard.name"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
 ```
 
 ### 4.4 Connector Configuration

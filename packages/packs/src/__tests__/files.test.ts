@@ -67,20 +67,35 @@ describe.each(Object.entries(SHIPPED) as [Exclude<Kind, 'pack'>, string][])('the
 });
 
 describe('an action manifest', () => {
-  const of = (effect: string): string => `action: Lend\nversion: 1\nreversible: false\neffects:\n  - ${effect}\n`;
+  const CREATE = '{ type: createObject, objectType: Book, properties: {} }';
+  const of = (effect: string): string => `action: Lend\neffects:\n  - ${effect}\n`;
+  const side = (effect: string): string => `${of(CREATE)}sideEffects:\n  - ${effect}\n`;
 
-  it.each([
-    ['an effect that does not exist', of('{ type: updateObjekt, target: book, set: {} }'), 5, /"effects\[0\]\.type" must be one of: updateObject, createLink, deleteLink, createObject, recordConsent/],
-    ['an effect without a type', of('{ target: book, set: {} }'), 5, /"effects\[0\]" needs "type"/],
-    ['an effect without what it needs', of('{ type: updateObject, target: book }'), 5, /"effects\[0\]" needs "set"/],
-    ['a condition that is no text', of('{ type: updateObject, target: book, set: {}, condition: false }'), 5, /"effects\[0\]\.condition" must be text/],
-    ['a condition with nothing in it', of('{ type: updateObject, target: book, set: {}, condition: "" }'), 5, /must not be empty/],
-    ['a condition where none is looked at', of('{ type: createObject, objectType: Book, properties: {}, condition: "true" }'), 5, /"effects\[0\]\.condition" is not known here/],
-    ['a value that is a group', of('{ type: updateObject, target: book, set: { a: { b: 1 } } }'), 5, /"effects\[0\]\.set\.a" must be text, a number, true or false or nothing/],
-    ['a side effect that does not exist', of('{ type: createObject, objectType: Book, properties: {} }') + 'sideEffects:\n  - { name: x, type: mail, config: {} }\n', 7, /must be one of: event, webhook/],
-    ['a side effect with a key of the other kind', of('{ type: createObject, objectType: Book, properties: {} }') + 'sideEffects:\n  - { name: x, type: event, config: { type: a, url: b } }\n', 7, /"sideEffects\[0\]\.config\.url" is not known here/],
-    ['an undo, which nothing carries out', of('{ type: createObject, objectType: Book, properties: {} }') + 'undo: { window: 24h }\n', 6, /"undo" is not known here/],
-    ['reversible as text', of('{ type: createObject, objectType: Book, properties: {} }').replace('false', '"no"'), 3, /"reversible" must be true or false/],
+  it.each<[string, string, number, RegExp]>([
+    ['an effect that does not exist', of('{ type: updateObjekt, target: book, set: {} }'), 3, /"effects\[0\]\.type" must be one of: updateObject, createLink, deleteLink, createObject, recordConsent/],
+    ['an effect without a type', of('{ target: book, set: {} }'), 3, /"effects\[0\]" needs "type"/],
+    ['an effect without what it needs', of('{ type: updateObject, target: book }'), 3, /"effects\[0\]" needs "set"/],
+    ['an update of nothing', of('{ type: updateObject, target: book, set: {} }'), 3, /"effects\[0\]\.set" must not be empty/],
+    ['a condition that is no text', of('{ type: updateObject, target: book, set: { a: 1 }, condition: false }'), 3, /"effects\[0\]\.condition" must be text/],
+    ['a condition with nothing in it', of('{ type: updateObject, target: book, set: { a: 1 }, condition: "" }'), 3, /must not be empty/],
+    ['a condition where none is looked at', of('{ type: createObject, objectType: Book, properties: {}, condition: "true" }'), 3, /"effects\[0\]\.condition" is not known here/],
+    ['a value that is a group', of('{ type: updateObject, target: book, set: { a: { b: 1 } } }'), 3, /"effects\[0\]\.set\.a" must be text, a number, true or false or nothing/],
+    ['a deletion of links from nowhere', of('{ type: deleteLink, linkType: BorrowedBy }'), 3, /"effects\[0\]" needs "filter"/],
+    ['a deletion of links without an end', of('{ type: deleteLink, linkType: BorrowedBy, filter: {} }'), 3, /"effects\[0\]\.filter" must not be empty/],
+    ['a number that would be stored as another', of('{ type: updateObject, target: book, set: { a: 9007199254740993 } }'), 3, /9007199254740993 cannot be kept exactly/],
+    ['a number that is none', of('{ type: updateObject, target: book, set: { a: .inf } }'), 3, /\.inf cannot be kept exactly/],
+    ['a filter for active links, as no others are found', of('{ type: deleteLink, linkType: BorrowedBy, filter: { from: book, active: true } }'), 3, /"effects\[0\]\.filter\.active" is not known here/],
+    ['consent without a decision', of('{ type: recordConsent, subject: member, purpose: LOANS }'), 3, /"effects\[0\]" needs "decision"/],
+    ['consent without a purpose', of('{ type: recordConsent, subject: member, decision: GRANT }'), 3, /"effects\[0\]" needs "purpose"/],
+    ['a side effect that does not exist', side('{ name: x, type: mail, object: book, config: {} }'), 5, /must be one of: event, webhook/],
+    ['a side effect with a key of the other kind', side('{ name: x, type: event, object: book, config: { type: a, url: b } }'), 5, /"sideEffects\[0\]\.config\.url" is not known here/],
+    ['an event about nothing', side('{ name: x, type: event, config: { type: a } }'), 5, /"sideEffects\[0\]" needs "object"/],
+    ['a webhook that does not say what it sends', side('{ name: x, type: webhook, object: book, config: { url: "https://example.org" } }'), 5, /"sideEffects\[0\]\.config" needs "body"/],
+    ['a method, as webhooks are always sent with POST', side('{ name: x, type: webhook, object: book, config: { url: u, method: POST, body: { a: 1 } } }'), 5, /"sideEffects\[0\]\.config\.method" is not known here/],
+    ['a number of retries', side('{ name: x, type: webhook, object: book, retries: 3, config: { url: u, body: { a: 1 } } }'), 5, /"sideEffects\[0\]\.retries" is not known here/],
+    ...['undo: { window: 24h }', 'rollback: { onSideEffectFailure: ROLLBACK_ALL }', 'reversible: false', 'version: 1'].map((key) => (
+      [key, `${of(CREATE)}${key}\n`, 4, new RegExp(`"${key.split(':')[0]}" is not known here`)] as [string, string, number, RegExp]
+    )),
   ])('is refused for %s', (_name, text, line, message) => {
     const problems = read('action', text);
     expect(problems.map((p) => p.message).join('\n')).toMatch(message);

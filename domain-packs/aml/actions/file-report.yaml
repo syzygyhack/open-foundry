@@ -1,7 +1,5 @@
 # actions/file-report.yaml
 action: FileReport
-version: 1
-reversible: false
 
 preconditions:
   - expr: "investigationCase.status == 'UNDER_REVIEW' || investigationCase.status == 'ESCALATED'"
@@ -14,21 +12,19 @@ effects:
     objectType: "SuspiciousActivityReport"
     properties:
       sarNumber: "params.sarNumber"
-      status: "DRAFT"
+      status: "'DRAFT'"
       filingDate: "now"
       narrative: "params.narrative"
       amount: "params.amount"
       reportingEntity: "params.reportingEntity"
-      caseRef: "investigationCase"
+      caseRef: "investigationCase.id"
 
 sideEffects:
   - name: emitSarDraftedEvent
     type: event
+    object: "suspiciousActivityReport"
     config:
       type: "aml.sar.drafted"
       data:
         sarNumber: "params.sarNumber"
         caseNumber: "investigationCase.caseNumber"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

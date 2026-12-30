@@ -4,27 +4,12 @@
  * Action manifests and their execution for the Open Foundry platform.
  */
 
-export { parseActionManifest } from './parser/index.js';
-
 export type {
-  ActionManifest,
-  ActionEffect,
-  UpdateObjectEffect,
-  CreateLinkEffect,
-  DeleteLinkEffect,
-  CreateObjectEffect,
-  Precondition,
-  SideEffect,
-  RollbackConfig,
-  RollbackPolicy,
-  UndoConfig,
-  UndoOverride,
-  ManifestIssue,
-  ManifestIssueSeverity,
-  ManifestValidationResult,
-} from './parser/index.js';
+  ActionManifest, ActionEffect, UpdateObjectEffect, CreateLinkEffect, DeleteLinkEffect, CreateObjectEffect, RecordConsentEffect,
+  Precondition, SideEffect, Value,
+} from './manifest.js';
 
-export { ActionExecutor, packRules } from './executor/index.js';
+export { ActionExecutor, createdName, namesOfAction, packRules } from './executor/index.js';
 
 export type {
   ActionActor,
@@ -38,23 +23,21 @@ export type {
   PermissionResult,
   SideEffectHandler,
   SideEffectResult,
+  SideEffectSubject,
   AuditWriter,
   ActionEventPublisher,
   RelationshipWriter,
   LinkTupleMap,
 } from './executor/index.js';
 
-export { SideEffectExecutor } from './sideeffects/index.js';
+export { SideEffectExecutor, WEBHOOK_SETTING } from './sideeffects/index.js';
 
 export type {
-  WebhookConfig,
-  CloudEventConfig,
   CloudEvent,
   EventBus,
   HttpClient,
   HttpResponse,
   HttpRequestOptions,
-  SideEffectExecutionResult,
   SideEffectExecutorConfig,
 } from './sideeffects/index.js';
 

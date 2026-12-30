@@ -1,7 +1,5 @@
 # actions/create-order.yaml
 action: CreateOrder
-version: 1
-reversible: false
 
 preconditions:
   - expr: "supplier.tier != 'PROBATION'"
@@ -16,7 +14,7 @@ effects:
     objectType: "PurchaseOrder"
     properties:
       orderNumber: "params.orderNumber"
-      status: "DRAFT"
+      status: "'DRAFT'"
       supplier: "supplier"
       product: "product"
       quantity: "params.quantity"
@@ -28,6 +26,7 @@ effects:
 sideEffects:
   - name: emitOrderCreatedEvent
     type: event
+    object: "purchaseOrder"
     config:
       type: "supply.chain.order.created"
       data:
@@ -35,6 +34,3 @@ sideEffects:
         supplierId: "supplier.id"
         productSku: "product.sku"
         quantity: "params.quantity"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

@@ -388,7 +388,6 @@ describe('GraphQL schema codegen', () => {
       expect(block).toContain('returnType: JSON!');
       expect(block).toContain('requiredPermissions: [String!]!');
       expect(block).toContain('dryRunSupported: Boolean!');
-      expect(block).toContain('reversible: Boolean!');
       expect(block).toContain('tags: [String!]!');
     });
 

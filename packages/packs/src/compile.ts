@@ -8,7 +8,7 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { packRules, parseActionManifest } from '@openfoundry/actions';
+import { packRules } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
 import { InvalidRulesError, readRules } from '@openfoundry/cel-evaluator';
 import type { Tree } from '@openfoundry/cel-evaluator';
@@ -24,6 +24,7 @@ import { PackError } from './problems.js';
 import type { Problem } from './problems.js';
 import { readYaml } from './read.js';
 import { checkRule } from './rule-types.js';
+import { checkManifest } from './values.js';
 import type { Content, Kind } from './read.js';
 import type { CompiledPack, CompiledPacks, FieldPermissions, PackYaml, SeedLink, SeedObject } from './types.js';
 
@@ -46,11 +47,7 @@ interface Pack {
   connectors: SourceFile<Content<{ connector: string }>>[];
 }
 
-interface ActionYaml {
-  action: string;
-  preconditions?: unknown[];
-  effects?: { type: string; linkType?: string; objectType?: string }[];
-}
+type ActionYaml = Partial<ActionManifest> & { action: string };
 
 type FieldPermissionsYaml = Partial<FieldPermissions> & { objectType: string; hidden?: string[] };
 
@@ -84,7 +81,11 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
       const owner = owners.get(typeName ?? '');
       report(problems, owner?.file ?? 'packs', owner?.fields.get(fieldName ?? '') ?? owner?.line, message);
     }
-    return problems.length > 0 ? [] : checkRules(packs, owners, manifests, schema, problems);
+    if (problems.length > 0) return [];
+    for (const { file, content: { value: { action }, lineOf } } of packs.flatMap((pack) => pack.actions)) {
+      for (const { at, message } of checkManifest(schema, manifests.get(action)!)) report(problems, file, lineOf(at), message);
+    }
+    return checkRules(packs, owners, manifests, schema, problems);
   });
 
   return {
@@ -255,7 +256,7 @@ function readManifests(packs: readonly Pack[], owners: ReadonlyMap<string, Owned
   const manifests = new Map<string, ActionManifest>();
   for (const pack of packs) {
     let astray = false;
-    for (const { file, text, content: { value, lineOf } } of pack.actions) {
+    for (const { file, content: { value, lineOf } } of pack.actions) {
       const { action, effects = [] } = value;
       const owner = owners.get(action);
       if (owner?.kind !== 'action type' || owner.pack !== pack) {
@@ -269,13 +270,11 @@ function readManifests(packs: readonly Pack[], owners: ReadonlyMap<string, Owned
       }
       effects.forEach((effect, i) => {
         for (const [key, kind] of [['linkType', 'link type'], ['objectType', 'object type']] as const) {
-          const name = effect[key];
+          const name = (effect as { linkType?: string; objectType?: string })[key];
           if (name !== undefined) checkType(name, kind, pack, owners, (message) => report(problems, file, lineOf(['effects', i, key]), message));
         }
       });
-      const { manifest, errors } = parseActionManifest(text);
-      for (const { message } of errors) report(problems, file, undefined, message);
-      if (manifest) manifests.set(action, manifest);
+      manifests.set(action, { preconditions: [], effects: [], sideEffects: [], ...value });
     }
     if (astray) continue;
     for (const owner of owners.values()) {

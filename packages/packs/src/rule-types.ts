@@ -12,11 +12,13 @@ import type { FieldDefinition, ParsedSchema } from '@openfoundry/odl';
 import { isDay } from './fields.js';
 
 /** What is known of a value. */
-type Known =
+export type Known =
   /** Something that has been reported already, or an element of an empty list. */
   | { is: 'anything' }
   /** Whatever JSON can hold: texts, Floats, yes or no, lists and groups, but no whole numbers, times or durations. */
   | { is: 'JSON' }
+  /** PostgreSQL gives a stored one as text, so that nothing can be said about it but whether it is there. */
+  | { is: 'point' }
   | { is: 'null' }
   /** Written in the rule: one of these. */
   | { is: 'text'; values: readonly string[] }
@@ -75,16 +77,23 @@ const SUMS: Readonly<Record<string, readonly (readonly [string, string, string])
 /** What is wrong with the rule, each thing once. */
 export function checkRule(schema: ParsedSchema, rule: Rule, tree: Tree): string[] {
   const problems = new Set<string>();
-  const checker = new Checker(schema, rule, (message) => { problems.add(message); });
+  const checker = new Checker(schema, rule.types, (message) => { problems.add(message); });
   checker.mustBeBoolean(tree, checker.look(tree, new Map()));
   return [...problems];
+}
+
+/** What a path such as `patient.ward.name` leads to, which must begin with one of the names. */
+export function lookAtPath(schema: ParsedSchema, names: Readonly<Record<string, RuleType>>, path: string, report: (message: string) => void): Known {
+  const [first, ...rest] = path.split('.');
+  const tree = rest.reduce<Tree>((of, name) => ({ kind: 'field', name, of }), { kind: 'name', name: first! });
+  return new Checker(schema, names, report).look(tree, new Map());
 }
 
 /** The variables of the macros around an expression, which hide those of the rule. */
 type Bound = ReadonlyMap<string, Known>;
 
 class Checker {
-  constructor(private readonly schema: ParsedSchema, private readonly rule: Rule, private readonly report: (message: string) => void) {}
+  constructor(private readonly schema: ParsedSchema, private readonly names: Readonly<Record<string, RuleType>>, private readonly report: (message: string) => void) {}
 
   /** What an expression gives. Reports what is wrong in it. */
   look(node: Tree, bound: Bound): Known {
@@ -118,10 +127,10 @@ class Checker {
   }
 
   private variable(name: string): Known {
-    const type = Object.hasOwn(this.rule.types, name) ? this.rule.types[name]! : undefined;
+    const type = Object.hasOwn(this.names, name) ? this.names[name]! : undefined;
     if (!type) return this.refuse(`"${name}" is no value.`);
     if ('fields' in type) return { is: 'group', name, fields: type.fields };
-    const { params } = this.rule.types;
+    const { params } = this.names;
     if (params && 'fields' in params && Object.hasOwn(params.fields, name) && !this.isObject(type.name)) {
       return this.refuse(`A parameter that is no object has one name: write params.${name} instead of ${name}.`);
     }
@@ -136,7 +145,8 @@ class Checker {
   private ofType(name: string, isList: boolean, linked: boolean): Known {
     if (isList) return { is: 'list', of: [this.ofType(name, false, linked)] };
     // Nothing says yet what a GeoPoint looks like.
-    if (name === 'JSON' || name === 'GeoPoint') return JSON_VALUE;
+    if (name === 'JSON') return JSON_VALUE;
+    if (name === 'GeoPoint') return { is: 'point' };
     if (this.schema.enums.some((e) => e.name === name)) return { is: 'enum', name };
     if ([...this.schema.objectTypes, ...this.schema.linkTypes].some((t) => t.name === name)) return { is: 'object', name, linked };
     return scalar(name);
@@ -146,7 +156,8 @@ class Checker {
   private field(of: Known, name: string, node: Tree): Known {
     const path = write(node);
     switch (of.is) {
-      case 'anything': case 'JSON': return of;
+      case 'anything': return of;
+      case 'JSON': return JSON_VALUE;
       case 'reference':
         return name === 'id' ? scalar('ID') : this.refuse(`${path} is a reference to a ${of.name}, and only the "id" of ${path} is known.`);
       case 'group': {
@@ -313,6 +324,9 @@ class Checker {
   /** Whether two values can be equal at all. If they cannot, the answer never changes, and hides a mistake. */
   private compare(a: Known, b: Known, left: Tree, right: Tree): void {
     if (a.is === 'null' || b.is === 'null') return;
+    for (const [known, node] of [[a, left], [b, right]] as const) {
+      if (known.is === 'point') return this.report(`${write(node)} is a GeoPoint, which can only be compared with null.`);
+    }
     if (isObject(a) || isObject(b)) {
       this.report(`${write(left)} and ${write(right)}: objects cannot be compared. For whether two are the same, compare ${isObject(a) && isObject(b) ? 'their' : 'its'} "id".`);
       return;
@@ -337,7 +351,7 @@ class Checker {
 
   private order(a: Known, b: Known, left: Tree, right: Tree): void {
     if ([a, b].some((k) => k.is === 'enum')) this.report(`The values of an enum have no order, so ${write(left)} and ${write(right)} can only be compared with ==, != and in.`);
-    else if (isObject(a) || isObject(b) || [a, b].some((k) => ['list', 'null'].includes(k.is) || isScalar(k, 'Boolean'))) this.notOrdered(a, b, left, right);
+    else if (isObject(a) || isObject(b) || [a, b].some((k) => ['list', 'null', 'point'].includes(k.is) || isScalar(k, 'Boolean'))) this.notOrdered(a, b, left, right);
     else if (a.is !== 'anything' && b.is !== 'anything' && !this.isTime(a, b, left, right)) {
       const wrong = isScalar(a, 'Date') || isScalar(b, 'Date') ? [a, b].flatMap((k) => (k.is === 'text' ? k.values : [])).find((value) => !isDay(value)) : undefined;
       if (wrong !== undefined) this.report(`"${wrong}" is not a Date: write it as 2026-01-31.`);
@@ -412,10 +426,11 @@ function unlinked(known: Known): Known {
   return known.is === 'object' ? { ...known, linked: false } : known;
 }
 
-function describe(known: Known): string {
+export function describe(known: Known): string {
   switch (known.is) {
     case 'text': case 'list': return `a ${known.is}`;
     case 'JSON': return 'JSON';
+    case 'point': return 'a GeoPoint';
     case 'object': case 'reference': case 'group': return 'an object';
     case 'scalar': case 'enum': return `${/^[AEIO]/.test(known.name) ? 'an' : 'a'} ${known.name}`;
     default: return known.is;

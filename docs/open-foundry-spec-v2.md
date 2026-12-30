@@ -1210,14 +1210,13 @@ The Action Framework is the kinetic layer. It defines how the ontology changes i
 
 ### 5.1 Action Manifest
 
-> **Partly built.** There is no `deleteObject` effect. `condition` works on updates, new links and consent records only. For webhooks, `method` and `retryDelay` are ignored and the body is sent as written. `RETRY_INDEFINITELY` has no effect.
+> **Partly built.** There is no `deleteObject` effect, and `createObject` takes no `condition`.
 
 Each ActionType declared in ODL has a companion YAML manifest that defines its behaviour.
 
 ```yaml
 # actions/discharge-patient.yaml
 action: DischargePatient
-version: 1
 
 preconditions:
   - expr: "patient.status == 'ACTIVE'"
@@ -1231,7 +1230,7 @@ effects:
   - type: updateObject
     target: "patient"
     set:
-      status: "DISCHARGED"
+      status: "'DISCHARGED'"
 
   # Reset bed status (effects use immutable snapshot, so patient.currentBed
   # still resolves to the pre-effect bed)
@@ -1239,14 +1238,12 @@ effects:
     target: "patient.currentBed"
     condition: "patient.currentBed != null"
     set:
-      status: "CLEANING"
+      status: "'CLEANING'"
 
   - type: deleteLink
     linkType: "AdmittedTo"
     filter:
       from: "patient"
-      to: "patient.currentWard"
-      active: true
     # When filter matches multiple links, `expect: ONE` (default) fails the action.
     # Use `expect: ALL` to delete all matching links.
     expect: ONE
@@ -1263,41 +1260,55 @@ effects:
 sideEffects:
   - name: notifyDestination
     type: webhook
+    object: "patient"
     config:
       url: "https://integration.nhs.uk/discharge-notifications"
-      method: POST
+      headers:
+        Authorization: "Bearer ${DISCHARGE_WEBHOOK_TOKEN}"
       body:
         patientId: "patient.id"
         destination: "params.destination"
-        expectedArrival: "now + duration('PT2H')"
-    retries: 3
-    retryDelay: "PT5M"
 
   - name: emitDischargeEvent
     type: event
+    object: "patient"
     config:
       type: "nhs.acute.patient.discharged"
       data:
         patientId: "patient.id"
         ward: "patient.currentWard.name"
         destination: "params.destination"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
-  # Options: LOG_AND_CONTINUE | RETRY_INDEFINITELY | ROLLBACK_ALL
 ```
 
-#### 5.1.1 Action Versioning
+#### 5.1.1 Values
 
-> **Not built.** The version is parsed only. One manifest per action is loaded at start.
+A value in `set`, `properties`, `evidence`, `data` and `body` is one of:
 
-Each action manifest declares a `version` (integer). Versioning rules:
+1. a path: a parameter that is an object and its fields (`patient.name`), any other parameter (`params.reason`), `now`, `actor.id`, or an object that an earlier effect created, by its type (`dischargeRecord.id`);
+2. a text in quotes of its own: `"'CLEANING'"`;
+3. a number, `true`, `false` or `null`.
 
-1. **Single active version:** At any point in time, exactly one version of an ActionType is active per tenant. The Action Framework resolves the active version when an action is submitted.
-2. **Deployment:** When a new manifest version is deployed (via `odl apply` or Domain Pack update), it replaces the previous version. The previous manifest is archived but not deleted — it is retained for audit trail interpretation and undo operations.
-3. **In-flight actions:** Actions that are already executing when a new version is deployed continue with the version they started. Version resolution is captured in the action's audit record.
-4. **API stability:** The ActionType's GraphQL/REST signature is derived from the `@actionType` ODL declaration, not the YAML manifest. Manifest version changes that only modify preconditions, effects, or side-effects do not change the API surface. Changes that require new `@param` fields require an ODL schema migration (Section 2.5).
-5. **Version history:** The Action Framework MUST retain all deployed manifest versions. The `ToolDescriptor` (Section 5.7) always reflects the currently active version.
+Anything else is refused: `CLEANING` without the inner quotes would be a name. `type`, `decision`, `purpose` and `expect` are no values, and are written as they are.
+
+When a pack loads, the gateway checks that every path leads to something, by the same rules as in Section 5.2.3, and:
+
+1. **The value fits the field.** An `Int` can go into a `Float`, an `ID`, `URI` or enum into a `String`, and a text into an enum that has it. A field that refers to an object takes the object itself, of the right type. Everywhere else an object is given by its `id`. What `JSON` holds is checked when the action runs.
+2. **The field can be set.** It is stored, not `@readonly`, and on an update not `@immutable`. A required field is not `null`, and a new object or link is given every required field without a `@default`.
+3. **Links have the right ends.** `from` and `to` are parameters or created objects, of the types that the link type names.
+4. **Names are clear.** A created object does not have the name of a parameter or of another one.
+5. **Consent is recorded only for somebody new.** The `subject` of `recordConsent` is an object that an earlier effect created. For everybody else there is the consent API.
+
+Whether an optional value is there is only known when the action runs.
+
+#### 5.1.2 Side Effects
+
+An `event` or `webhook` names the `object` that it is about: a required parameter, or an object that the action creates. A webhook is sent with `POST`, and must say what it sends in `body`.
+
+In `url` and `headers`, `${NAME}` is replaced by the environment variable of that name, which must have `WEBHOOK` in it, so that a pack cannot send away other settings. The address must begin with `http://` or `https://`.
+
+Side effects are sent once the effects are committed. A webhook is tried three times. An event that the broker does not take goes to its dead-letter topic. What cannot be sent at all is logged, and does not undo the action.
+
+**What a manifest names is sent, whoever runs the action.** Field permissions say what users see, and do not apply to events and webhooks: another system may need a field that the user cannot see. All packs of a gateway can use its `WEBHOOK` settings. Before installing a pack, read what its side effects send, and where.
 
 ### 5.2 Expression Language
 
@@ -1372,7 +1383,7 @@ The compiler does not warn about such paths yet.
 When a pack loads, the types in every precondition, condition and constraint are checked. The gateway does not start with a rule that:
 
 1. names a field that the type does not have, or a parameter that the action does not have;
-2. reads a list of links or a computed field, or a link where none is followed: in a constraint, or of an object in a list or one that the action creates;
+2. reads a list of links, a computed field or a part of a `GeoPoint`, or a link where none is followed: in a constraint, or of an object in a list or one that the action creates;
 3. reads anything but `id` of a reference;
 4. compares two values with `==`, `!=` or `in` that can never be equal: of different types, or an enum with a text that is not one of its values. `null` can be compared with anything, `JSON` with anything but an object, and a text with `ID`, `URI` and, if it is a day such as `2026-01-31`, with `Date`;
 5. compares objects; their `id` can be compared;
@@ -1472,7 +1483,7 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
 **`deleteLink` filter resolution:** When an effect specifies `type: deleteLink` with a `filter` (rather than a direct link ID), the Action Executor resolves the filter to concrete link IDs before issuing the SPI `deleteLink(type, linkId)` call. Resolution steps:
 
 1. The executor calls `getLinks(fromId, linkType, 'outbound')` within the transaction to find matching active links.
-2. It applies the filter predicates (`from`, `to`, `active`) to the returned set.
+2. It applies the filter predicates (`from`, `to`; at least one is given) to the returned set.
 3. If `expect: ONE` (default) and the matched set contains != 1 link, the action fails with `LINK_RESOLUTION_AMBIGUOUS` or `LINK_NOT_FOUND`.
 4. If `expect: ALL`, all matched links are deleted.
 5. The resolved link IDs are recorded in the audit trail for traceability.
@@ -1490,7 +1501,7 @@ The **Consent** step is REQUIRED when the Security Layer's consent manager is ac
 }
 ```
 
-If the Execute step fails, nothing is committed. If a side-effect fails, behaviour depends on the `rollback.onSideEffectFailure` policy.
+If the Execute step fails, nothing is committed. If a side effect fails, the action stands (Section 5.1.2).
 
 ### 5.4 Action API
 
@@ -1582,7 +1593,7 @@ Execution contract:
 
 ### 5.6 Action Undo
 
-> **Not built.** `reversible` and `undo` are parsed only. This covers 5.6.1 and 5.6.2.
+> **Not built.** Manifests with `reversible` or `undo` are refused. This covers 5.6.1 and 5.6.2.
 
 The Action Framework supports reversible actions via auto-generated reverse manifests.
 
@@ -1592,7 +1603,6 @@ Each action manifest declares its reversibility:
 
 ```yaml
 action: DischargePatient
-version: 1
 reversible: true   # Default: false
 
 # ... preconditions, effects, sideEffects as before
@@ -1606,7 +1616,7 @@ undo:
         type: updateObject
         target: "patient"
         set:
-          status: "ACTIVE"
+          status: "'ACTIVE'"
 
   # Side-effects triggered on undo
   sideEffects:
@@ -1636,7 +1646,7 @@ Actions and Functions are designed to be invocable as tools by external AI agent
 
 #### 5.7.1 Tool Discovery Endpoint
 
-> **Partly built.** `availableTools` lists actions, not functions. `dryRunSupported` and `reversible` are always false and `tags` is empty.
+> **Partly built.** `availableTools` lists actions, not functions. `dryRunSupported` is always false and `tags` is empty.
 
 ```graphql
 type Query {
@@ -1657,7 +1667,6 @@ type ToolDescriptor {
   returnType: JSON!          # JSON Schema for output
   requiredPermissions: [String!]!
   dryRunSupported: Boolean!
-  reversible: Boolean!
   tags: [String!]!
 }
 

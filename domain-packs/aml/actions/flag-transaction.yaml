@@ -1,7 +1,5 @@
 # actions/flag-transaction.yaml
 action: FlagTransaction
-version: 1
-reversible: false
 
 preconditions:
   - expr: "transaction.status == 'CLEARED'"
@@ -13,24 +11,25 @@ effects:
   - type: updateObject
     target: "transaction"
     set:
-      status: "FLAGGED"
+      status: "'FLAGGED'"
 
   - type: createObject
     objectType: "Alert"
     properties:
       alertNumber: "params.alertNumber"
       severity: "params.severity"
-      status: "OPEN"
+      status: "'OPEN'"
       ruleName: "params.ruleName"
       score: "params.score"
       narrative: "params.narrative"
-      transaction: "transaction"
-      customer: "customer"
+      transaction: "transaction.id"
+      customer: "customer.id"
       createdDate: "now"
 
 sideEffects:
   - name: emitTransactionFlaggedEvent
     type: event
+    object: "transaction"
     config:
       type: "aml.transaction.flagged"
       data:
@@ -39,6 +38,3 @@ sideEffects:
         currency: "transaction.currency"
         alertNumber: "params.alertNumber"
         severity: "params.severity"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

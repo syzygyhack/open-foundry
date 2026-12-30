@@ -1,7 +1,5 @@
 # actions/freeze-account.yaml
 action: FreezeAccount
-version: 1
-reversible: false
 
 preconditions:
   - expr: "account.status == 'ACTIVE'"
@@ -13,11 +11,12 @@ effects:
   - type: updateObject
     target: "account"
     set:
-      status: "FROZEN"
+      status: "'FROZEN'"
 
 sideEffects:
   - name: emitAccountFrozenEvent
     type: event
+    object: "account"
     config:
       type: "aml.account.frozen"
       data:
@@ -27,14 +26,10 @@ sideEffects:
 
   - name: notifyCorebanking
     type: webhook
+    object: "account"
     config:
       url: "${COREBANKING_WEBHOOK_URL}"
-      method: POST
       body:
         accountNumber: "account.accountNumber"
-        action: "FREEZE"
+        action: "'FREEZE'"
         reason: "params.reason"
-    retries: 3
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE

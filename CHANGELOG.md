@@ -130,15 +130,46 @@ are called out under **Breaking changes**.
     rule always failed.
   - `duration()` reads ISO 8601 only: `PT2H30M`, not `2h30m`.
   - No parameter can be called `actor`, `now` or `params`.
+- **What an action does is checked when a pack loads.** A wrong name in a manifest was
+  stored as text, or as nothing, once somebody ran the action. Now every path, type and
+  required field is checked. In your own manifests:
+  - Write texts in quotes of their own: `status: "'CLOSED'"`. `status: "CLOSED"` is now
+    a name, and refused. Before, a name with a typing error was stored as text.
+  - Write `patient.id` where a text or an event is given an object. A field that refers
+    to an object takes the object itself, `patient`.
+  - Give every event and webhook an `object: "patient"`, which it is about, and every
+    webhook a `body`. Without one, all that the action had read was sent.
+  - Name environment variables in the `url` and `headers` of webhooks so that they
+    contain `WEBHOOK`. Others are refused, so that a pack cannot send away a password.
+  - Give `recordConsent` a `purpose` and a `decision`. Left out, they counted as direct
+    care and as a grant. Its `subject` must be somebody that the action creates; for
+    everybody else, there is `POST /api/v1/consent`.
+  - Give a field a value of its type, a new object all its required fields, and a link
+    ends of the right types. `deleteLink` needs at least one end in its `filter`, and
+    ends are parameters or created objects, not paths.
+  - Create one object of each type in an action, and none with the name of a parameter.
+  - Remove `version`, `reversible`, `rollback`, `retries`, `method`, and `active` of a
+    `filter`.
+- **An event or webhook that cannot be sent no longer undoes the action.** With
+  `ROLLBACK_ALL`, a second transaction tried to put everything back, after others had
+  seen the change. The failure is logged. No shipped pack used it but the library
+  example.
+- **Webhooks of the shipped packs now work, so check where they go.** `FreezeAccount`,
+  `SubmitReport` and `ReceiveShipment` sent the text of the manifest, such as
+  `"sar.sarNumber"`, to an address that was never filled in. They now send the values
+  to `COREBANKING_WEBHOOK_URL`, `REGULATORY_WEBHOOK_URL` and `INVENTORY_WEBHOOK_URL`.
+  Without the variable nothing is sent, and the log says so. Every webhook is tried
+  three times; `SubmitReport` asked for five.
+- **`ToolDescriptor` has no `reversible` any more.** GraphQL always gave `false`.
 - **The gateway does not start with a rule that cannot work.** It lists every rule
   with a syntax error, an unknown variable or function, or a result that is not
   true or false. `has_link`, `count_links`, `actor.hasPermission` and
   `validateJsonSchema` are refused in the same way, since they never had an
   answer, and so are names with a dot in front and Protobuf messages.
 - **A manifest is refused if part of an effect would be ignored:** a `condition`
-  that is not a text, or on `createObject` and `deleteLink`; and in
-  `recordConsent` a `decision` other than `GRANT` or `DENY`, or a `purpose` or
-  `evidence` that is not a text.
+  that is not a text, or on `createObject`; and in
+  `recordConsent` a `decision` other than `GRANT` or `DENY`, or a `purpose` that is
+  not a text. `evidence` that turns out not to be a text fails the action.
 - **Whole numbers are whole numbers in rules.** A field or parameter declared
   `Int` was a decimal number to a rule. Now `5 / 2` is 2 for such fields, and
   arithmetic with a `Float` needs `double(x)`. Comparing the two kinds works. The
@@ -151,6 +182,9 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **`deleteLink` takes a `condition`,** as updates and new links do.
+- **Events of actions say what they are about:** `source` names the action, and
+  `subject` is the ID of the object.
 - **`@default(value: ...)`** gives a new object or link a constant where a field was
   left out, in actions and seeds. An explicit `null` stays. It used to lift the check of
   required fields without filling in the value, so that PostgreSQL refused the object.
@@ -228,6 +262,8 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **Numbers in packs are kept as written.** `9007199254740993` became
+  `9007199254740992`. A number that cannot be kept is refused.
 - **Rules see a `Date` as a day,** such as `2026-01-31`, and a `Duration` as `PT2H`. With
   PostgreSQL they were given a time and an object, so `patient.dateOfBirth ==
   '1990-01-31'` never held. No shipped rule reads one.

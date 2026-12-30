@@ -1,6 +1,4 @@
 action: ReturnBook
-version: 1
-reversible: false
 
 preconditions:
   - expr: "book.status == 'ON_LOAN'"
@@ -12,14 +10,10 @@ effects:
   - type: updateObject
     target: "book"
     set:
-      status: "AVAILABLE"
+      status: "'AVAILABLE'"
 
   - type: deleteLink
     linkType: "BorrowedBy"
     filter:
       from: "book"
-      active: true
     expect: ALL
-
-rollback:
-  onSideEffectFailure: ROLLBACK_ALL

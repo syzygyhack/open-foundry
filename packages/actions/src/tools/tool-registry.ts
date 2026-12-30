@@ -7,7 +7,7 @@
  */
 
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
-import type { ActionManifest } from '../parser/types.js';
+import type { ActionManifest } from '../manifest.js';
 import type { ActionExecutor } from '../executor/action-executor.js';
 import type { ActionActor, ActionContext, ActionResult } from '../executor/types.js';
 import type {
@@ -225,7 +225,6 @@ export class ToolRegistry {
       returnType: ACTION_RESULT_SCHEMA,
       requiredPermissions: this.extractPermissions(actionType, manifest),
       dryRunSupported: true,
-      reversible: manifest?.reversible ?? false,
     };
   }
 

@@ -1,7 +1,5 @@
 # actions/assign-alert-to-case.yaml
 action: AssignAlertToCase
-version: 1
-reversible: false
 
 preconditions:
   - expr: "alert.status == 'OPEN' || alert.status == 'INVESTIGATING'"
@@ -15,12 +13,12 @@ effects:
   - type: updateObject
     target: "alert"
     set:
-      status: "INVESTIGATING"
+      status: "'INVESTIGATING'"
 
   - type: updateObject
     target: "investigationCase"
     set:
-      status: "UNDER_REVIEW"
+      status: "'UNDER_REVIEW'"
 
   - type: createLink
     linkType: "AlertCase"
@@ -33,11 +31,9 @@ effects:
 sideEffects:
   - name: emitAlertAssignedEvent
     type: event
+    object: "alert"
     config:
       type: "aml.alert.assigned"
       data:
         alertNumber: "alert.alertNumber"
         caseNumber: "investigationCase.caseNumber"
-
-rollback:
-  onSideEffectFailure: LOG_AND_CONTINUE
