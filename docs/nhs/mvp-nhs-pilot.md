@@ -338,11 +338,11 @@ type DischargedFromWard @linkType(from: "DischargeRecord", to: "Ward", cardinali
 #### AdmitPatient
 
 ```graphql
-type AdmitPatient @actionType {
-  patient: Patient! @param
-  ward: Ward! @param
-  bed: Bed @param
-  consultant: Consultant! @param
+type AdmitPatient @actionType(roles: ["clinician", "nurse_in_charge", "admin"]) {
+  patient: Patient! @param(permission: "can_admit")
+  ward: Ward! @param(permission: "viewer")
+  bed: Bed @param(permission: "editor")
+  consultant: Consultant! @param(permission: "viewer")
   reason: String @param
 }
 ```
@@ -356,8 +356,6 @@ preconditions:
     error: "Patient is already admitted to a ward"
   - expr: "bed == null || bed.status == 'AVAILABLE'"
     error: "Selected bed is not available"
-  - expr: "actor.hasRole('clinician') || actor.hasRole('nurse_in_charge') || actor.hasRole('admin')"
-    error: "Insufficient role for admission"
 
 effects:
   - type: updateObject
@@ -410,8 +408,8 @@ sideEffects:
 #### DischargePatient
 
 ```graphql
-type DischargePatient @actionType {
-  patient: Patient! @param
+type DischargePatient @actionType(roles: ["clinician", "nurse_in_charge"]) {
+  patient: Patient! @param(permission: "can_discharge")
   destination: DischargeDestination! @param
   notes: String @param
 }
@@ -426,8 +424,6 @@ preconditions:
     error: "Patient is not currently active"
   - expr: "patient.currentWard != null"
     error: "Patient is not currently admitted"
-  - expr: "actor.hasRole('clinician') || actor.hasRole('nurse_in_charge')"
-    error: "Only clinicians or nurses in charge can discharge patients"
 
 effects:
   - type: updateObject
@@ -485,10 +481,10 @@ sideEffects:
 #### TransferWard
 
 ```graphql
-type TransferWard @actionType {
-  patient: Patient! @param
-  toWard: Ward! @param
-  toBed: Bed @param
+type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
+  patient: Patient! @param(permission: "can_transfer")
+  toWard: Ward! @param(permission: "viewer")
+  toBed: Bed @param(permission: "editor")
   reason: String @param
 }
 ```
@@ -506,8 +502,6 @@ preconditions:
     error: "Patient is already on the destination ward"
   - expr: "toBed == null || toBed.status == 'AVAILABLE'"
     error: "Selected bed is not available"
-  - expr: "actor.hasRole('clinician') || actor.hasRole('nurse_in_charge')"
-    error: "Insufficient role for ward transfer"
 
 effects:
   # Reset old bed status (uses immutable snapshot, so patient.currentBed
@@ -651,9 +645,11 @@ type patient
     define viewer: viewer from admitted_to
     define editor: editor from admitted_to
     define clinician: [user]
-    define can_admit: [user]
-    define can_discharge: clinician
-    define can_transfer: clinician or editor
+    define nurse_in_charge: [user]
+    define admin: [user]
+    define can_admit: clinician or nurse_in_charge or admin
+    define can_discharge: clinician or nurse_in_charge
+    define can_transfer: clinician or nurse_in_charge
 
 type bed
   relations
@@ -664,7 +660,6 @@ type bed
 type consultant
   relations
     define viewer: [user]
-    define self: [user]
 ```
 
 ### 4.6 FHIR Mapping
@@ -1014,7 +1009,7 @@ The MVP is designed so that every deferred feature slots in without architectura
 | 6 | Debezium CDC setup complexity with legacy PAS databases | Medium | Medium | Provide setup guide. Fallback: POLLING mode with 60s interval (meets relaxed latency target). |
 | 7 | **PAS/Action source-of-truth conflict** — CDC overwrites Action-set state or vice versa | High | High | Per-field source-of-truth policy (Section 4.4.1). ACTION_PRIORITY fields are not overwritten by CDC. Nightly reconciliation report flags persistent divergence. |
 | 8 | **Identity resolution — duplicate or missing NHS numbers** in PAS data | High | Medium | Deterministic ID strategy + quarantine queue for ambiguous identities (Section 4.4.2). Manual merge only for MVP. Data quality rule flags missing NHS numbers. |
-| 9 | **CIS2 roles do not map cleanly to OpenFGA model** — role claims from CIS2 tokens may not match the `clinician`/`nurse_in_charge`/`admin` roles used in action preconditions | Medium | High | Validate CIS2 role mapping during Phase 2 (Section 6). Document mapping table. Use Keycloak role-mapping middleware as shim if CIS2 role granularity is insufficient. |
+| 9 | **CIS2 roles do not map cleanly to OpenFGA model** — role claims from CIS2 tokens may not match the `clinician`/`nurse_in_charge`/`admin` roles used by the action types | Medium | High | Validate CIS2 role mapping during Phase 2 (Section 6). Document mapping table. Use Keycloak role-mapping middleware as shim if CIS2 role granularity is insufficient. |
 | 10 | **Overlay → CDC cutover data loss or corruption** — the single riskiest operational event in the pilot | Medium | High | Mandatory dry-run on staging instance before production cutover (Phase 2, step 1). Reconciliation report must be approved before go-live. Rollback procedure to revert to overlay mode documented. |
 | 11 | **Consent redaction leaks information through counts or ordering** | Low | High | EXCLUDE mode for list queries: non-consented patients are fully excluded from results, totalCount, cursors, and aggregates (Section 7.3 scenario tests). |
 | 12 | **FHIR profile non-conformance with real data** — synthetic data passes validation but real PAS data has edge cases that fail NHS Digital FHIR profiles | Medium | Medium | Validate FHIR output against NHS validator with real data snapshot during Phase 3 (not just synthetic). Fix conformance issues before Phase 4. |

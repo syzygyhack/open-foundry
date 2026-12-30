@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { parseOdl } from '../parser/index.js';
 import { validateSchema } from '../validator/index.js';
 import { generateGraphQLSchema } from '../codegen/index.js';
-import { generateOpenFGASchema } from '../codegen/openfga.js';
 import { diff, classify, reverseDiff } from '../diff/index.js';
 
 /**
@@ -266,24 +265,6 @@ describe('odl generate graphql', () => {
   });
 });
 
-// ─── Tests: generate openfga ───
-
-describe('odl generate openfga', () => {
-  it('generates OpenFGA model from NHS Acute ODL file', () => {
-    const filePath = join(tmpDir, 'nhs-acute.odl');
-    writeFileSync(filePath, NHS_ACUTE_ODL, 'utf-8');
-
-    const source = readOdlFromFile(filePath);
-    const schema = parseOdl(source);
-    const fga = generateOpenFGASchema(schema);
-
-    expect(fga).toContain('model');
-    expect(fga).toContain('schema 1.1');
-    expect(fga).toContain('type user');
-    expect(fga).toContain('type patient');
-  });
-});
-
 // ─── Tests: diff ───
 
 describe('odl diff', () => {
@@ -404,13 +385,11 @@ describe('odl CLI module', () => {
     const { parseOdl: p } = await import('../parser/index.js');
     const { validateSchema: v } = await import('../validator/index.js');
     const { generateGraphQLSchema: g } = await import('../codegen/index.js');
-    const { generateOpenFGASchema: f } = await import('../codegen/openfga.js');
     const { diff: d, classify: c, reverseDiff: r } = await import('../diff/index.js');
 
     expect(typeof p).toBe('function');
     expect(typeof v).toBe('function');
     expect(typeof g).toBe('function');
-    expect(typeof f).toBe('function');
     expect(typeof d).toBe('function');
     expect(typeof c).toBe('function');
     expect(typeof r).toBe('function');

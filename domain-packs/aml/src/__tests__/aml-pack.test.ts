@@ -454,7 +454,7 @@ describe('AML Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('flag-transaction.yaml'));
       const m = result;
       expect(m.action).toBe('FlagTransaction');
-      expect(m.preconditions).toHaveLength(2);
+      expect(m.preconditions).toHaveLength(1);
       expect(m.effects).toHaveLength(2);
       expect(m.sideEffects).toHaveLength(1);
     });
@@ -471,7 +471,7 @@ describe('AML Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('open-case.yaml'));
       const m = result;
       expect(m.action).toBe('OpenCase');
-      expect(m.preconditions).toHaveLength(1);
+      expect(m.preconditions).toHaveLength(0);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(1);
     });
@@ -488,7 +488,7 @@ describe('AML Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('assign-alert-to-case.yaml'));
       const m = result;
       expect(m.action).toBe('AssignAlertToCase');
-      expect(m.preconditions).toHaveLength(3);
+      expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(3);
       expect(m.sideEffects).toHaveLength(1);
     });
@@ -505,7 +505,7 @@ describe('AML Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('file-report.yaml'));
       const m = result;
       expect(m.action).toBe('FileReport');
-      expect(m.preconditions).toHaveLength(2);
+      expect(m.preconditions).toHaveLength(1);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(1);
     });
@@ -528,16 +528,9 @@ describe('AML Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('submit-report.yaml'));
       const m = result;
       expect(m.action).toBe('SubmitReport');
-      expect(m.preconditions).toHaveLength(2);
+      expect(m.preconditions).toHaveLength(1);
       expect(m.effects).toHaveLength(2);
       expect(m.sideEffects).toHaveLength(2);
-    });
-
-    it('requires bsa_officer role only', () => {
-      const result = readManifest(readAction('submit-report.yaml'));
-      const rolePrecondition = result.preconditions[1]!;
-      expect(rolePrecondition.expr).toContain('bsa_officer');
-      expect(rolePrecondition.expr).not.toContain('compliance_officer');
     });
 
     it('effects update SAR status and close case', () => {
@@ -558,7 +551,7 @@ describe('AML Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('freeze-account.yaml'));
       const m = result;
       expect(m.action).toBe('FreezeAccount');
-      expect(m.preconditions).toHaveLength(2);
+      expect(m.preconditions).toHaveLength(1);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(2);
     });

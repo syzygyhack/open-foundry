@@ -4,8 +4,6 @@ action: FileReport
 preconditions:
   - expr: "investigationCase.status == 'UNDER_REVIEW' || investigationCase.status == 'ESCALATED'"
     error: "Case must be under review or escalated to file a report"
-  - expr: "actor.hasRole('compliance_officer') || actor.hasRole('bsa_officer')"
-    error: "Only compliance officers or BSA officers can draft SARs"
 
 effects:
   - type: createObject

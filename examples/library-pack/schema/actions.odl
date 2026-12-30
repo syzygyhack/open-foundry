@@ -1,11 +1,11 @@
-# @param marks an action input. The first parameter whose type is an ObjectType
-# is the authorization target — the object the can_* permission is checked on.
-type BorrowBook @actionType(permission: "can_borrow") {
-  book: Book! @param
-  member: Member! @param
+# @param marks an input of the action. For an object it names the permission that the
+# caller needs on it; `roles` are those that may run the action at all.
+type BorrowBook @actionType(roles: ["librarian", "admin"]) {
+  book: Book! @param(permission: "can_borrow")
+  member: Member! @param(permission: "viewer")
   dueAt: DateTime @param
 }
 
-type ReturnBook @actionType(permission: "can_return") {
-  book: Book! @param
+type ReturnBook @actionType(roles: ["librarian", "admin"]) {
+  book: Book! @param(permission: "can_return")
 }

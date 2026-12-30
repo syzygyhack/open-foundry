@@ -150,14 +150,36 @@ are called out under **Breaking changes**.
   - Create one object of each type in an action, and none with the name of a parameter.
   - Remove `version`, `reversible`, `rollback`, `retries`, `method`, and `active` of a
     `filter`.
+- **Packs say who may run each action, and who may see each type.** The gateway used to
+  guess: it made up the name of the permission from the name of the action, asked for it
+  on the first object, and for `viewer` on the others. Adding a type could rename a
+  permission. To move your own packs over:
+  - Write on every object what the caller needs: `book: Book! @param(permission:
+    "can_borrow")`. For the same behaviour, take what `@actionType(permission: ...)` said,
+    or the old name, for the first object, and `viewer` for the rest.
+    `@actionType(permission: ...)` is refused.
+  - Give an action without a required object the roles that may run it:
+    `@actionType(roles: ["receptionist"])`. Other actions can have them too.
+  - Write a list of objects as `[Ward!]`. If it is required, it must hold at least one.
+  - Write permission rules for every object type, with at least `viewer`. The gateway
+    used to make up rules for a type without any.
+- **The shipped actions check roles first,** with `@actionType(roles: ...)`. The answer to
+  a user without the role is `AUTHORIZATION_DENIED`, which was `PRECONDITION_FAILED`, and is
+  in the audit. The roles are the same.
+- **Some shipped actions ask for another permission** than `viewer`. `SubmitReport` closes
+  the case, so it needs `can_close` on it, and `AssignAlertToCase` needs `can_review`. For
+  a stock record, `ReceiveShipment` needs `can_adjust`, which a `warehouse_manager` of the
+  record has too. A bed that is chosen needs `editor`: the same people as before.
+- **No permission rule can be called `none`.**
+- **`odl generate openfga` is gone,** with the rules that it made up.
 - **A manifest has to say which restricted fields it gives away.** An action could send a
   field that not everybody may see, or copy it to where others see it, and nobody who
   installed the pack was told. List the paths under `discloses` of the effect, event or
   webhook; a missing one is refused. Of the shipped packs, `FreezeAccount` sends the
   number of the account to the core banking system.
 - **Two packs cannot use the same `WEBHOOK` setting,** and events of a pack cannot have a
-  type that begins with `openfoundry.`, in small or capital letters. Subscribers took such an event for a change of an
-  object.
+  type that begins with `openfoundry.`, in small or capital letters. Subscribers took
+  such an event for a change of an object.
 - **An event or webhook that cannot be sent no longer undoes the action.** With
   `ROLLBACK_ALL`, a second transaction tried to put everything back, after others had
   seen the change. The failure is logged. No shipped pack used it but the library
@@ -245,6 +267,12 @@ are called out under **Breaking changes**.
   name counted as left out, with the same result.
   If clients of yours register patients over REST, check that they send `false`
   without quotes, and check the consent recorded for those patients.
+- **Without the right to run an action, nobody learns whether an object exists.** Most
+  shipped actions checked roles after they had read the objects, so a user without
+  the role got one answer for an order that exists and another for one that does not.
+- **An action whose first parameter is a list of objects checks each of them.** It asked
+  once, about all IDs as if they were one, so more than one was always refused. An
+  optional first object that was left out was refused too. No shipped action has either.
 - **An action looks up whose consent it needs only after the permission check.**
   Records were read first, for callers without permission too. They were not
   returned.

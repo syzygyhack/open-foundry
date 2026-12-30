@@ -4,8 +4,6 @@ action: SubmitReport
 preconditions:
   - expr: "sar.status == 'DRAFT'"
     error: "Only draft SARs can be submitted"
-  - expr: "actor.hasRole('bsa_officer')"
-    error: "Only BSA officers can submit SARs to the regulator"
 
 effects:
   - type: updateObject

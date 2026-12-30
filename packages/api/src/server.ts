@@ -43,7 +43,7 @@ import {
 } from '@openfoundry/engine';
 import { ActionExecutor, SideEffectExecutor } from '@openfoundry/actions';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
-import type { SecurityLayer, ActionEventPublisher, EventBus as SideEffectEventBus, HttpClient as SideEffectHttpClient, LinkTupleMap } from '@openfoundry/actions';
+import type { ActionEventPublisher, EventBus as SideEffectEventBus, HttpClient as SideEffectHttpClient, LinkTupleMap } from '@openfoundry/actions';
 import { AuthorizationService, OidcAuthenticator, AuditWriter, MemoryAuditStore, ConsentService, MemoryConsentStore } from '@openfoundry/security';
 import type { OpenFgaClientInterface } from '@openfoundry/security';
 import type { StorageProvider, RequestContext } from '@openfoundry/spi';
@@ -65,13 +65,12 @@ import {
   parsePostgresUrl,
   createFgaClient,
   createSecurityLayer,
-  deriveActionAuthzMappings,
   extractUser,
   REQUIRED_PROD_VARS,
 } from './config.js';
 import { isExternal, loadPacks } from './packs.js';
 import { toOntologySchema } from './storage-schema.js';
-import { generateOpenFGASchema, mergeOpenFGAOverrides, InMemorySchemaRegistry } from '@openfoundry/odl';
+import { InMemorySchemaRegistry } from '@openfoundry/odl';
 import type { SchemaRegistry } from '@openfoundry/odl';
 import { recordSchemaVersion } from './schema-registry-boot.js';
 import { applySeeds, findLink } from './seeds.js';
@@ -180,8 +179,8 @@ async function main(): Promise<void> {
   // ([{"name":"nhs-acute","version":"0.2.0"}]). Handle both formats.
   const packNames = parseDomainPacksEnv(process.env['DOMAIN_PACKS']);
   const {
-    schema, packs, manifests: manifestRegistry, rules: allRules,
-    fieldPermissions, permissionRules: permissionOverrides, connectors: connectorManifests, seeds: seedManifests,
+    schema, packs, manifests: manifestRegistry, access, rules: allRules,
+    fieldPermissions, permissionRules, connectors: connectorManifests, seeds: seedManifests,
   } = loadPacks(packNames);
   logger.info(
     `Schema: loaded ${packs.length} domain pack(s) — ` +
@@ -189,9 +188,6 @@ async function main(): Promise<void> {
     `${schema.linkTypes.length} link types, ` +
     `${schema.enums.length} enums`,
   );
-  if (permissionOverrides.length > 0) {
-    logger.info(`Schema: ${permissionOverrides.length} OpenFGA permission override(s) from domain packs`);
-  }
   if (connectorManifests.length > 0) {
     logger.info(`Schema: ${connectorManifests.length} connector manifest(s) from domain packs`);
   }
@@ -362,23 +358,11 @@ async function main(): Promise<void> {
       'FATAL: production authorization requires OPENFGA_URL and OPENFGA_STORE_ID',
     );
   }
-  // Merged OpenFGA model (schema + pack permission overrides). Pure/cheap, so
-  // computed unconditionally — the relationship grant API derives its allowlist
-  // from it even in dev (where the OpenFGA client is the allow-all stub).
-  const mergedFgaDsl = permissionOverrides.length > 0
-    ? mergeOpenFGAOverrides(generateOpenFGASchema(schema), permissionOverrides)
-    : generateOpenFGASchema(schema);
-  const fgaModelJson = fgaDslToJson(mergedFgaDsl);
+  // The relationship grant API needs it in development too.
+  const fgaModelJson = fgaDslToJson(permissionRules);
   // Allowlist of directly-grantable [user] relations (e.g. patient.clinician,
   // ward.assigned) for the /api/v1/relationships grant API (Epic A1).
   const grantAllowlist = buildGrantAllowlist(fgaModelJson);
-
-  // Fail fast when the merged model lacks a relation the runtime will check.
-  // A pack's permissions/*.fga REPLACES the generated type block, so an override
-  // that omits e.g. `viewer` silently removes it — every read then hits an
-  // OpenFGA 400 and surfaced as a retryable 500 (issue #3). Catch it at boot,
-  // naming the type and relation, instead of at request time.
-  assertFgaModelCoverage(fgaModelJson, schema, isDev);
 
   // Deployment policy: which platform roles may grant relationships / record
   // consent. Generic default is `admin` only; an NHS deployment broadens these
@@ -496,16 +480,8 @@ async function main(): Promise<void> {
     }
   }
 
-  // ── Security Layer (for action pipeline) ──
-  // Derive action-to-FGA mappings from schema actionTypes.
-  // E.g., AdmitPatient → check can_admit on patient:<id>
-  const actionMappings = deriveActionAuthzMappings(schema);
-  let security: SecurityLayer;
-  if (!isDev) {
-    security = createSecurityLayer(authorizationService, actionMappings);
-  } else {
-    security = { async checkPermission() { return { allowed: true }; } };
-  }
+  // In development too: there OpenFGA allows everything, but the roles still count.
+  const security = createSecurityLayer(authorizationService, access);
 
   // ── Audit Trail ──
   const auditStore = (storage instanceof PostgresStorageProvider)
@@ -1153,10 +1129,10 @@ async function main(): Promise<void> {
 
 /**
  * Build the link → ReBAC-tuple sync map. For each link type whose
- * `snake(linkType)` relation exists on its from-type in the merged OpenFGA
- * model, map it so the action pipeline mints `(toType:toId, relation,
+ * `snake(linkType)` relation exists on its from-type in the permission rules
+ * of the packs, map it so the action pipeline mints `(toType:toId, relation,
  * fromType:fromId)` tuples on link create/delete. Links without a matching
- * model relation (e.g. dropped by a permission override) are skipped.
+ * relation are skipped.
  */
 function buildLinkTupleMap(
   schema: import('@openfoundry/odl').ParsedSchema,
@@ -1176,95 +1152,6 @@ function buildLinkTupleMap(
     }
   }
   return map;
-}
-
-/**
- * Build action authorization mappings from the parsed schema's actionTypes.
- * Extracts verb from PascalCase name, finds first object-typed param.
- * Uses snake_case for FGA object types (matching OpenFGA codegen convention).
- */
-/**
- * Verify the merged OpenFGA model actually declares every relation the runtime
- * will check, and fail fast (in production) when it does not.
- *
- * Two contracts a domain pack must satisfy, neither previously enforced:
- *  - the read path checks `viewer` on every ObjectType (single read via `check`,
- *    list via `listObjects`);
- *  - each mapped action checks `can_<verb>` on its target type.
- *
- * A pack's `permissions/*.fga` override REPLACES the whole generated type block,
- * so omitting a relation silently deletes it. OpenFGA then answers those checks
- * with a 400 validation error, which reached callers as a retryable 500 on every
- * read while writes kept working — the exact shape reported in issue #3.
- *
- * Dev mode warns instead of throwing: it runs an allow-all stub with no model
- * pushed, so a model gap cannot actually break requests there.
- */
-function assertFgaModelCoverage(
-  model: FgaAuthorizationModel,
-  schema: import('@openfoundry/odl').ParsedSchema,
-  isDev: boolean,
-): void {
-  const relationsByType = new Map<string, Set<string>>();
-  for (const td of model.type_definitions) {
-    relationsByType.set(td.type, new Set(Object.keys(td.relations ?? {})));
-  }
-
-  const guidance =
-    'A domain pack permissions/*.fga override REPLACES the generated type block, ' +
-    'so it must re-declare every relation the type needs.';
-
-  // Read-path coverage is fatal: without `viewer`, EVERY read of that type fails
-  // (a total outage for the type), which is the failure reported in issue #3.
-  const fatal: string[] = [];
-  for (const obj of schema.objectTypes) {
-    const fgaType = toSnakeCase(obj.name);
-    const relations = relationsByType.get(fgaType);
-    if (!relations) {
-      fatal.push(`type '${fgaType}' (ObjectType ${obj.name}) is absent from the model`);
-      continue;
-    }
-    if (!relations.has('viewer')) {
-      fatal.push(`type '${fgaType}' is missing relation 'viewer' (required by every read)`);
-    }
-  }
-
-  // Action-relation coverage warns rather than blocking boot: the blast radius is
-  // a single action rather than the whole read surface, and several bundled packs
-  // currently declare a differently-named relation than deriveActionAuthzMappings
-  // checks (e.g. aml `case` declares can_file_report, the runtime checks can_file).
-  // Those need per-pack semantic fixes; surface them loudly rather than making
-  // existing deployments unbootable.
-  const warnings: string[] = [];
-  for (const [actionName, mapping] of deriveActionAuthzMappings(schema)) {
-    const relations = relationsByType.get(mapping.objectType);
-    if (relations && !relations.has(mapping.relation)) {
-      warnings.push(
-        `type '${mapping.objectType}' is missing relation '${mapping.relation}' ` +
-        `(checked when executing action ${actionName}) — that action will be denied`,
-      );
-    }
-  }
-
-  if (warnings.length > 0) {
-    logger.warn(
-      `Authorization model: action relations are missing, so these actions are denied:\n` +
-      `${warnings.map(w => `  - ${w}`).join('\n')}\n${guidance}`,
-    );
-  }
-
-  if (fatal.length === 0) return;
-
-  const detail = fatal.map(p => `  - ${p}`).join('\n');
-  if (isDev) {
-    logger.warn(
-      `Authorization model coverage gaps (allow-all stub in dev, but these WILL break production):\n${detail}\n${guidance}`,
-    );
-    return;
-  }
-  throw new Error(
-    `FATAL: the OpenFGA model is missing relations the runtime checks:\n${detail}\n${guidance}`,
-  );
 }
 
 /** OpenFGA relation body — one of direct, computed, tuple-to-userset, or union. */

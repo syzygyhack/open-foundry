@@ -13,7 +13,8 @@ import type { ActionManifest } from '@openfoundry/actions';
 import { InvalidRulesError, readRules } from '@openfoundry/cel-evaluator';
 import type { Tree } from '@openfoundry/cel-evaluator';
 import { AccessRuleError, accessTypeName, parseAccessRules, parseOdl, validateSchema } from '@openfoundry/odl';
-import type { ParsedSchema } from '@openfoundry/odl';
+import type { AccessRules, ParsedSchema } from '@openfoundry/odl';
+import { accessOf } from './access.js';
 import type { PackSource } from './find.js';
 import { SCALARS, checkNames } from './names.js';
 import { readOdl } from './odl.js';
@@ -27,7 +28,7 @@ import { checkRule } from './rule-types.js';
 import { sentBy } from './disclosures.js';
 import { checkManifest, settingsOf } from './values.js';
 import type { Content, Kind } from './read.js';
-import type { CompiledPack, CompiledPacks, FieldPermissions, PackYaml, SeedLink, SeedObject } from './types.js';
+import type { ActionAccess, CompiledPack, CompiledPacks, FieldPermissions, PackYaml, SeedLink, SeedObject } from './types.js';
 
 interface SourceFile<T> {
   /** As problems name it: the pack, then the path in it. */
@@ -64,17 +65,17 @@ interface Owned extends Definition {
 export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
   const packs = stage((problems) => sources.map((source) => readPack(source, problems)));
 
-  const { owners, manifests, schema } = stage((problems) => {
+  const { owners, manifests, schema, access } = stage((problems) => {
     checkIdentity(packs, problems);
     const defined = collectDefinitions(packs, problems);
     checkNames([...defined.values()], problems);
     checkUses(packs, defined, problems);
     const merged = mergeSchemas(packs);
     const parsed = readManifests(packs, defined, problems);
-    checkPermissionRules(packs, defined, problems);
+    const access = checkAccess(packs, defined, merged, problems);
     checkFieldPermissions(packs, defined, merged, problems);
     checkSeeds(packs, defined, merged, problems);
-    return { owners: defined, manifests: parsed, schema: merged };
+    return { owners: defined, manifests: parsed, schema: merged, access };
   });
 
   const rules = stage((problems) => {
@@ -96,10 +97,9 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     )),
     schema,
     manifests,
+    access,
     rules,
-    permissionRules: packs.flatMap((pack) => pack.permissions.filter((f) => f.content.length > 0).map((f) => (
-      `${[...HEADER, ...f.content.flatMap(writeRuleType).map((l) => l.text)].join('\n')}\n`
-    ))),
+    permissionRules: `${joinRules(packs).map((l) => l.text).join('\n')}\n`,
     fieldPermissions: fieldPermissionsOf(packs),
     seeds: packs.flatMap((pack) => pack.seeds.map(({ content: { value: { objects = [], links = [] } } }) => (
       { packName: pack.yaml.value.name, objects, links }
@@ -303,39 +303,67 @@ function checkType(name: string, kind: Definition['kind'], pack: Pack, owners: R
   return owner;
 }
 
-/** Joined, since rules may lead from the types of one pack to those of another. */
-function checkPermissionRules(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, problems: Problem[]): void {
-  const types = new Map([...owners.values()].filter((o) => o.kind === 'object type').map((o) => [accessTypeName(o.name), o]));
+/** Each line of the rules of all packs, joined, since they may lead from the types of one pack to those of another. */
+function joinRules(packs: readonly Pack[]): { text: string; file: string; line: number; pack: Pack }[] {
+  return [
+    ...HEADER.map((text) => ({ text, file: 'packs', line: 0, pack: packs[0]! })),
+    ...packs.flatMap((pack) => pack.permissions.flatMap(({ file, content }) => content.flatMap((type) => writeRuleType(type).map((written) => ({ ...written, file, pack }))))),
+  ];
+}
+
+function readAccessRules(packs: readonly Pack[], types: ReadonlyMap<string, Owned>, problems: Problem[]): AccessRules | undefined {
   const before = problems.length;
-  const joined = HEADER.map((text) => ({ text, file: 'packs', line: 0, pack: packs[0]! }));
   for (const pack of packs) {
     for (const { file, content } of pack.permissions) {
-      for (const type of content) {
-        const owner = types.get(type.name);
-        if (owner?.pack !== pack) {
-          report(problems, file, type.line, owner
-            ? `"${type.name}" belongs to the pack "${owner.pack.yaml.value.name}", which says who may see it.`
-            : `There is no object type for "${type.name}".`);
-        }
-        joined.push(...writeRuleType(type).map((written) => ({ ...written, file, pack })));
+      for (const { name, line } of content) {
+        const owner = types.get(name);
+        if (owner?.pack === pack) continue;
+        report(problems, file, line, owner
+          ? `"${name}" belongs to the pack "${owner.pack.yaml.value.name}", which says who may see it.`
+          : `There is no object type for "${name}".`);
       }
     }
   }
-  if (problems.length > before) return;
+  if (problems.length > before) return undefined;
+  const joined = joinRules(packs);
   try {
-    const { objectRelations, lines } = parseAccessRules(joined.map((l) => l.text).join('\n'));
-    for (const [type, relations] of objectRelations) {
+    const rules = parseAccessRules(joined.map((l) => l.text).join('\n'));
+    for (const [type, relations] of rules.objectRelations) {
       for (const [relation, to] of relations) {
-        const { file, line, pack } = joined[lines.get(`${type}.${relation}`)! - 1]!;
+        const { file, line, pack } = joined[rules.lines.get(`${type}.${relation}`)! - 1]!;
         const target = types.get(to);
         if (target && !canUse(pack, target.pack)) report(problems, file, line, foreign(target.name, target.pack));
       }
     }
+    for (const [name, owner] of types) {
+      const at = joined[(rules.lines.get(name) ?? 0) - 1];
+      if (!at) {
+        report(problems, owner.file, owner.line, `No permission rules say who may see a ${owner.name}. Add them to a file under "permissions" in pack.yaml, for example:\n\ntype ${name}\n  relations\n    define viewer: [user]\n`);
+      } else if (!rules.permissions.get(name)?.has('viewer')) {
+        report(problems, at.file, at.line, `"${name}" needs a relation "viewer", which says who may see a ${owner.name}.`);
+      }
+    }
+    return problems.length > before ? undefined : rules;
   } catch (err) {
     if (!(err instanceof AccessRuleError)) throw err;
     const { file, line } = joined[err.line - 1]!;
     report(problems, file, line, err.message.replace(/^Permission rules, line \d+: /, ''));
+    return undefined;
   }
+}
+
+/** Who may see and do what. */
+function checkAccess(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, schema: ParsedSchema, problems: Problem[]): Map<string, ActionAccess> {
+  const types = new Map([...owners.values()].filter((o) => o.kind === 'object type').map((o) => [accessTypeName(o.name), o]));
+  const rules = readAccessRules(packs, types, problems);
+  // What has been reported would be reported again, as a parameter without a type or a permission.
+  if (!rules || problems.length > 0) return new Map();
+  const { access, problems: found } = accessOf(schema, rules);
+  for (const { action, param, message } of found) {
+    const owner = owners.get(action)!;
+    report(problems, owner.file, param === undefined ? owner.line : owner.fields.get(param), message);
+  }
+  return access;
 }
 
 /** The fields that an object or link holds itself, by type. */

@@ -33,6 +33,21 @@ export interface Sent {
   restricted: string[];
 }
 
+/** What the caller of an action needs. All of it. */
+export interface ActionAccess {
+  /** One of these, as the login gives them. */
+  roles?: string[];
+  /** The permission on each object that is given. If it is a list, on every one of them. */
+  objects: {
+    param: string;
+    /** As the permission rules name it. */
+    type: string;
+    permission: string;
+    /** Whether it has to be given; a list then has at least one. */
+    required: boolean;
+  }[];
+}
+
 /** Who sees which fields of an object or link type. A field that is not named here is hidden. */
 export interface FieldPermissions {
   objectType: string;
@@ -75,10 +90,12 @@ export interface CompiledPacks {
   schema: ParsedSchema;
   /** By the name of the action. There is one for every action type. */
   manifests: ReadonlyMap<string, ActionManifest>;
+  /** Who may run each action, by its name. There is one for every action type. */
+  access: ReadonlyMap<string, ActionAccess>;
   /** Constraints, preconditions and conditions. All of them compile. */
   rules: Rule[];
-  /** The permission rules of each file, written out in one form. */
-  permissionRules: string[];
+  /** The permission rules of all packs, written out in one form. */
+  permissionRules: string;
   fieldPermissions: FieldPermissions[];
   seeds: SeedManifest[];
   connectors: ConnectorManifest[];

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { buildSchema } from 'graphql';
-import { generateGraphQLSchema } from '@openfoundry/odl';
+import { accessTypeName, generateGraphQLSchema } from '@openfoundry/odl';
 import { compilePacks, findPacks } from '../index.js';
 import { PackError } from '../problems.js';
 import { onDisk } from './packs-on-disk.js';
@@ -30,11 +30,14 @@ function randomPack(seed: number) {
   const types = [pick(TYPES), ...some(TYPES, 3)].filter((name, i, all) => all.indexOf(name) === i)
     .map((name) => ({ name, kind: pick(['object', 'object', 'action', 'link', 'enum']) }));
   const objects = types.filter((t) => t.kind === 'object').map((t) => t.name);
-  const fields = (directive: string) => some(FIELDS, 2)
-    .map((name) => `  ${name}: ${pick([...SCALARS, ...types.map((t) => t.name)])}${pick(['', '!'])}${directive}\n`).join('');
+  const fields = (param = false) => some(FIELDS, 2).map((name) => {
+    const type = pick([...SCALARS, ...types.map((t) => t.name)]);
+    const directive = !param ? '' : objects.includes(type) ? ' @param(permission: "viewer")' : ' @param';
+    return `  ${name}: ${type}${pick(['', '!'])}${directive}\n`;
+  }).join('');
   const odl = types.map(({ name, kind }) => {
-    if (kind === 'object') return `type ${name} @objectType {\n  id: ID! @primary\n${fields('')}}\n`;
-    if (kind === 'action') return `type ${name} @actionType {\n${fields(' @param') || '  x: Int @param\n'}}\n`;
+    if (kind === 'object') return `type ${name} @objectType {\n  id: ID! @primary\n${fields()}}\n`;
+    if (kind === 'action') return `type ${name} @actionType(roles: ["r"]) {\n${fields(true) || '  x: Int @param\n'}}\n`;
     if (kind === 'enum') return `enum ${name} { A B }\n`;
     return `type ${name} @linkType(from: "${objects[0] ?? 'Bed'}", to: "${objects.at(-1) ?? 'Bed'}", cardinality: MANY_TO_ONE) {\n  id: ID! @primary\n}\n`;
   }).join('');
@@ -42,7 +45,8 @@ function randomPack(seed: number) {
   return {
     odl,
     files: {
-      'pack.yaml': `format: 1\nname: x\nversion: 1.0.0\nnamespace: x\nschema: [schema/a.odl]\nactions: [${actions.map((a) => `actions/${a}.yaml`).join(', ')}]\n`,
+      'pack.yaml': `format: 1\nname: x\nversion: 1.0.0\nnamespace: x\nschema: [schema/a.odl]\nactions: [${actions.map((a) => `actions/${a}.yaml`).join(', ')}]\npermissions: [permissions/a.fga]\n`,
+      'permissions/a.fga': objects.map((name) => `type ${accessTypeName(name)}\n  relations\n    define viewer: [user]\n`).join(''),
       'schema/a.odl': odl,
       ...Object.fromEntries(actions.map((a) => [`actions/${a}.yaml`, `action: ${a}\nversion: 1\n`])),
     },

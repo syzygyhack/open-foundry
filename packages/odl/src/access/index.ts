@@ -40,6 +40,14 @@ export class AccessRuleError extends Error {
   }
 }
 
+/** The name of an object type in the permission rules: PascalCase to snake_case. */
+export function accessTypeName(s: string): string {
+  return s
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+}
+
 /** What PostgreSQL can plan within a few milliseconds. */
 export const MAX_ACCESS_PATHS = 16;
 export const MAX_ACCESS_HOPS = 4;
@@ -56,8 +64,11 @@ type Relation =
 type Types = Map<string, { line: number; relations: Map<string, Relation> }>;
 
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
-/** Words of the language, and two names that OpenFGA refuses for a relation. */
-const RESERVED = new Set(['self', 'this', 'from', 'or', 'and', 'but', 'not', 'with', 'define', 'type', 'model', 'relations', 'schema']);
+/**
+ * Words of the language, two names that OpenFGA refuses for a relation, and `none`, with
+ * which a pack says that no permission is needed.
+ */
+const RESERVED = new Set(['self', 'this', 'from', 'or', 'and', 'but', 'not', 'with', 'define', 'type', 'model', 'relations', 'schema', 'none']);
 
 /** Read rules and work out the paths of every permission. Throws AccessRuleError. */
 export function parseAccessRules(source: string): AccessRules {

@@ -16,6 +16,7 @@ type Case @objectType { id: ID! @primary  status: String! }
 type Account @objectType { id: ID! @primary  status: String! }
 type CloseCase @actionType { case: Case! @param }
 type CloseAll @actionType { cases: [Case!]! @param }
+type CloseSome @actionType { cases: [Case!] @param  tags: [String!]! @param }
 `);
 
 const manifest = (action: string, effects: string) =>
@@ -59,6 +60,12 @@ describe('object parameters', () => {
     const r = await run(CLOSE, { case: { _type: 'Account', _id: account._id } });
     expect(r.errors[0]).toMatchObject({ code: 'INVALID_PARAM', path: 'params.case' });
     expect((await storage.getObject(ctx, 'Account', account._id))!.status).toBe('ACTIVE');
+  });
+
+  it('refuses a required list with nothing in it, on which nobody would need a permission', async () => {
+    const r = await run(manifest('CloseAll', '  []'), { cases: [] });
+    expect(r.errors).toEqual([{ code: 'INVALID_PARAM', message: 'Parameter "cases" needs at least one object', path: 'params.cases' }]);
+    expect((await run(manifest('CloseSome', '  []'), { cases: [], tags: [] })).errors).toEqual([]);
   });
 
   it('refuses a list parameter that holds anything but IDs', async () => {

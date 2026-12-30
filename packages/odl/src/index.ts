@@ -13,15 +13,7 @@ export { generateGraphQLSchema } from './codegen/index.js';
 export { canonicalJson } from './canonical.js';
 export { diff, classify, reverseDiff } from './diff/index.js';
 export { InMemorySchemaRegistry } from './registry/index.js';
-export {
-  generateOpenFGASchema,
-  actionPermissionRelation,
-  generateOpenFGAModel,
-  renderOpenFGADSL,
-  mergeOpenFGAOverrides,
-  toSnakeCase as accessTypeName,
-} from './codegen/openfga.js';
-export { parseAccessRules, AccessRuleError, MAX_ACCESS_HOPS, MAX_ACCESS_PATHS } from './access/index.js';
+export { accessTypeName, parseAccessRules, AccessRuleError, MAX_ACCESS_HOPS, MAX_ACCESS_PATHS } from './access/index.js';
 export type { AccessHop, AccessPath, AccessRules } from './access/index.js';
 export { generateSdk } from './codegen/sdk.js';
 

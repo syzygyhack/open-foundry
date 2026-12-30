@@ -10,8 +10,6 @@ preconditions:
     error: "Patient is already on the destination ward"
   - expr: "toBed == null || toBed.status == 'AVAILABLE'"
     error: "Selected bed is not available"
-  - expr: "actor.hasRole('clinician') || actor.hasRole('nurse_in_charge')"
-    error: "Insufficient role for ward transfer"
 
 effects:
   # Record the transfer first, while patient.currentWard is still the origin

@@ -58,8 +58,8 @@ type BorrowedBy @linkType(from: "Book", to: "Member", cardinality: MANY_TO_ONE) 
   note: String
 }
 type Lend @actionType {
-  book: Book! @param
-  member: Member! @param
+  book: Book! @param(permission: "can_lend")
+  member: Member! @param(permission: "viewer")
 }
 `,
   'actions/lend.yaml': `action: Lend

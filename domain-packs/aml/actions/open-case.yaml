@@ -1,10 +1,6 @@
 # actions/open-case.yaml
 action: OpenCase
 
-preconditions:
-  - expr: "actor.hasRole('compliance_analyst') || actor.hasRole('compliance_officer')"
-    error: "Only compliance analysts or officers can open cases"
-
 effects:
   - type: createObject
     objectType: "Case"

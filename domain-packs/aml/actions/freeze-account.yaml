@@ -4,8 +4,6 @@ action: FreezeAccount
 preconditions:
   - expr: "account.status == 'ACTIVE'"
     error: "Only active accounts can be frozen"
-  - expr: "actor.hasRole('compliance_officer') || actor.hasRole('bsa_officer')"
-    error: "Only compliance officers or BSA officers can freeze accounts"
 
 effects:
   - type: updateObject

@@ -12,13 +12,7 @@ export function lowerFirst(s: string): string {
   return s.charAt(0).toLowerCase() + s.slice(1);
 }
 
-/** Convert PascalCase to snake_case — must match FGA codegen convention. */
-export function toSnakeCase(s: string): string {
-  return s
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
-    .toLowerCase();
-}
+export { accessTypeName as toSnakeCase } from '@openfoundry/odl';
 
 /**
  * Every link of one type from or to an object, across all pages.

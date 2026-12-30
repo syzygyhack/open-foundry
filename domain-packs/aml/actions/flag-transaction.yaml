@@ -4,8 +4,6 @@ action: FlagTransaction
 preconditions:
   - expr: "transaction.status == 'CLEARED'"
     error: "Only cleared transactions can be flagged"
-  - expr: "actor.hasRole('compliance_analyst') || actor.hasRole('compliance_officer')"
-    error: "Only compliance analysts or officers can flag transactions"
 
 effects:
   - type: updateObject

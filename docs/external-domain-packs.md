@@ -35,7 +35,7 @@ my-pack/
   connectors/
     source-jdbc.yaml       # Connector configs (optional)
   permissions/
-    roles.fga              # OpenFGA DSL overrides (optional)
+    roles.fga              # Who may see and do what (required for object types)
     field-permissions.yaml # Who sees which fields (optional)
 ```
 
@@ -92,7 +92,7 @@ fieldPermissions:
 | `schema` | No | ODL files to compile |
 | `actions` | No | Action manifest YAML files |
 | `connectors` | No | Connector configuration YAML files |
-| `permissions` | No | OpenFGA DSL files merged into the authorization model |
+| `permissions` | With object types | Permission rules in the OpenFGA language, for every object type of the pack |
 | `fieldPermissions` | No | YAML files that say who sees which fields |
 | `seeds` | No | Seed data YAML files applied at boot (idempotent bootstrap) |
 
@@ -135,7 +135,7 @@ type BelongsTo @linkType(from: "Widget", to: "Widget", cardinality: MANY_TO_ONE)
 }
 
 type ActivateWidget @actionType {
-  widget: Widget! @param
+  widget: Widget! @param(permission: "can_activate")
   reason: String @param
 }
 ```
@@ -300,14 +300,9 @@ seeds:
   - seeds/bootstrap.yaml
 ```
 
-### Permission Overrides (OpenFGA DSL)
+### Permission Rules
 
 ```
-model
-  schema 1.1
-
-type user
-
 type widget
   relations
     define owner: [user]
@@ -315,52 +310,37 @@ type widget
     define can_activate: owner
 ```
 
-Permission files are merged into the base OpenFGA model generated from the ODL schema.
-Merging is type-level, last-wins — if the base model already defines a `widget` type,
-the pack's definition **replaces it entirely**. The merged model is POSTed to the OpenFGA
-store at boot.
+The rules use the OpenFGA language and say who has which permission on an object. They
+are exactly what your files say: nothing is generated or added. Each object type needs
+rules in the pack that defines it, with at least `viewer`, which every read asks for. The
+type is written in lower case, as `purchase_order` for `PurchaseOrder`.
 
-#### What every type must declare
-
-Because the override replaces the whole type block, it must re-declare every
-relation the runtime checks — the generated `viewer`/`editor` are *not* merged back in:
-
-| Relation | Required on | Checked by |
-|----------|-------------|------------|
-| `viewer` | **every ObjectType** | every read — `check` for a single object, `listObjects` for lists |
-| `viewer` | every ObjectType passed to an action after the first | the action pipeline before the action runs |
-| `can_<verb>` | each ActionType's target type (its first object `@param`) | the action pipeline before the action runs |
-
-Omitting `viewer` does not restrict access — it **breaks reads entirely**. OpenFGA
-rejects a check against an undefined relation with a `400 validation_error`, which
-previously surfaced as a retryable `500` on every read while writes kept working.
-
-This is now enforced rather than discovered at runtime:
-
-- **Missing `viewer` is fatal in production** — the gateway refuses to boot and names
-  the offending type. (Development only warns: it runs an allow-all stub with no model
-  pushed, so the gap cannot break requests there.)
-- **A missing `can_<verb>` logs a warning at boot** naming the action, which is denied
-  until the relation exists.
-- At runtime, an undefined relation is treated as a **deny** rather than an error, so a
-  model gap degrades to no-access instead of an outage.
-
-#### Naming the action permission relation
-
-The `can_<verb>` name is derived from the ActionType name by stripping words that match
-ObjectType names — a heuristic whose output depends on which types exist. Adding an
-unrelated ObjectType can therefore rename an existing relation (`TransferWard` became
-`can_transfer_ward` once a `Transfer` ObjectType was introduced).
-
-Declare it explicitly whenever the derivation is ambiguous, and the schema becomes the
-single source of truth for both the generated model and the runtime check:
+### Who May Run an Action
 
 ```graphql
-type TransferWard @actionType(permission: "can_transfer") {
-  patient: Patient! @param
-  toWard: Ward! @param
+type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
+  patient: Patient! @param(permission: "can_transfer")
+  toWard: Ward! @param(permission: "viewer")
+  toBed: Bed @param(permission: "editor")
+  reason: String @param
 }
 ```
+
+- **`permission`** is required on every object. It is a relation that a user can have on
+  that type. An optional object is only checked if it is given. In a list every object is
+  checked; write it `[Ward!]`, and add `!` if it has to hold at least one.
+- **`roles`** are those that the login gives, and one of them is enough. They are optional
+  if the action has a required object, and required if it has none. Names match exactly.
+- **Both** must be fulfilled if both are there. They are checked before anything is read: the
+  answer, `AUTHORIZATION_DENIED`, depends on the roles and grants of the caller, not on
+  what is stored.
+
+Use `actor.hasRole(...)` in a precondition only where a role depends on the facts, such as
+`params.amount < 1000.0 || actor.hasRole('manager')`.
+
+**Check that objects belong together.** The permissions are asked for one object at a
+time. If an action takes a report and its case, a caller could give the case of another
+report. Add a precondition: `sar.caseRef == investigationCase.id`.
 
 ## Configuration
 
@@ -477,7 +457,7 @@ When the api-gateway starts:
 
 5. **Connectors** — Connector files are checked against the registered plugins.
 
-6. **OpenFGA Sync** — The base authorization model (generated from ODL) is merged with permission overrides and POSTed to the OpenFGA store.
+6. **OpenFGA Sync** — The permission rules of all packs are written to the OpenFGA store as one model.
 
 7. **Registration** — Each loaded pack is recorded in the `_domain_packs` Postgres table and exposed via Prometheus gauge `openfoundry_pack_loaded{name,version,origin}`.
 
@@ -584,8 +564,7 @@ start if a dependency is not loaded or too old.
 | Connector type warning | `connector` field doesn't match a registered plugin | Use `jdbc` or `rest`; custom plugins require code changes |
 | Boot log says `Seed: created N object(s)` but API queries return `totalCount: 0` | Seeds were written under the default `system` tenant, which is isolated from request tenants | Set `SEED_TENANT` to the tenant your API requests use (e.g. `default`) and re-seed |
 | Seeded objects look empty in the database | Inspecting the Apache AGE label table, whose vertices are id-only by design | Read the relational table `public.<snake_case_type>` — one column per property |
-| Reads fail while writes succeed (`CHECK_FAILED` / `relation ... not found`) | The pack's `.fga` override replaced the generated type block without re-declaring `viewer` | Declare `viewer` on the type; production boot now refuses to start and names it |
-| An action is always denied in production | The model declares a different `can_<verb>` than the runtime checks | Check the boot warning naming the action, then declare the name explicitly via `@actionType(permission: "...")` |
+| An action is denied with `AUTHORIZATION_DENIED` | The caller lacks a role, or a permission on one of the objects | The message names the roles, or the object. Roles come from the login, permissions from `POST /api/v1/relationships` or from links |
 
 ## Known Limitations
 
@@ -597,28 +576,11 @@ sync-engine does not yet consume them at runtime. The `connectors:` section in
 `pack.yaml` is effectively a declaration of intent: it ensures the pack's connector
 config is well-formed and uses a known plugin type, but no data ingestion occurs.
 
-### Permission overrides replace entire types
-
-`mergeOpenFGAOverrides` operates at type-level granularity. If a pack's `.fga` file
-defines a type that already exists in the auto-generated model, the pack's definition
-**replaces the entire type**, including all relations generated from the ODL schema.
-
-Overriding a generated type is the normal case (it is how a pack attaches its own
-roles), so the rule is not "avoid it" — it is that the override must re-declare every
-relation the runtime checks, chiefly `viewer` and each action's `can_<verb>`. See
-[What every type must declare](#what-every-type-must-declare).
-
-This is no longer silent: a missing `viewer` stops production boot with the offending
-type named, a missing `can_<verb>` warns at boot, and an undefined relation is treated
-as a deny at runtime rather than erroring. Relation-level merging was considered and
-rejected — inheriting generated relations into a hand-written authorization model would
-silently grant access paths the pack author never wrote.
-
 ## Testing
 
 The API package includes CI fixture tests using a minimal external pack at
 `packages/api/src/__tests__/fixtures/external-pack/`. These tests verify schema loading,
-action manifest cross-referencing, permission override collection, connector parsing,
+action manifest cross-referencing, permission rules, connector parsing,
 seed manifest loading, origin tracking, env var loading, and dependency validation —
 without requiring any external repository.
 

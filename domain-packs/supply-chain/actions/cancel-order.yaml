@@ -4,8 +4,6 @@ action: CancelOrder
 preconditions:
   - expr: "order.status == 'DRAFT' || order.status == 'SUBMITTED' || order.status == 'CONFIRMED'"
     error: "Only orders in DRAFT, SUBMITTED, or CONFIRMED status can be cancelled"
-  - expr: "actor.hasRole('procurement_manager') || actor.hasRole('supply_chain_admin')"
-    error: "Only procurement managers or supply chain admins can cancel orders"
 
 effects:
   - type: updateObject

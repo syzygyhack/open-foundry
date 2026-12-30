@@ -6,8 +6,6 @@ preconditions:
     error: "Only open or investigating alerts can be assigned to a case"
   - expr: "investigationCase.status == 'OPEN' || investigationCase.status == 'UNDER_REVIEW'"
     error: "Case must be open or under review to accept alerts"
-  - expr: "actor.hasRole('compliance_analyst') || actor.hasRole('compliance_officer')"
-    error: "Only compliance analysts or officers can assign alerts"
 
 effects:
   - type: updateObject

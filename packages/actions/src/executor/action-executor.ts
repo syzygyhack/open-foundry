@@ -571,6 +571,9 @@ export class ActionExecutor {
       if (Array.isArray(value) && value.includes(null) && schema.objectTypes.some((o) => o.name === field.type.name)) {
         errors.push({ code: 'INVALID_PARAM', message: `Parameter "${field.name}" is a list of objects, and none of them can be null`, path: `params.${field.name}` });
       }
+      if (field.type.nonNull && Array.isArray(value) && value.length === 0 && schema.objectTypes.some((o) => o.name === field.type.name)) {
+        errors.push({ code: 'INVALID_PARAM', message: `Parameter "${field.name}" needs at least one object`, path: `params.${field.name}` });
+      }
     }
     return errors;
   }

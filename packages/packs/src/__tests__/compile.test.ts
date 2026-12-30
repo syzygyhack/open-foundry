@@ -30,15 +30,20 @@ function changed(files: Files, file: string, from: string, to: string): Files {
   return { ...files, [file]: `${parts[0]}${to}${parts.slice(1).join(from)}` };
 }
 
+const HEADER = 'model\n  schema 1.1\n\ntype user\n';
+
 describe('compiling packs', () => {
   it('gives everything that the packs say, as one', () => {
-    const { packs, schema, manifests, permissionRules, fieldPermissions, seeds, rules } = load({ library: LIBRARY, branches: BRANCHES });
+    const { packs, schema, manifests, access, permissionRules, fieldPermissions, seeds, rules } = load({ library: LIBRARY, branches: BRANCHES });
     expect(packs.map((p) => [p.name, p.version, p.namespace, p.types.objectTypes])).toEqual([
       ['branches', '0.1.0', 'example.branches', 1], ['library', '1.2.0', 'example.library', 2],
     ]);
     expect(schema.objectTypes.map((t) => t.name)).toEqual(['Branch', 'Book', 'Member']);
     expect(manifests.get('Lend')?.effects).toHaveLength(2);
-    expect(permissionRules).toEqual([BRANCHES['permissions/branches.fga'], LIBRARY['permissions/library.fga']]);
+    expect(permissionRules).toBe(`${BRANCHES['permissions/branches.fga']}${LIBRARY['permissions/library.fga']!.replace(HEADER, '')}`);
+    expect([...access]).toEqual([['Lend', { objects: [
+      { param: 'book', type: 'book', permission: 'can_lend', required: true }, { param: 'member', type: 'member', permission: 'viewer', required: true },
+    ] }]]);
     expect(fieldPermissions).toEqual([{ objectType: 'Member', alwaysVisible: ['id', 'name'], fieldsByRole: { librarian: ['email'] } }]);
     expect(seeds).toEqual([{ packName: 'library', objects: expect.any(Array), links: [{ type: 'BorrowedBy', from: 'dune', to: 'ada' }] }]);
     expect(rules.map((r) => r.expression)).toEqual(['size(this.title) > 0', "book.status == 'IN'"]);
@@ -146,7 +151,7 @@ describe('compiling packs', () => {
       const library = changed(LIBRARY, 'actions/lend.yaml', '    to: member\n', `    to: member\n${hook('${LIB_WEBHOOK_URL}/lent', '${LIB_WEBHOOK_TOKEN}')}${hook('${LIB_WEBHOOK_URL}/told').replace('sideEffects:\n', '')}`);
       const branches = (url: string, header?: string) => {
         const files = adding('actions', 'actions/close.yaml', `action: Close\n${hook(url, header)}`).branches;
-        return { ...files, 'schema/branches.odl': `${files['schema/branches.odl']}type Close @actionType {\n  book: Book! @param\n}\n` };
+        return { ...files, 'schema/branches.odl': `${files['schema/branches.odl']}type Close @actionType {\n  book: Book! @param(permission: "viewer")\n}\n` };
       };
       expect(load({ library, branches: branches('${BRANCH_WEBHOOK_URL}') }).packs).toHaveLength(2);
       for (const [url, header, name, line] of [['${LIB_WEBHOOK_URL}', 'x', 'LIB_WEBHOOK_URL', 19], ['https://example.org', 'Bearer ${LIB_WEBHOOK_TOKEN}', 'LIB_WEBHOOK_TOKEN', 20]] as const) {
@@ -174,7 +179,7 @@ describe('compiling packs', () => {
     it('for seeds and effects on its types, unless it depends on it', () => {
       const alone: Files = {
         'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nschema:\n  - schema/a.odl\nactions:\n  - actions/buy.yaml\n',
-        'schema/a.odl': 'type Buy @actionType {\n  title: String! @param\n}\n',
+        'schema/a.odl': 'type Buy @actionType(roles: ["buyer"]) {\n  title: String! @param\n}\n',
         'actions/buy.yaml': 'action: Buy\neffects:\n  - type: createObject\n    objectType: Book\n    properties: { title: title }\n',
       };
       expect(only({ library: LIBRARY, branches: alone })).toMatch(/^branches\/actions\/buy\.yaml:4 "Book" belongs to the pack "library"/);
@@ -195,11 +200,88 @@ describe('compiling packs', () => {
     const clean = LIBRARY['permissions/library.fga']!;
     const messy = clean.replaceAll('  ', '\t').replace('type member', ' type member # who borrows').replace('define viewer:', 'define  viewer :').replace('[user]', '[ user ]').replaceAll('\n', '\r\n');
     expect(messy).not.toBe(clean);
-    expect(load({ library: { ...LIBRARY, 'permissions/library.fga': messy } }).permissionRules).toEqual([clean]);
+    expect(load({ library: { ...LIBRARY, 'permissions/library.fga': messy } }).permissionRules).toBe(clean);
     // A file need not declare the user, and may hold nothing but a note.
-    expect(load({ library: { ...LIBRARY, 'permissions/library.fga': clean.replace('type user\n\n', '') } }).permissionRules).toEqual([clean]);
+    expect(load({ library: { ...LIBRARY, 'permissions/library.fga': clean.replace('type user\n\n', '') } }).permissionRules).toBe(clean);
     const note = { ...changed(LIBRARY, 'pack.yaml', 'permissions:\n', 'permissions:\n  - permissions/a.fga\n'), 'permissions/a.fga': '# nothing yet\n' };
-    expect(load({ library: note }).permissionRules).toEqual([clean]);
+    expect(load({ library: note }).permissionRules).toBe(clean);
+  });
+
+  describe('who may run an action', () => {
+    const lend = 'type Lend @actionType {\n  book: Book! @param(permission: "can_lend")\n  member: Member! @param(permission: "viewer")\n}\n';
+    const withAction = (text: string) => load(inLibrary(odl, lend, `${text}\n`));
+    const refused = (text: string): string[] => problemsOf(() => withAction(text)).map((p) => `${p.file}:${p.line} ${p.message}`);
+    const book = 'book: Book! @param(permission: "can_lend")';
+    const member = 'member: Member! @param(permission: "viewer")';
+
+    it.each([
+      ['an object without a permission', `${book}\n  member: Member! @param`, 22, /"member" is a Member, so say what the caller needs on it: @param\(permission: "\.\.\."\)\. Its rules have: viewer\./],
+      ['an optional one', `${book}\n  ${member}\n  other: Member @param`, 23, /"other" is a Member/],
+      ['a list of them', `${book}\n  ${member}\n  others: [Member!] @param`, 23, /"others" is a Member/],
+      ['a permission that does not exist', `book: Book! @param(permission: "can_lent")\n  ${member}`, 21, /"book" has no permission "can_lent".*Its rules have: viewer, can_lend\./s],
+      ['a permission of another type', `${book}\n  member: Member! @param(permission: "can_lend")`, 22, /"member" has no permission "can_lend"/],
+      ['the word none', `${book}\n  member: Member! @param(permission: "none")`, 22, /"member" has no permission "none"/],
+      ['a permission on what is no object', `${book}\n  ${member}\n  note: String @param(permission: "viewer")`, 23, /"note" is no object/],
+      ['a permission on an enum', `${book}\n  ${member}\n  status: BookStatus @param(permission: "viewer")`, 23, /"status" is no object/],
+      ['a list that can hold nothing', `${book}\n  ${member}\n  others: [Member] @param(permission: "viewer")`, 23, /"others" must be \[Member!\]/],
+    ])('refuses %s', (_name, params, line, message) => {
+      const problems = refused(`type Lend @actionType {\n  ${params}\n}`);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(message);
+      expect(problems[0]).toMatch(new RegExp(`^library/${odl}:${line} `));
+    });
+
+    it('says nothing about it as long as a type is missing', () => {
+      expect(refused(`type Lend @actionType {\n  book: Boook! @param(permission: "can_lend")\n  ${member}\n}`)).toEqual([expect.stringMatching(/There is no type "Boook"/)]);
+    });
+
+    it('refuses an object relation as a permission', () => {
+      const library = changed(changed(LIBRARY, 'permissions/library.fga', '    define can_lend: viewer\n', '    define can_lend: viewer\n    define owner: [member]\n'), odl, '"can_lend"', '"owner"');
+      expect(problemsOf(() => load({ library })).map((p) => p.message)).toEqual([expect.stringMatching(/"book" has no permission "owner"/)]);
+    });
+
+    it('asks for roles where no object has to be given', () => {
+      // The manifest of the library needs its two objects, so another action is added.
+      const adding = (head: string, params: string) => problemsOf(() => load({ library: {
+        ...changed(changed(LIBRARY, 'pack.yaml', '  - actions/lend.yaml\n', '  - actions/lend.yaml\n  - actions/buy.yaml\n'), odl, 'type Lend', `type Buy ${head} {\n  ${params}\n}\ntype Lend`),
+        'actions/buy.yaml': 'action: Buy\n',
+      } })).map((p) => `${p.line} ${p.message}`);
+      const says = [expect.stringMatching(/^20 "Buy" can be run without an object, so say who may run it: @actionType\(roles: \["\.\.\."\]\)\./)];
+      expect(adding('@actionType', 'title: String! @param')).toEqual(says);
+      expect(adding('@actionType', 'book: Book @param(permission: "viewer")')).toEqual(says);
+      expect(adding('@actionType', 'books: [Book!] @param(permission: "viewer")')).toEqual(says);
+      expect(adding('@actionType', 'books: [Book!]! @param(permission: "viewer")')).toEqual([]);
+      expect(adding('@actionType(roles: ["buyer"])', 'title: String! @param')).toEqual([]);
+      expect(adding('@actionType(roles: ["buyer"])', 'book: Book @param(permission: "viewer")')).toEqual([]);
+    });
+
+    it('gives the roles and every object to the gateway', () => {
+      const { access } = withAction(`type Lend @actionType(roles: ["librarian", "Chief Librarian"]) {\n  ${book}\n  ${member}\n  others: [Member!] @param(permission: "viewer")\n  note: String @param\n}`);
+      expect(access.get('Lend')).toEqual({ roles: ['librarian', 'Chief Librarian'], objects: [
+        { param: 'book', type: 'book', permission: 'can_lend', required: true },
+        { param: 'member', type: 'member', permission: 'viewer', required: true },
+        { param: 'others', type: 'member', permission: 'viewer', required: false },
+      ] });
+    });
+
+    it('needs the permission of another pack where the type is its own', () => {
+      const branches = (permission: string) => ({
+        ...changed(BRANCHES, 'schema/branches.odl', 'type Branch @', `type Close @actionType {\n  book: Book! @param(permission: "${permission}")\n}\ntype Branch @`),
+        'pack.yaml': `${BRANCHES['pack.yaml']}actions:\n  - actions/close.yaml\n`, 'actions/close.yaml': 'action: Close\n',
+      });
+      expect(problemsOf(() => load({ library: LIBRARY, branches: branches('can_lend') }))).toEqual([]);
+      expect(problemsOf(() => load({ library: LIBRARY, branches: branches('can_shut') })).map((p) => `${p.file}:${p.line}`)).toEqual(['branches/schema/branches.odl:2']);
+    });
+  });
+
+  it('needs rules for every object type, with who may see it', () => {
+    const none = problemsOf(() => load(inLibrary('permissions/library.fga', '\ntype member\n  relations\n    define viewer: [user]\n', '')));
+    expect(none.map((p) => `${p.file}:${p.line}`)).toEqual([`library/${odl}:11`]);
+    expect(none[0]!.message).toBe('No permission rules say who may see a Member. Add them to a file under "permissions" in pack.yaml, for example:\n\ntype member\n  relations\n    define viewer: [user]\n');
+    const unseen = problemsOf(() => load(inLibrary('permissions/library.fga', 'type member\n  relations\n    define viewer', 'type member\n  relations\n    define reader')));
+    expect(unseen.map((p) => `${p.file}:${p.line} ${p.message}`)).toEqual(['library/permissions/library.fga:11 "member" needs a relation "viewer", which says who may see a Member.']);
+    const link = problemsOf(() => load(inLibrary('permissions/library.fga', 'type member\n  relations\n    define viewer: [user]', 'type member\n  relations\n    define viewer: [book]')));
+    expect(link.map((p) => p.message)).toEqual([expect.stringMatching(/^"member" needs a relation "viewer"/)]);
   });
 
   it('names the right file where rules are wrong in the second', () => {

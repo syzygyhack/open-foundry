@@ -6,8 +6,6 @@ action: BorrowBook
 preconditions:
   - expr: "book.status == 'AVAILABLE'"
     error: "That book is not available to borrow"
-  - expr: "actor.hasRole('librarian') || actor.hasRole('admin')"
-    error: "Only librarians may lend books"
 
 effects:
   - type: updateObject

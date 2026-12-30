@@ -6,7 +6,7 @@
  */
 
 import { GraphQLError, Kind, parse, visit } from 'graphql';
-import type { ASTNode, ConstDirectiveNode, DefinitionNode, FieldDefinitionNode, NameNode, ValueNode } from 'graphql';
+import type { ASTNode, ConstDirectiveNode, DefinitionNode, FieldDefinitionNode, ListValueNode, NameNode, StringValueNode, ValueNode } from 'graphql';
 import { checkField } from './fields.js';
 import type { Problem } from './problems.js';
 
@@ -35,7 +35,7 @@ export interface OdlFile {
 }
 
 /** What an argument takes: a kind of value, or one of a few words. */
-type Takes = 'text' | 'true or false' | 'a group of keys' | 'a value' | readonly string[];
+type Takes = 'text' | 'a list of texts' | 'true or false' | 'a group of keys' | 'a value' | readonly string[];
 
 interface Argument {
   takes: Takes;
@@ -56,7 +56,7 @@ const ON_TYPE: Directives = {
     to: { takes: 'text', required: true },
     cardinality: { takes: ['ONE_TO_ONE', 'ONE_TO_MANY', 'MANY_TO_ONE', 'MANY_TO_MANY'], required: true },
   },
-  actionType: { permission: { takes: 'text' } },
+  actionType: { roles: { takes: 'a list of texts' } },
 };
 
 /** On what is stored, of an object or a link. */
@@ -83,8 +83,11 @@ const ON_FIELD: Directives = {
 /** By the kind of type; elsewhere the others would do nothing. */
 const ON_FIELD_OF: Readonly<Record<string, Directives>> = {
   'link type': { primary: {}, ...ON_STORED },
-  'action type': { param: {} },
+  'action type': { param: { permission: { takes: 'text' } } },
 };
+
+/** What was written elsewhere up to v0.4. */
+const MOVED: Readonly<Record<string, string>> = { 'actionType.permission': ' Now write it on the parameter of each object: @param(permission: "...").' };
 
 const NOTHING: Directives = {};
 
@@ -214,11 +217,15 @@ function checkDirectives(nodes: readonly ConstDirectiveNode[] | undefined, allow
     for (const argument of node.arguments ?? []) {
       const key = argument.name.value;
       if (!Object.hasOwn(takes, key)) {
-        report(argument, `"@${name}" has no "${key}". Known: ${Object.keys(takes).join(', ') || 'none'}.`);
+        report(argument, `"@${name}" has no "${key}". Known: ${Object.keys(takes).join(', ') || 'none'}.${MOVED[`${name}.${key}`] ?? ''}`);
         continue;
       }
       const wrong = mismatch(argument.value, takes[key]!.takes);
       if (wrong) report(argument, `"${key}" must be ${wrong}.`);
+      else if (takes[key]!.takes === 'a list of texts') {
+        const texts = (argument.value as ListValueNode).values.map((v) => (v as StringValueNode).value);
+        for (const text of new Set(texts.filter((t, i) => texts.indexOf(t) !== i))) report(argument, `"${key}" has "${text}" twice.`);
+      }
     }
     twice(node.arguments, (key) => `"@${name}" is given "${key}" twice.`, report);
     for (const [key, { required }] of Object.entries(takes)) {
@@ -236,14 +243,18 @@ function mismatch(value: ValueNode, takes: Takes): string | undefined {
     const quoted = value.kind === Kind.STRING && takes.includes(value.value);
     return `one of: ${takes.join(', ')}${quoted ? ', without quotes' : ''}`;
   }
+  const isText = (node: ValueNode): boolean => node.kind === Kind.STRING && node.value.trim() !== '';
   const right = {
-    text: value.kind === Kind.STRING && value.value.trim() !== '',
+    text: isText(value),
+    'a list of texts': value.kind === Kind.LIST && value.values.length > 0 && value.values.every(isText),
     'true or false': value.kind === Kind.BOOLEAN,
     'a group of keys': value.kind === Kind.OBJECT,
     // Its type is checked with that of the field.
     'a value': true,
   }[takes];
-  return right ? undefined : takes === 'text' ? 'text, in quotes, and not empty' : takes;
+  if (right) return undefined;
+  if (takes === 'text') return 'text, in quotes, and not empty';
+  return takes === 'a list of texts' ? 'a list of texts, each in quotes, and not empty: ["..."]' : takes;
 }
 
 function twice<T extends ASTNode & { name: { value: string } }>(nodes: readonly T[] | undefined, message: (name: string) => string, report: Report): void {

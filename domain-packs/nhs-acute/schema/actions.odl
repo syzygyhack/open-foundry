@@ -3,41 +3,40 @@
 # Defines the GraphQL/REST input schema for domain actions.
 # Operational behavior (preconditions, effects, side effects) is in actions/*.yaml.
 
-type AdmitPatient @actionType {
-  patient: Patient! @param
-  ward: Ward! @param
-  bed: Bed @param
-  consultant: Consultant! @param
+type AdmitPatient @actionType(roles: ["clinician", "nurse_in_charge", "admin"]) {
+  patient: Patient! @param(permission: "can_admit")
+  ward: Ward! @param(permission: "viewer")
+  bed: Bed @param(permission: "editor")
+  consultant: Consultant! @param(permission: "viewer")
   reason: String @param
 }
 
-type DischargePatient @actionType {
-  patient: Patient! @param
+type DischargePatient @actionType(roles: ["clinician", "nurse_in_charge"]) {
+  patient: Patient! @param(permission: "can_discharge")
   destination: DischargeDestination! @param
   notes: String @param
 }
 
-type TransferWard @actionType(permission: "can_transfer") {
-  patient: Patient! @param
-  toWard: Ward! @param
-  toBed: Bed @param
+type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
+  patient: Patient! @param(permission: "can_transfer")
+  toWard: Ward! @param(permission: "viewer")
+  toBed: Bed @param(permission: "editor")
   reason: String @param
 }
 
 # Returns a bed from CLEANING to AVAILABLE — completes the bed lifecycle the
 # discharge/transfer actions only half-model (both leave the vacated bed
-# CLEANING). A legitimate porter / housekeeping action. Verb "Clean" + type
-# "Bed" → can_clean on bed (consistent across runtime + codegen derivation).
+# CLEANING). A legitimate porter / housekeeping action, so it asks for no role: who has
+# can_clean on the bed may run it.
 type CleanBed @actionType {
-  bed: Bed! @param
+  bed: Bed! @param(permission: "can_clean")
 }
 
 # Governed patient registration (ED arrival). Creates a Patient in DISCHARGED
 # (awaiting-bed) state. `consent` is what the patient said about DIRECT_CARE; leave it
-# out if nobody asked. No object @param → role-gated by CEL (receptionist /
-# clinician / nurse_in_charge), not ReBAC (nothing exists to authorize against
-# pre-creation).
-type RegisterPatient @actionType {
+# out if nobody asked. There is no object yet on which anybody could have a permission, so
+# only the roles decide.
+type RegisterPatient @actionType(roles: ["receptionist", "clinician", "nurse_in_charge"]) {
   name: String! @param
   family: String @param
   given: String @param

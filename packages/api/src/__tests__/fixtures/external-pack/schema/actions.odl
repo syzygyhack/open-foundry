@@ -1,4 +1,4 @@
 type ActivateWidget @actionType {
-  widget: Widget! @param
+  widget: Widget! @param(permission: "can_activate")
   reason: String @param
 }

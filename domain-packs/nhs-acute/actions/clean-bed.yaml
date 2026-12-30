@@ -1,13 +1,8 @@
 # actions/clean-bed.yaml
 #
-# Authorization is ward-scoped via OpenFGA: the pipeline checks `can_clean` on
-# the target bed BEFORE these preconditions run, and `can_clean = editor or
-# porter from bed_in_ward` (see nhs-roles.fga). So a ward-assigned staff member
-# (nurse/clinician) or a ward porter is authorised. We deliberately do NOT add
-# a global-role CEL gate here: `actor.hasRole('clinician')` would check a
-# different axis (token role claim) than FGA grants (ward assignment), and a
-# clinician without a ward tuple would be denied by FGA before the CEL check —
-# making the manifest lie about who can act. Preconditions assert state only.
+# Whoever is assigned to the ward of the bed, or a porter there, has `can_clean` on it
+# (see nhs-roles.fga). The action asks for no role as well: a porter of the ward may have
+# none that this pack knows.
 action: CleanBed
 
 preconditions:

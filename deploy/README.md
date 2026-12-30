@@ -61,11 +61,11 @@ open http://localhost:4000/graphql
 
 - **OpenFGA → allow-all stub** — every `check` returns `true`, `listObjects`
   returns the `['*']` "all authorized" sentinel.
-- **Security layer → allow-all** — and when no `Authorization` header is present,
-  `extractUser` returns a **synthetic admin user** with the roles of every pack.
+- **No login needed** — when no `Authorization` header is present, `extractUser`
+  returns a **synthetic admin user** with the roles of every shipped pack.
 
-The rules of the packs (preconditions, conditions and constraints) are evaluated in
-both modes.
+The roles of actions, and the rules of the packs (preconditions, conditions and
+constraints), are checked in both modes.
 
 **Consequence:** a default `docker compose up` demonstrates none of the
 ReBAC enforcement the platform is built for. To evaluate or
@@ -352,24 +352,26 @@ therefore carries `aud`/`tenant_id`/`roles` and passes token validation.
 
 ## Authorization Tuples for Actions
 
-Action authorization (`packages/api/src/config.ts`, `createSecurityLayer`) checks
-`can_<verb>` **directly on the target object** (e.g. `user:<sub>` →
-`can_discharge` → `patient:<id>`). It does **not** derive contextual tuples from
-roles. Per the NHS model, relations like `patient.can_discharge` resolve from
-direct `[user]` relations on the patient object (`clinician`, `nurse_in_charge`).
+An action type names the roles that may run it and, for every object that is given to
+it, the permission that the caller needs. For the NHS pack:
 
-The target is the action's **first** object parameter. The caller must also be a
-`viewer` of **every other object** passed in. For the NHS pack:
-
-| Action | `can_<verb>` on | `viewer` on |
+| Action | Roles | Permissions |
 |---|---|---|
-| `AdmitPatient` | patient | ward, consultant, and bed if given |
-| `TransferWard` | patient | destination ward, and bed if given |
+| `AdmitPatient` | `clinician`, `nurse_in_charge`, `admin` | `can_admit` on the patient, `viewer` on the ward and the consultant, `editor` on the bed if given |
+| `DischargePatient` | `clinician`, `nurse_in_charge` | `can_discharge` on the patient |
+| `TransferWard` | `clinician`, `nurse_in_charge` | `can_transfer` on the patient, `viewer` on the destination ward, `editor` on the bed if given |
+| `CleanBed` | any | `can_clean` on the bed |
+| `RegisterPatient` | `receptionist`, `clinician`, `nurse_in_charge` | none, as there is no patient yet |
 
-`ward.viewer` comes from `assigned`, `bed.viewer` from the bed's ward, and
+Roles come from the token, permissions from grants and links; neither gives the other.
+`patient.can_discharge`, for example, needs a grant of `clinician` or `nurse_in_charge`
+on that patient.
+
+`ward.viewer` comes from `assigned`, `bed.editor` from the bed's ward, and
 `consultant.viewer` is a direct `[user]` grant. A clinician who transfers
 patients to a ward they are not assigned to needs a grant there first. Denials
-name the parameter: `not authorized to use the ward given as "toWard"`.
+name the parameter, `not authorized to use the ward given as "toWard"`, or the roles,
+`needs one of these roles: clinician, nurse_in_charge`.
 
 **Footgun (mitigated in v0.2.0 — A1):** a freshly created object has no care-team
 tuples, so `can_admit` / `can_discharge` / `can_transfer` are checked *before any
@@ -381,7 +383,7 @@ POST   /api/v1/relationships   { "user", "relation", "objectType", "objectId" }
 DELETE /api/v1/relationships   { ... }            # + GraphQL grant/revokeRelationship
 ```
 
-It grants only relations the merged FGA model declares directly-assignable to
+It grants only relations the permission rules declare directly-assignable to
 `user` (`patient.{clinician,nurse_in_charge,admin}`, `ward.{assigned,porter}`);
 computed/link relations like `can_admit`/`admitted_to` are rejected. The object
 must exist in the caller's tenant, or the call fails with `OBJECT_NOT_FOUND`
@@ -421,8 +423,7 @@ curl -X POST http://localhost:4000/api/v1/actions/AdmitPatient \
   -d '{"patient":"<patient-id>","ward":"<ward-id>"}'
 
 # 3. A 200 returns { success, data, warnings? }; a 403 usually means the
-#    required can_<verb> tuple, or `viewer` on another object passed in, is
-#    missing (see "Authorization Tuples" above).
+#    role, or the permission on one of the objects passed in, is missing (see "Authorization Tuples" above).
 ```
 
 ## Action Pipeline Footguns (end-to-end)
@@ -430,13 +431,10 @@ curl -X POST http://localhost:4000/api/v1/actions/AdmitPatient \
 Surfaced driving a real `AdmitPatient` to success (authorize → consent → CEL →
 effects → audit). These bite a production single-trust pilot specifically.
 
-- **Two independent authz layers must both pass.** (1) OpenFGA `can_<verb>` at the
-  authorize stage (needs the per-object care-team tuple above) → fails as
-  `AUTHORIZATION_DENIED`. (2) CEL `actor.hasRole(...)` in the manifest
-  preconditions (needs the flat `roles` claim, see OIDC table) → fails as
-  `PRECONDITION_FAILED`. A clinician can satisfy (1) via a written tuple and still
-  fail (2) for a missing roles claim — two separate root causes for the same
-  "clinician can't act" symptom.
+- **A role and a permission are two things, and both must pass.** The role comes from
+  the flat `roles` claim (see OIDC table), the permission from the per-object
+  care-team tuple above. Both fail as `AUTHORIZATION_DENIED`, and the message says
+  which is missing.
 
 - **Consent blocks admission of a not-yet-admitted patient.** The
   legitimate-relationship exemption (`consent-service.ts`
@@ -470,7 +468,7 @@ effects → audit). These bite a production single-trust pilot specifically.
   `BedInWard` → `(ward:W, bed_in_ward, bed:B)`. This makes `... from <link>` rules
   (e.g. `patient.viewer = viewer from admitted_to`, `bed.can_clean = editor or
   porter from bed_in_ward`) resolve without out-of-band provisioning. The sync set
-  is derived at boot from the merged OpenFGA model (only link types whose
+  is derived at boot from the permission rules (only link types whose
   `snake(linkType)` relation exists are synced), and emission is post-commit +
   best-effort (a tuple failure never fails the committed action).
   - **Seeded links too:** boot-seed links bypass the action executor, so their

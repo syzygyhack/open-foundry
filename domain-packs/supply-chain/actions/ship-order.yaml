@@ -8,8 +8,6 @@ preconditions:
     error: "Origin facility must be operational"
   - expr: "destination.status == 'OPERATIONAL'"
     error: "Destination facility must be operational"
-  - expr: "actor.hasRole('logistics_manager') || actor.hasRole('supply_chain_admin')"
-    error: "Only logistics managers or supply chain admins can ship orders"
 
 effects:
   - type: updateObject

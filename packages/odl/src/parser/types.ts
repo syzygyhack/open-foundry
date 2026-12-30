@@ -39,6 +39,8 @@ export interface SensitiveDirective {
 
 export interface ParamDirective {
   kind: 'param';
+  /** What the caller needs on the object that is given: a relation of the permission rules of its type. */
+  permission?: string;
 }
 
 export interface LinkDirective {
@@ -103,14 +105,8 @@ export interface LinkTypeDirective {
 
 export interface ActionTypeDirective {
   kind: 'actionType';
-  /**
-   * Explicit OpenFGA permission relation checked before this action runs
-   * (e.g. `can_transfer`). Optional: when omitted the name is derived from the
-   * action name. Declare it when the derivation is ambiguous — the fallback
-   * strips words matching ObjectType names, so introducing an unrelated
-   * ObjectType can otherwise rename an existing relation.
-   */
-  permission?: string;
+  /** Only who has one of these roles may run the action. */
+  roles?: string[];
 }
 
 /** Type-level @constraint directive (Section 2.3.2). Uses `this` to reference the object. */

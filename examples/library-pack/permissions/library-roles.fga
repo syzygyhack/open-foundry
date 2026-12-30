@@ -3,10 +3,8 @@ model
 
 type user
 
-# A pack's .fga REPLACES the whole generated block for any type it names, so
-# each type must re-declare every relation the runtime checks:
-#   - `viewer`, checked on every read (a missing one stops production boot)
-#   - the can_* relation for each action targeting the type
+# Every object type needs `viewer`, which each read asks for. The can_* relations are
+# those that the actions ask for in schema/actions.odl.
 type book
   relations
     define librarian: [user]

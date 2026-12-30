@@ -9,11 +9,9 @@ import type { PostgresStorageConfig } from '@openfoundry/storage-postgres';
 import type { OpenFgaClientInterface, OidcAuthenticator } from '@openfoundry/security';
 import { AuthenticationError, AuthorizationService } from '@openfoundry/security';
 import type { SecurityLayer } from '@openfoundry/actions';
-import { actionPermissionRelation } from '@openfoundry/odl';
-import type { ParsedSchema } from '@openfoundry/odl';
+import type { CompiledPacks } from '@openfoundry/packs';
 import type { Request } from 'express';
 import type { AuthenticatedUserInfo } from './graphql/types.js';
-import { toSnakeCase } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Postgres URL parsing
@@ -59,114 +57,27 @@ export async function createFgaClient(apiUrl: string, storeId: string): Promise<
 // ---------------------------------------------------------------------------
 
 /**
- * Maps action names to FGA authorization checks.
- * Each entry defines the relation to check and how to derive the target object
- * from the action parameters.
- *
- * Example: AdmitPatient checks `can_admit` on `patient:<params.patient>`
+ * Checks who may run an action: the roles that it names, then the permission that it
+ * states on every object that is given. Both are settled before anything is read, so a
+ * refusal says nothing about whether an object exists.
  */
-export interface ActionAuthzMapping {
-  /** FGA relation to check (e.g., 'can_admit') */
-  relation: string;
-  /** FGA object type (e.g., 'patient') */
-  objectType: string;
-  /** Action parameter name that holds the object ID (e.g., 'patient') */
-  objectIdParam: string;
-  /**
-   * Every other object parameter. The caller must be a `viewer` of each object
-   * passed in one: the action reads it, and may write it.
-   */
-  otherObjects?: ReadonlyArray<{ param: string; objectType: string }>;
-}
-
-
-/**
- * The authorization check each action needs, from its object parameters: its
- * own permission on the first, `viewer` on the rest.
- */
-export function deriveActionAuthzMappings(
-  schema: ParsedSchema,
-): Map<string, ActionAuthzMapping> {
-  const mappings = new Map<string, ActionAuthzMapping>();
-  const objectTypeNames = new Set(schema.objectTypes.map(o => o.name));
-
-  // Relation names come from @openfoundry/odl so the runtime checks exactly what
-  // the generated model declares. Deriving them independently here is what let
-  // the two drift (the generator strips words matching ObjectType names, so
-  // adding a `Transfer` ObjectType silently renamed TransferWard's relation from
-  // can_transfer to can_transfer_ward while this checked can_transfer).
-  const objectTypeNamesForPerm = new Set(schema.objectTypes.map(o => o.name));
-  for (const action of schema.actionTypes) {
-    const relation = actionPermissionRelation(action, objectTypeNamesForPerm);
-
-    // Find first @param field that references an ObjectType (the authorization target)
-    const paramFields = action.fields.filter(f =>
-      f.directives.some(d => d.kind === 'param'),
-    );
-    const objectParams = paramFields.filter(f => objectTypeNames.has(f.type.name));
-    const objectParam = objectParams[0];
-    if (!objectParam) continue;
-
-    mappings.set(action.name, {
-      relation,
-      objectType: toSnakeCase(objectParam.type.name),
-      objectIdParam: objectParam.name,
-      otherObjects: objectParams.slice(1).map(f => ({
-        param: f.name,
-        objectType: toSnakeCase(f.type.name),
-      })),
-    });
-  }
-
-  return mappings;
-}
-
-export function createSecurityLayer(
-  authz: AuthorizationService,
-  actionMappings?: Map<string, ActionAuthzMapping>,
-): SecurityLayer {
+export function createSecurityLayer(authz: AuthorizationService, access: CompiledPacks['access']): SecurityLayer {
   return {
-    async checkPermission(actor, actionType, params, _ctx) {
-      const mapping = actionMappings?.get(actionType);
-      if (mapping) {
-        // Use domain-specific FGA check: relation on target object
-        const objectId = params?.[mapping.objectIdParam] as string | undefined;
-        if (!objectId) {
-          // Fail closed: mapped action missing required target param → deny
-          return { allowed: false };
-        }
-        const allowed = await authz.check(
-          `user:${actor.id}`,
-          mapping.relation,
-          `${mapping.objectType}:${objectId}`,
-        );
-        if (!allowed) return { allowed: false };
-
-        // The action's own permission is defined on the first object only. The
-        // others used to be unchecked, so a caller could name any object there
-        // and have the action read or change it.
-        for (const { param, objectType } of mapping.otherObjects ?? []) {
-          const value = params?.[param];
-          if (value === undefined || value === null || value === '') continue;
-          for (const id of Array.isArray(value) ? value : [value]) {
-            const visible = typeof id === 'string'
-              && await authz.check(`user:${actor.id}`, 'viewer', `${objectType}:${id}`);
-            if (!visible) {
-              return {
-                allowed: false,
-                reason: `Actor ${actor.id} is not authorized to use the ${objectType} given as "${param}"`,
-              };
-            }
-          }
-        }
-        return { allowed: true };
+    async checkPermission(actor, actionType, params) {
+      const needs = access.get(actionType);
+      if (!needs) return { allowed: false };
+      const { roles, objects } = needs;
+      if (roles && !roles.some((role) => actor.roles.includes(role))) {
+        return { allowed: false, reason: `Actor ${actor.id} needs one of these roles: ${roles.join(', ')}` };
       }
-      // Unmapped actions have no ObjectType @param to ReBAC-authorize against
-      // (e.g. creation actions like RegisterPatient). Authorization for these is
-      // the manifest's CEL preconditions (role claims) — the next pipeline stage.
-      // We allow at the ReBAC layer rather than checking `execute on
-      // action:<type>` (which would fail closed without provisioned tuples and
-      // make every object-less action permanently denied).
+      for (const { param, type, permission, required } of objects) {
+        const ids = new Set([params[param] ?? []].flat());
+        const refusal = { allowed: false, reason: `Actor ${actor.id} is not authorized to use the ${type} given as "${param}"` };
+        if (required && ids.size === 0) return refusal;
+        for (const id of ids) {
+          if (typeof id !== 'string' || id === '' || !(await authz.check(`user:${actor.id}`, permission, `${type}:${id}`))) return refusal;
+        }
+      }
       return { allowed: true };
     },
   };

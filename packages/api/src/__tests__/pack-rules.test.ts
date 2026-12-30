@@ -20,7 +20,8 @@ describe('the rules of the shipped packs', () => {
     expect(all.length).toBeGreaterThan(40);
     const paths = compileRules(all);
     expect(paths.get('TransferWard, precondition 3')).toContainEqual(['patient', 'currentWard', 'id']);
-  });
+    // It compiles all of them twice, which takes seconds while the other suites run.
+  }, 60_000);
 
   describe('on registering a patient', () => {
     let rules: RuleEvaluator;

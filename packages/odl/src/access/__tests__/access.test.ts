@@ -62,6 +62,7 @@ type b
     ['a relation the other type lacks', 'define x: reader from in_a'],
     ['an unknown type', 'define x: [c]'],
     ['a reserved name', 'define self: [user]'],
+    ['the word that waives a permission', 'define none: [user]'],
     ['a relation defined twice', 'define reader: [user]'],
     ['a relation that is its own source', 'define x: x'],
     ['a loop', 'define x: y\n    define y: x'],

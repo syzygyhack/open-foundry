@@ -3,9 +3,9 @@
 # Defines the GraphQL/REST input schema for domain actions.
 # Operational behavior (preconditions, effects, side effects) is in actions/*.yaml.
 
-type CreateOrder @actionType(permission: "can_create") {
-  supplier: Supplier! @param
-  product: Product! @param
+type CreateOrder @actionType(roles: ["procurement_manager", "supply_chain_admin"]) {
+  supplier: Supplier! @param(permission: "can_create")
+  product: Product! @param(permission: "viewer")
   orderNumber: String! @param
   quantity: Int! @param
   unitCost: Float! @param
@@ -14,26 +14,26 @@ type CreateOrder @actionType(permission: "can_create") {
   notes: String @param
 }
 
-type ShipOrder @actionType(permission: "can_ship") {
-  order: PurchaseOrder! @param
-  origin: Facility! @param
-  destination: Facility! @param
+type ShipOrder @actionType(roles: ["logistics_manager", "supply_chain_admin"]) {
+  order: PurchaseOrder! @param(permission: "can_ship")
+  origin: Facility! @param(permission: "viewer")
+  destination: Facility! @param(permission: "viewer")
   trackingNumber: String @param
   transportMode: TransportMode! @param
   estimatedArrival: DateTime! @param
 }
 
-type ReceiveShipment @actionType {
-  shipment: Shipment! @param
-  order: PurchaseOrder! @param
-  destination: Facility! @param
-  product: Product @param
-  inventoryRecord: InventoryRecord @param
+type ReceiveShipment @actionType(roles: ["warehouse_manager", "logistics_manager", "supply_chain_admin"]) {
+  shipment: Shipment! @param(permission: "can_receive")
+  order: PurchaseOrder! @param(permission: "viewer")
+  destination: Facility! @param(permission: "viewer")
+  product: Product @param(permission: "viewer")
+  inventoryRecord: InventoryRecord @param(permission: "can_adjust")
   receivedQuantity: Int! @param
   stockLevel: StockLevel! @param
 }
 
-type CancelOrder @actionType(permission: "can_cancel") {
-  order: PurchaseOrder! @param
+type CancelOrder @actionType(roles: ["procurement_manager", "supply_chain_admin"]) {
+  order: PurchaseOrder! @param(permission: "can_cancel")
   reason: String @param
 }

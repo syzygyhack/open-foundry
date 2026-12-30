@@ -56,12 +56,10 @@ something permissive by default will be asked to invert.
 strings, so `process.env.X ?? 'default'` does *not* catch them. Use
 `process.env.X?.trim() || 'default'` when a fallback is intended.
 
-**Domain pack permission overrides replace the whole type block.** A pack's
-`permissions/*.fga` does not merge relation-by-relation, so an override must
-re-declare every relation the runtime checks — chiefly `viewer` on each object
-type and `can_<verb>` for each action. Boot validation enforces this: a missing
-`viewer` stops production startup. See
-[`docs/external-domain-packs.md`](docs/external-domain-packs.md#what-every-type-must-declare).
+**The platform makes up no permissions.** Who may see an object or run an action is
+what the packs say, in their permission rules and on their action types. A pack that
+leaves it open does not load. Do not add a default. See
+[`docs/external-domain-packs.md`](docs/external-domain-packs.md#permission-rules).
 
 **Don't hardcode counts in docs.** Test counts and line counts decay silently.
 Describe coverage qualitatively.

@@ -133,24 +133,23 @@ authorization, audit and events unavoidable rather than optional.
 An action has two halves. The ODL declares its shape, in `schema/actions.odl`:
 
 ```graphql
-type BorrowBook @actionType(permission: "can_borrow") {
-  book: Book! @param
-  member: Member! @param
+type BorrowBook @actionType(roles: ["librarian", "admin"]) {
+  book: Book! @param(permission: "can_borrow")
+  member: Member! @param(permission: "viewer")
   dueAt: DateTime @param
 }
 
-type ReturnBook @actionType(permission: "can_return") {
-  book: Book! @param
+type ReturnBook @actionType(roles: ["librarian", "admin"]) {
+  book: Book! @param(permission: "can_return")
 }
 ```
 
-The first `@param` whose type is an ObjectType is the **authorization target** —
-here `Book`, so permission is checked on the specific book being borrowed.
+Every object says which **permission** the caller needs on it: here `can_borrow` on the
+book and `viewer` on the member. The names come from the permission rules, which we
+write in step 4. `roles` says who may run the action at all: one of them is enough. An
+action without a required object needs `roles`, since nothing else would protect it.
 
-`permission:` names the relation to check. It is optional: without it the name is
-derived from the action name, but that derivation strips words matching
-ObjectType names, so introducing an unrelated type later can silently rename the
-relation. Declaring it is cheap insurance.
+Both are checked before anything is read, so a refusal says nothing about the book.
 
 The manifest supplies the behaviour, in `actions/borrow-book.yaml`:
 
@@ -160,8 +159,6 @@ action: BorrowBook
 preconditions:
   - expr: "book.status == 'AVAILABLE'"
     error: "That book is not available to borrow"
-  - expr: "actor.hasRole('librarian') || actor.hasRole('admin')"
-    error: "Only librarians may lend books"
 
 effects:
   - type: updateObject
@@ -219,18 +216,9 @@ effects:
 
 This is the step most first packs get wrong, so it is worth slowing down.
 
-Open Foundry generates a baseline OpenFGA model from your ODL. If you supply
-your own `permissions/*.fga`, it **replaces the entire generated block for every
-type it names** — it does not merge relation by relation. So each type you
-declare must re-declare every relation the runtime checks:
-
-- **`viewer`** — checked on every read. Omitting it does not restrict access, it
-  *breaks reads entirely*: OpenFGA rejects a check against an undefined relation,
-  and in production the gateway refuses to start rather than run without it.
-- **`can_<verb>`** — the relation each action targeting that type checks. The
-  target is the action's first object parameter; the caller must also be a
-  `viewer` of every other object passed in, so borrowing a book needs
-  `can_borrow` on the book and `viewer` on the member.
+The rules say who has which permission on an object. Every object type needs them, with
+at least **`viewer`**: who may see it. Beside that, define the permissions that your
+actions ask for, here `can_borrow` and `can_return`.
 
 `permissions/library-roles.fga`:
 
@@ -261,9 +249,8 @@ Type names are snake_case of the ODL name. `[user]` means directly assignable �
 someone must be granted it explicitly, through the relationships API. The other
 relations are computed from those grants.
 
-Boot validation checks this contract and names the offending type if something
-is missing, so a mistake here surfaces at startup rather than as a confusing 500
-on first read.
+If a type has no `viewer`, or an action asks for a permission that the rules do not have,
+the pack does not load, and the message names the file and the line.
 
 ### Field-level redaction
 
@@ -395,7 +382,7 @@ Everything else follows from the schema: the book is queryable over GraphQL, its
 history is at `/api/v1/books/<id>/history`, and the borrow emitted an event on
 the bus.
 
-> Development mode evaluates your rules but allows every caller every permission,
+> Development mode checks roles and evaluates your rules, but allows every caller every permission,
 > and a request without a token comes from a user who holds the usual roles. To see
 > role checks and permissions bite, run in production mode — see
 > [development vs production](../deploy/README.md#development-mode-vs-production-mode).
@@ -412,8 +399,9 @@ the bus.
 
 ### The four that catch people out
 
-1. **A permission override replaces the whole type.** Re-declare `viewer` and
-   every `can_<verb>`, or reads break and production will not boot.
+1. **A role is not a permission.** To lend a book, a user needs the role `librarian`
+   from the login *and* `can_borrow` on that book from a grant. One does not give the
+   other.
 2. **Seeds default to the `system` tenant.** Set `SEED_TENANT` or your data is
    there but invisible.
 3. **Roles come from the login.** Field permissions match the names of its roles

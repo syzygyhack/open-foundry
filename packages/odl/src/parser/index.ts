@@ -227,8 +227,10 @@ function parseFieldDirective(d: DirectiveNode): FieldDirective | null {
       return { kind: 'readonly' };
     case 'sensitive':
       return { kind: 'sensitive' };
-    case 'param':
-      return { kind: 'param' };
+    case 'param': {
+      const permission = getStringArg(d, 'permission');
+      return permission ? { kind: 'param', permission } : { kind: 'param' };
+    }
     case 'link':
       return {
         kind: 'link',
@@ -281,8 +283,8 @@ function extractTypeDirectives(directives: readonly DirectiveNode[] | undefined)
         });
         break;
       case 'actionType': {
-        const permission = getStringArg(d, 'permission');
-        result.push(permission ? { kind: 'actionType', permission } : { kind: 'actionType' });
+        const roles = getArgValue(d, 'roles');
+        result.push(Array.isArray(roles) ? { kind: 'actionType', roles: roles.map(String) } : { kind: 'actionType' });
         break;
       }
       case 'constraint':

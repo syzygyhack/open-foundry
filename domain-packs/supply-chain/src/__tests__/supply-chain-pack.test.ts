@@ -425,7 +425,7 @@ describe('Supply Chain Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('create-order.yaml'));
       const m = result;
       expect(m.action).toBe('CreateOrder');
-      expect(m.preconditions).toHaveLength(3);
+      expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(1);
     });
@@ -442,7 +442,7 @@ describe('Supply Chain Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('ship-order.yaml'));
       const m = result;
       expect(m.action).toBe('ShipOrder');
-      expect(m.preconditions).toHaveLength(4);
+      expect(m.preconditions).toHaveLength(3);
       expect(m.effects).toHaveLength(2);
       expect(m.sideEffects).toHaveLength(1);
     });
@@ -468,7 +468,7 @@ describe('Supply Chain Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('receive-shipment.yaml'));
       const m = result;
       expect(m.action).toBe('ReceiveShipment');
-      expect(m.preconditions).toHaveLength(2);
+      expect(m.preconditions).toHaveLength(1);
       expect(m.effects).toHaveLength(3);
       expect(m.sideEffects).toHaveLength(2);
     });
@@ -491,7 +491,7 @@ describe('Supply Chain Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('cancel-order.yaml'));
       const m = result;
       expect(m.action).toBe('CancelOrder');
-      expect(m.preconditions).toHaveLength(2);
+      expect(m.preconditions).toHaveLength(1);
       expect(m.effects).toHaveLength(1);
       expect(m.sideEffects).toHaveLength(1);
     });

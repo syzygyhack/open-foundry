@@ -4,5 +4,5 @@ export type { FindOptions, PackSource } from './find.js';
 export { PackError } from './problems.js';
 export type { Problem } from './problems.js';
 export type {
-  CompiledPack, CompiledPacks, ConnectorManifest, FieldPermissions, PackYaml, SeedLink, SeedManifest, SeedObject,
+  ActionAccess, CompiledPack, CompiledPacks, ConnectorManifest, FieldPermissions, PackYaml, SeedLink, SeedManifest, SeedObject,
 } from './types.js';

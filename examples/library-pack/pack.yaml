@@ -1,5 +1,5 @@
 # A complete, minimal domain pack — the worked example for
-# docs/tutorial-first-domain-pack.md.
+# docs/first-domain-pack.md.
 #
 # Deliberately not healthcare: the platform ships no domain assumptions, and
 # this pack exercises every moving part (object types, a link type, actions with
@@ -25,8 +25,7 @@ actions:
   - actions/borrow-book.yaml
   - actions/return-book.yaml
 
-# Only .fga files are listed here. permissions/field-permissions.yaml is
-# discovered by convention if present.
+# Who may see and do what with an object; fieldPermissions say who sees which field.
 permissions:
   - permissions/library-roles.fga
 

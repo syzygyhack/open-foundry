@@ -365,7 +365,7 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('admit-patient.yaml'));
       const m = result;
       expect(m.action).toBe('AdmitPatient');
-      expect(m.preconditions).toHaveLength(3);
+      expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(5);
       expect(m.sideEffects).toHaveLength(1);
     });
@@ -384,7 +384,7 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('discharge-patient.yaml'));
       const m = result;
       expect(m.action).toBe('DischargePatient');
-      expect(m.preconditions).toHaveLength(3);
+      expect(m.preconditions).toHaveLength(2);
       expect(m.effects).toHaveLength(6);
     });
 
@@ -403,7 +403,7 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
       const result = readManifest(readAction('transfer-ward.yaml'));
       const m = result;
       expect(m.action).toBe('TransferWard');
-      expect(m.preconditions).toHaveLength(5);
+      expect(m.preconditions).toHaveLength(4);
       expect(m.effects).toHaveLength(7);
     });
 
@@ -445,24 +445,18 @@ describe('NHS Acute Domain Pack — Action Manifests', () => {
       }
     });
 
-    it('preconditions assert state only — no global-role CEL gate', () => {
-      // Authorization is FGA can_clean (ward-scoped). A hasRole() gate here
-      // would check a different axis than FGA grants and contradict it.
+    it('preconditions assert state only', () => {
       const result = readManifest(readAction('clean-bed.yaml'));
       const exprs = result.preconditions.map(p => p.expr);
       expect(exprs).toEqual(["bed.status == 'CLEANING'"]);
-      expect(exprs.some(e => e.includes('hasRole'))).toBe(false);
     });
   });
 
   describe('register-patient.yaml', () => {
-    it('parses; role-gated; creates a DISCHARGED patient, then records what the patient said about consent', () => {
+    it('creates a DISCHARGED patient, then records what the patient said about consent', () => {
       const result = readManifest(readAction('register-patient.yaml'));
       const m = result;
       expect(m.action).toBe('RegisterPatient');
-
-      // Role-gated (no object to ReBAC-authorize pre-creation).
-      expect(m.preconditions.some(p => p.expr.includes('hasRole'))).toBe(true);
 
       // createObject Patient (DISCHARGED) then recordConsent.
       const types = m.effects.map(e => e.type);
@@ -575,7 +569,6 @@ describe('NHS Acute Domain Pack — OpenFGA permissions', () => {
     const fgaPath = resolve(PACK_ROOT, 'permissions', 'nhs-roles.fga');
     const content = readFileSync(fgaPath, 'utf-8');
 
-    // CleanBed → runtime verb derivation → can_clean on bed.
     expect(content).toContain('define porter: [user]');
     expect(content).toContain('define can_clean: editor or porter from bed_in_ward');
   });

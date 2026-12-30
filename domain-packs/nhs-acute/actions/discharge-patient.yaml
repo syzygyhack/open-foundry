@@ -6,8 +6,6 @@ preconditions:
     error: "Patient is not currently active"
   - expr: "patient.currentWard != null"
     error: "Patient is not currently admitted"
-  - expr: "actor.hasRole('clinician') || actor.hasRole('nurse_in_charge')"
-    error: "Only clinicians or nurses in charge can discharge patients"
 
 effects:
   - type: updateObject

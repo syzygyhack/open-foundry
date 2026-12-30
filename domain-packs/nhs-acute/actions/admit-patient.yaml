@@ -6,8 +6,6 @@ preconditions:
     error: "Patient is already admitted to a ward"
   - expr: "bed == null || bed.status == 'AVAILABLE'"
     error: "Selected bed is not available"
-  - expr: "actor.hasRole('clinician') || actor.hasRole('nurse_in_charge') || actor.hasRole('admin')"
-    error: "Insufficient role for admission"
 
 effects:
   - type: updateObject

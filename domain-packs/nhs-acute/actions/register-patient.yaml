@@ -1,16 +1,11 @@
 # actions/register-patient.yaml
 #
-# Governed patient registration — the ED-arrival creation path. There is no
-# existing object to ReBAC-authorize against pre-creation, so authorization is
-# by role claim (CEL); the platform's SecurityLayer allows object-less actions
-# and defers to these preconditions. `consent` is what the patient said: a yes is
-# recorded as a grant and a no as a refusal. If it is left out, nothing is recorded:
-# nobody asked, and the patient is undecided.
+# Governed patient registration — the ED-arrival creation path. There is no object yet on
+# which anybody could have a permission, so the roles of the action type decide.
+#
+# `consent` is what the patient said: a yes is recorded as a grant and a no as a refusal.
+# If it is left out, nothing is recorded: nobody asked, and the patient is undecided.
 action: RegisterPatient
-
-preconditions:
-  - expr: "actor.hasRole('receptionist') || actor.hasRole('clinician') || actor.hasRole('nurse_in_charge')"
-    error: "Insufficient role to register a patient"
 
 effects:
   - type: createObject

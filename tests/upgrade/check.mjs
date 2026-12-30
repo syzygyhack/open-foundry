@@ -40,7 +40,10 @@ async function samePermissions() {
   const { model, tuples } = await permissions(openfgaStore);
   const saved = read('openfga');
   assert.deepEqual(tuples, saved.tuples, 'every permission is kept');
-  assert.deepEqual({ ...model, id: '' }, { ...saved.model, id: '' }, 'the permission rules are the same');
+  // In any order: OpenFGA finds a type by its name.
+  const rules = ({ type_definitions: types, ...rest }) => ({ ...rest, id: '', types: Object.fromEntries(types.map((type) => [type.type, type])) });
+  assert.equal(model.type_definitions.length, saved.model.type_definitions.length);
+  assert.deepEqual(rules(model), rules(saved.model), 'the permission rules are the same');
 }
 
 /**

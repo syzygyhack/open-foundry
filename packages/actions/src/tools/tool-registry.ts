@@ -114,8 +114,7 @@ export class ToolRegistry {
     const descriptors: ToolDescriptor[] = [];
 
     for (const actionType of this.schema.actionTypes) {
-      const manifest = this.manifests.get(actionType.name);
-      const descriptor = this.buildDescriptor(actionType, manifest);
+      const descriptor = this.buildDescriptor(actionType);
 
       if (this.matchesFilter(descriptor, filter)) {
         descriptors.push(descriptor);
@@ -213,17 +212,14 @@ export class ToolRegistry {
   /**
    * Build a ToolDescriptor for an ActionType.
    */
-  private buildDescriptor(
-    actionType: ActionType,
-    manifest?: ActionManifest,
-  ): ToolDescriptor {
+  private buildDescriptor(actionType: ActionType): ToolDescriptor {
     return {
       name: actionType.name,
       kind: 'ACTION',
       description: actionType.description ?? `Execute ${actionType.name} action`,
       parameters: this.buildParametersSchema(actionType),
       returnType: ACTION_RESULT_SCHEMA,
-      requiredPermissions: this.extractPermissions(actionType, manifest),
+      requiredPermissions: [`action:${actionType.name}:execute`],
       dryRunSupported: true,
     };
   }
@@ -280,31 +276,6 @@ export class ToolRegistry {
     }
 
     return schema;
-  }
-
-  /**
-   * Extract required permissions from manifest preconditions and action type.
-   */
-  private extractPermissions(
-    actionType: ActionType,
-    manifest?: ActionManifest,
-  ): string[] {
-    const permissions: string[] = [];
-
-    // The action itself requires an execute permission
-    permissions.push(`action:${actionType.name}:execute`);
-
-    // Extract role-based constraints from preconditions (if they reference actor.roles)
-    if (manifest) {
-      for (const pre of manifest.preconditions) {
-        const roleMatch = pre.expr.match(/actor\.roles\s*\.contains\(\s*['"]([^'"]+)['"]\s*\)/);
-        if (roleMatch) {
-          permissions.push(`role:${roleMatch[1]}`);
-        }
-      }
-    }
-
-    return permissions;
   }
 
   // ---------------------------------------------------------------------------

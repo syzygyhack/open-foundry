@@ -10,7 +10,7 @@ import { Command } from 'commander';
 import { readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  InMemorySchemaRegistry, classify, diff, generateGraphQLSchema, generateOpenFGASchema, parseOdl, reverseDiff, validateSchema,
+  InMemorySchemaRegistry, classify, diff, generateGraphQLSchema, parseOdl, reverseDiff, validateSchema,
 } from '@openfoundry/odl';
 import type { MigrationPlan, SchemaChange } from '@openfoundry/odl';
 import { PackError, compilePacks, findPacks } from './index.js';
@@ -202,30 +202,6 @@ generate
         process.stderr.write(`GraphQL schema written to ${opts.output}\n`);
       } else {
         process.stdout.write(graphql);
-      }
-    } catch (err) {
-      process.stderr.write(
-        `ERROR: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
-      process.exitCode = 1;
-    }
-  });
-
-generate
-  .command('openfga <path>')
-  .description('Generate OpenFGA authorization model from ODL.')
-  .option('-o, --output <file>', 'Output file path (stdout if not specified)')
-  .action((filePath: string, opts: { output?: string }) => {
-    try {
-      const source = readOdlSource(filePath);
-      const schema = parseOdl(source);
-      const fga = generateOpenFGASchema(schema);
-
-      if (opts.output) {
-        writeFileSync(resolve(opts.output), fga, 'utf-8');
-        process.stderr.write(`OpenFGA model written to ${opts.output}\n`);
-      } else {
-        process.stdout.write(fga);
       }
     } catch (err) {
       process.stderr.write(

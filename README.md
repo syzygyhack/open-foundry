@@ -39,9 +39,9 @@ type BorrowedBy @linkType(from: "Book", to: "Member", cardinality: MANY_TO_ONE) 
   borrowedAt: DateTime!
 }
 
-type BorrowBook @actionType(permission: "can_borrow") {
-  book: Book! @param
-  member: Member! @param
+type BorrowBook @actionType(roles: ["librarian"]) {
+  book: Book! @param(permission: "can_borrow")
+  member: Member! @param(permission: "viewer")
 }
 ```
 
@@ -55,7 +55,7 @@ preconditions:
 effects:
   - type: updateObject
     target: "book"
-    set: { status: "ON_LOAN" }
+    set: { status: "'ON_LOAN'" }
   - type: createLink
     linkType: "BorrowedBy"
     from: "book"
@@ -129,8 +129,8 @@ GraphQL playground at `http://localhost:4000/graphql`, REST at
 - **Every write is a governed action.** Validate → authorize → consent →
   preconditions → execute in one transaction → side effects → audit → emit.
   Compensating transactions undo committed effects when a side effect fails.
-- **Relationship-based authorization.** OpenFGA models derived from your schema,
-  checked per object; field-level redaction driven by per-role field policies.
+- **Relationship-based authorization.** Rules in the OpenFGA language,
+  checked for every object passed to an action; field-level redaction driven by per-role field policies.
 - **History, audit and provenance.** Version history and temporal queries on
   every object; an audit record for every completed action and every
   authorization or consent refusal.

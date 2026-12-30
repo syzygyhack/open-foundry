@@ -3,9 +3,9 @@
 # Defines the GraphQL/REST input schema for domain actions.
 # Operational behavior (preconditions, effects, side effects) is in actions/*.yaml.
 
-type FlagTransaction @actionType {
-  transaction: Transaction! @param
-  customer: Customer! @param
+type FlagTransaction @actionType(roles: ["compliance_analyst", "compliance_officer"]) {
+  transaction: Transaction! @param(permission: "can_flag")
+  customer: Customer! @param(permission: "viewer")
   alertNumber: String! @param
   severity: AlertSeverity! @param
   ruleName: String! @param
@@ -13,32 +13,32 @@ type FlagTransaction @actionType {
   narrative: String @param
 }
 
-type OpenCase @actionType {
+type OpenCase @actionType(roles: ["compliance_analyst", "compliance_officer"]) {
   caseNumber: String! @param
   priority: AlertSeverity! @param
   assignedAnalyst: String! @param
   summary: String @param
 }
 
-type AssignAlertToCase @actionType(permission: "can_assign") {
-  alert: Alert! @param
-  investigationCase: Case! @param
+type AssignAlertToCase @actionType(roles: ["compliance_analyst", "compliance_officer"]) {
+  alert: Alert! @param(permission: "can_assign")
+  investigationCase: Case! @param(permission: "can_review")
 }
 
-type FreezeAccount @actionType {
-  account: Account! @param
+type FreezeAccount @actionType(roles: ["compliance_officer", "bsa_officer"]) {
+  account: Account! @param(permission: "can_freeze")
   reason: String! @param
 }
 
-type FileReport @actionType {
-  investigationCase: Case! @param
+type FileReport @actionType(roles: ["compliance_officer", "bsa_officer"]) {
+  investigationCase: Case! @param(permission: "can_file_report")
   sarNumber: String! @param
   narrative: String! @param
   amount: Float! @param
   reportingEntity: String! @param
 }
 
-type SubmitReport @actionType(permission: "can_submit") {
-  sar: SuspiciousActivityReport! @param
-  investigationCase: Case! @param
+type SubmitReport @actionType(roles: ["bsa_officer"]) {
+  sar: SuspiciousActivityReport! @param(permission: "can_submit")
+  investigationCase: Case! @param(permission: "can_close")
 }

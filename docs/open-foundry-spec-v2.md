@@ -22,7 +22,7 @@ This is an engineering specification. It defines the components, interfaces, dat
 3. **Storage-agnostic** — all persistence goes through a Storage Provider Interface (SPI). No hardcoded database.
 4. **Standards-native** — GraphQL, CloudEvents, OpenTelemetry, OIDC, FHIR where applicable.
 5. **Federation-first** — multi-instance, multi-tenant from day one. Not bolted on later.
-6. **Schema-driven** — the ontology schema is the single source of truth. APIs, permissions, SDKs, and UIs are generated from it.
+6. **Schema-driven** — the ontology schema is the single source of truth. APIs, SDKs, and UIs are generated from it.
 7. **Observable** — every layer emits structured traces, metrics, and logs via OpenTelemetry. Instrumentation is specified alongside interfaces, not added after the fact.
 
 ### 1.3 Architecture Summary
@@ -204,12 +204,12 @@ The `history: true` flag returns all links (including terminated ones), not just
 
 #### 2.1.4 Action Types
 
-ActionTypes define validated, auditable mutations. They are declared with `@actionType`.
+ActionTypes define validated, auditable mutations. They are declared with `@actionType`, and say who may run them (Section 7.1.4).
 
 ```graphql
-type DischargePatient @actionType {
+type DischargePatient @actionType(roles: ["clinician", "nurse_in_charge"]) {
   """The patient to discharge"""
-  patient: Patient! @param
+  patient: Patient! @param(permission: "can_discharge")
   """Where the patient is going"""
   destination: DischargeDestination! @param
   """Clinical notes for the discharge"""
@@ -322,7 +322,7 @@ type Diagnosis @objectType {
 | `@objectType(plural?)` | type | Marks a type as an ontology ObjectType. `plural` is the name of its lists where the rules of English give a wrong one, as in `@objectType(plural: "StaffMembers")` for `Staff`. The API does not use it yet |
 | `@linkType(from, to, cardinality)` | type | Marks a type as a LinkType |
 | `@link(type, direction, history?)` | field | References a link from an ObjectType field |
-| `@actionType` | type | Marks a type as an ActionType |
+| `@actionType(roles)` | type | Marks a type as an ActionType. `roles`: who may run it. See Section 7.1.4 |
 | `@function(runtime, entry)` | type | Marks a type as a Function |
 | `@primary` | field | Marks the primary identifier field |
 | `@unique` | field | Enforces uniqueness across all instances |
@@ -330,7 +330,7 @@ type Diagnosis @objectType {
 | `@readonly` | field | No action can set the field; seed data can |
 | `@computed(fn, args)` | field | Number of links: `fn: "countLinks"`, with `args: { type, direction }`. `direction` is needed only for links from a type to itself. See Section 4.4. |
 | `@deprecated(reason)` | any | Marks schema element as deprecated |
-| `@param` | field (on @actionType or @function) | Marks a field as an input parameter |
+| `@param(permission)` | field (on @actionType) | Marks a field as an input parameter. `permission`: what the caller needs on it, required if it is an object. See Section 7.1.4 |
 | `@constraint(expr)` | field, type | Validation expression. Field-level: `value` refers to the field (e.g., `"value >= 0"`). Type-level: `this` refers to the object (e.g., `"this.endDate > this.startDate"`). See Section 2.3.2. |
 | `@default(value)` | field | Constant that a new object or link gets if the field is left out. See Section 2.3.4. |
 | `@immutable` | field | Field value cannot be changed after object creation. See Section 2.3.3. |
@@ -1223,8 +1223,6 @@ preconditions:
     error: "Patient is not currently active"
   - expr: "patient.currentWard != null"
     error: "Patient is not currently admitted"
-  - expr: "actor.hasRole('clinician') || actor.hasRole('nurse_in_charge')"
-    error: "Only clinicians or nurses in charge can discharge patients"
 
 effects:
   - type: updateObject
@@ -1463,7 +1461,7 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
      └────┬──────┘
           │
      ┌────▼──────┐
-     │ Authorise  │  Security layer checks actor permissions (ReBAC)
+     │ Authorise  │  Roles, then a permission on every object (7.1.4)
      └────┬──────┘
           │
      ┌────▼──────┐
@@ -1958,7 +1956,7 @@ Open Foundry uses Relationship-Based Access Control (ReBAC), implemented via the
 
 #### 7.1.1 Authorisation Model
 
-The authorisation model is defined in OpenFGA DSL and auto-generated from the ODL schema.
+Packs define the authorisation model in the OpenFGA language. Every ObjectType needs rules in the pack that defines it, with at least `viewer`, which every read asks for. Nothing is generated or added.
 
 ```
 model
@@ -2060,10 +2058,25 @@ Every API request:
 
 1. Authenticates the caller (via OIDC token).
 2. Resolves the caller's identity to a `user` in the authorisation model.
-3. For each requested object/field/action, evaluates the OpenFGA check: `check(user:X, viewer, patient:Y)`.
+3. For each requested object, evaluates the OpenFGA check: `check(user:X, viewer, patient:Y)`.
 4. Filters the response to include only permitted objects; redacts impermissible fields per Section 7.1.3.
 
 Check latency target: < 5ms per check (OpenFGA is designed for this).
+
+**Actions.** An ActionType says what its caller needs:
+
+```graphql
+type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
+  patient: Patient! @param(permission: "can_transfer")
+  toWard: Ward! @param(permission: "viewer")
+  toBed: Bed @param(permission: "editor")
+}
+```
+
+1. **Every parameter that is an object** names a permission, which the rules of its type must have. An optional object is checked if it is given. In a list every object is checked. A required list must hold at least one.
+2. **`roles`** are those of the token, and one of them is enough. An action without a required object must have them.
+3. **Both are checked before anything is read.** The answer is `AUTHORIZATION_DENIED`. It depends on the roles and grants of the caller, not on what is stored. The refusal is audited.
+4. **Whether the objects belong together** is not a question of permission. A precondition has to check it, such as `sar.caseRef == investigationCase.id`.
 
 #### 7.1.5 Permission Check Batching
 
@@ -3370,7 +3383,7 @@ Degraded mode requirements:
 | `@objectType` | type | `@objectType(plural: String)` |
 | `@linkType` | type | `@linkType(from: String!, to: String!, cardinality: Cardinality!)` |
 | `@link` | field | `@link(type: String!, direction: Direction!, history: Boolean)` |
-| `@actionType` | type | `@actionType` |
+| `@actionType` | type | `@actionType(roles: [String!])` |
 | `@function` | type | `@function(runtime: String!, entry: String!)` |
 | `@primary` | field | `@primary` |
 | `@unique` | field | `@unique` |
@@ -3378,7 +3391,7 @@ Degraded mode requirements:
 | `@readonly` | field | `@readonly` |
 | `@computed` | field | `@computed(fn: String!, args: JSON!)` |
 | `@deprecated` | any | `@deprecated(reason: String!)` |
-| `@param` | field | `@param` |
+| `@param` | field | `@param(permission: String)` |
 | `@constraint` | field, type | `@constraint(expr: String!)` |
 | `@default` | field | `@default(value: Any!)` |
 | `@immutable` | field | `@immutable` |

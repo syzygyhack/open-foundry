@@ -4,8 +4,6 @@ action: ReceiveShipment
 preconditions:
   - expr: "shipment.status == 'IN_TRANSIT' || shipment.status == 'DELAYED'"
     error: "Shipment must be in transit or delayed to receive"
-  - expr: "actor.hasRole('warehouse_manager') || actor.hasRole('logistics_manager') || actor.hasRole('supply_chain_admin')"
-    error: "Only warehouse managers, logistics managers, or supply chain admins can receive shipments"
 
 effects:
   - type: updateObject
