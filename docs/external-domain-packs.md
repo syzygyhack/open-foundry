@@ -2,7 +2,8 @@
 
 > Building a pack for the first time? Start with the
 > [tutorial](first-domain-pack.md), which walks through a complete worked
-> example. This document is the reference.
+> example. This document is the reference. To move a pack over from v0.4, see
+> [migrating packs](migrating-packs.md).
 
 Load domain packs from outside the Open Foundry monorepo — for proprietary schemas,
 partner integrations, or tenant-specific ontologies that live in separate repositories.
@@ -107,7 +108,12 @@ Paths start at the folder of the pack. **Nothing is ignored:** a key that is not
 this table stops the pack from loading, and so does a pack file in `schema`,
 `actions`, `permissions`, `seeds` or `connectors` that `pack.yaml` does not list.
 The formats of all YAML files are published as JSON Schemas in
-[`packages/packs/schemas/`](../packages/packs/schemas/), which editors can use.
+[`packages/packs/schemas/`](../packages/packs/schemas/). An editor with a YAML language
+server checks a file as you type if it begins with a line such as:
+
+```yaml
+# yaml-language-server: $schema=../../open-foundry/packages/packs/schemas/action.schema.json
+```
 
 ### Checking a pack
 
@@ -120,6 +126,8 @@ This runs every check that the gateway runs when it starts, and prints everythin
 that is wrong with its file and line. Name the packs that yours depends on as well.
 If nothing is wrong, it lists what the actions of each pack send and where. Read that
 before you install a pack.
+
+A pack for v0.4 has to be [moved over](migrating-packs.md) first.
 
 ### ODL Schema Files
 

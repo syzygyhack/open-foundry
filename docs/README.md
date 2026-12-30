@@ -11,6 +11,7 @@ own subdirectory so it stays clearly separable.
 | [`open-foundry-spec-v2.md`](open-foundry-spec-v2.md) | Full technical specification — ODL, storage SPI, ontology engine, actions, security, sync, APIs, federation, deployment. Reference material rather than a starting point. |
 | [`first-domain-pack.md`](first-domain-pack.md) | **Tutorial — build your first domain pack.** A worked, non-healthcare example (library lending) covering object types, links, governed actions, permissions and seeds. Start here. |
 | [`external-domain-packs.md`](external-domain-packs.md) | Domain-pack reference — connectors, capabilities, configuration, and troubleshooting. Read after the tutorial. |
+| [`migrating-packs.md`](migrating-packs.md) | Moving a pack of your own from v0.4 to v0.5, with `odl migrate`. |
 | [`api-spec.md`](api-spec.md) | API contract artifacts (OpenAPI, GraphQL SDL, AsyncAPI) and client codegen. |
 | [`repository-map.md`](repository-map.md) | What lives in each package, the storage provider matrix, and how the test suites are layered. |
 | [`project-history.md`](project-history.md) | How the codebase was built. |

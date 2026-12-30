@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BRANCHES, LIBRARY, onDisk } from './packs-on-disk.js';
@@ -49,5 +50,25 @@ library sends or copies, "!" marks what not everybody may see:
     const { status, stdout, stderr } = odl('validate', join(onDisk({ branches: BRANCHES }), 'branches'));
     expect([status, stdout]).toEqual([1, '']);
     expect(stderr).toMatch(/branches\/pack\.yaml:6: This pack needs "example\.library", which is not loaded\./);
+  });
+});
+
+describe('odl migrate', { timeout: 60_000 }, () => {
+  const old = { 'pack.yaml': 'name: old\nversion: 1.0.0\nnamespace: a\nschema:\n  - a.odl\n', 'a.odl': 'scalar Date\ntype Book @objectType {\n  id: ID! @primary\n}\n' };
+
+  it('writes the files, and says what is left', () => {
+    const root = onDisk({ old });
+    const { status, stdout } = odl('migrate', join(root, 'old'));
+    expect([status, stdout]).toEqual([1, expect.stringMatching(/^Changed: a\.odl, pack\.yaml\.\n\nOnly you can settle these.*\n\n1\. pack\.yaml: Say under "dataSubjects"/)]);
+    expect(readFileSync(join(root, 'old/a.odl'), 'utf-8')).toBe('type Book @objectType {\n  id: ID! @primary\n}\n');
+    expect(readFileSync(join(root, 'old/pack.yaml'), 'utf-8')).toMatch(/^format: 1\n[^]*\nunsettled:\n/);
+    const again = odl('migrate', join(root, 'old'));
+    expect([again.status, again.stderr]).toEqual([1, expect.stringMatching(/has "format" already/)]);
+  });
+
+  it('writes nothing if asked to', () => {
+    const root = onDisk({ old });
+    expect(odl('migrate', '--dry-run', join(root, 'old')).stdout).toMatch(/^Would change: a\.odl, pack\.yaml\./);
+    expect(readFileSync(join(root, 'old/pack.yaml'), 'utf-8')).toBe(old['pack.yaml']);
   });
 });

@@ -98,6 +98,15 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     return checkRules(packs, owners, manifests, schema, problems);
   });
 
+  // Last, so that whoever goes through the list can see what else is wrong.
+  stage((problems) => {
+    for (const { file, yaml: { unsettled } } of packs) {
+      if (!unsettled) continue;
+      const { points, line } = unsettled;
+      report(problems, file, line, `"odl migrate" left ${points} ${points === 1 ? 'point' : 'points'} that only you can settle. Settle them, and then delete "unsettled".`);
+    }
+  });
+
   return {
     packs: packs.map(({ yaml, dir, odl, actions }): CompiledPack => (
       { ...yaml.value, dir, types: countTypes(odl), sends: actions.flatMap((f) => sentBy(schema, manifests.get(f.content.value.action)!, fieldPermissionsOf(packs))) }

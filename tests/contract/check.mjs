@@ -2,7 +2,9 @@
  * Fails on a breaking change since the last release that is not listed in
  * accepted.txt. Compares the GraphQL schema, OpenAPI and AsyncAPI specs, the
  * settings of each service and of the Helm chart, and the capabilities and events
- * of the shipped packs, and loads the last release's packs.
+ * of the shipped packs, and loads the last release's packs. It lists how
+ * their meaning differs from that of ours. If they are for v0.4, `odl migrate` and
+ * answers.mjs move them over first.
  *
  *   node tests/contract/check.mjs     after `pnpm run build`; needs the release tags
  *
@@ -14,6 +16,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ANSWERS, settle } from './answers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -91,6 +94,44 @@ function packSurface(read, list) {
   return surface;
 }
 
+/** What packs mean, by names instead of places, without what is only text for people. */
+function meaning({ schema, manifests, access, relations, dataSubjects, consentPurposes, permissionRules, fieldPermissions, seeds }) {
+  const byName = (list, of) => Object.fromEntries(list.map((v) => [v.name, of(v)]));
+  const type = ({ type: { name, nonNull, isList, listElementNonNull } }) => `${isList ? `[${name}${listElementNonNull ? '!' : ''}]` : name}${nonNull ? '!' : ''}`;
+  const directives = (list) => Object.fromEntries(list.map(({ kind, ...rest }, i) => [list.findIndex((d) => d.kind === kind) === i ? kind : `${kind} ${i}`, rest]));
+  // The permission of a parameter is said with the action.
+  const field = (f) => ({ type: type(f), ...directives(f.directives.map(({ permission, ...rest }) => rest)) });
+  const types = (list) => byName(list, (t) => ({ ...directives(t.directives), fields: byName(t.fields, field) }));
+  let of = '';
+  return {
+    enums: byName(schema.enums, (e) => byName(e.values, () => true)),
+    types: types([...schema.objectTypes, ...schema.linkTypes, ...schema.actionTypes]),
+    actions: Object.fromEntries([...manifests].map(([name, { preconditions, effects, sideEffects }]) => [name, {
+      access: { roles: access.get(name).roles ?? 'nobody asked', ...Object.fromEntries(access.get(name).objects.map((o) => [o.param, o.permission])) },
+      preconditions: Object.fromEntries(preconditions.map((p) => [p.expr, true])), effects, sideEffects,
+    }])),
+    relations, dataSubjects: Object.fromEntries(dataSubjects), consentPurposes,
+    rules: Object.fromEntries(permissionRules.split('\n').flatMap((line) => {
+      of = /^type (\w+)/.exec(line)?.[1] ?? of;
+      const [, name, rule] = /define (\w+): (.*)/.exec(line) ?? [];
+      return name ? [[`${of}.${name}`, rule]] : [];
+    })),
+    fieldPermissions: Object.fromEntries(fieldPermissions.map(({ objectType, ...rest }) => [objectType, rest])),
+    seeds,
+  };
+}
+
+/** A new type, field, enum value, action, rule, purpose or seed takes nothing away. What is new within one may. */
+const ADDED = /^meaning\.(enums\.\w+(\.\w+)?|types\.\w+(\.fields\.\w+)?|actions\.\w+|relations\..+|rules\..+|consentPurposes\.\d+|seeds\.\d+): nothing, /;
+
+function differences(theirs, ours, path) {
+  if (isObject(theirs) && isObject(ours) && !Array.isArray(theirs) === !Array.isArray(ours)) {
+    return [...new Set([...Object.keys(theirs), ...Object.keys(ours)])].flatMap((key) => differences(theirs[key], ours[key], `${path}.${key}`));
+  }
+  const text = (value) => (value === undefined ? 'nothing' : JSON.stringify(value));
+  return text(theirs) === text(ours) ? [] : [`${path}: ${text(theirs)}, and ours ${text(ours)}`];
+}
+
 const breaks = [];
 const SPECS = 'packages/api/spec';
 for (const change of findBreakingChanges(buildSchema(then(`${SPECS}/schema.graphql`)), buildSchema(now(`${SPECS}/schema.graphql`)))) {
@@ -118,11 +159,25 @@ try {
     mkdirSync(dirname(join(scratch, path)), { recursive: true });
     writeFileSync(join(scratch, path), then(path));
   }
-  const { compilePacks, findPacks, PackError } = await import(`${ROOT}/packages/packs/dist/index.js`);
+  const { compilePacks, findPacks, migratePack, PackError } = await import(`${ROOT}/packages/packs/dist/index.js`);
   const { generateGraphQLSchema } = await import(`${ROOT}/packages/odl/dist/index.js`);
   const dirs = [join(scratch, 'domain-packs')];
   const names = readdirSync(dirs[0]);
   if (names.length < 2) throw new Error('packs not found');
+  const old = names.filter((name) => !('format' in YAML.parse(readFileSync(join(dirs[0], name, 'pack.yaml'), 'utf8'))));
+  // All are read before any is changed.
+  const migrated = old.map((name) => {
+    const { files: changed, unsettled } = migratePack(join(dirs[0], name), dirs);
+    // Another point would be one that answers.mjs passes over.
+    breaks.push(...unsettled.map((point) => `to settle in ${name}: ${point}`));
+    return [name, changed];
+  });
+  for (const [name, changed] of migrated) {
+    for (const file of new Set([...changed.keys(), ...Object.keys(ANSWERS[name] ?? {})])) {
+      const path = join(dirs[0], name, file);
+      writeFileSync(path, settle(name, file, changed.get(file) ?? readFileSync(path, 'utf8')));
+    }
+  }
   const refused = names.filter((name) => {
     try {
       compilePacks(findPacks({ dirs, names: [name] }));
@@ -138,6 +193,8 @@ try {
     for (const change of findBreakingChanges(buildSchema(then(`${SPECS}/schema.graphql`)), buildSchema(generateGraphQLSchema(schema)))) {
       breaks.push(`packs of the last release: ${change.description}`);
     }
+    const ours = compilePacks(findPacks({ dirs: [join(ROOT, 'domain-packs')] }));
+    breaks.push(...differences(meaning(compilePacks(findPacks({ dirs }))), meaning(ours), 'meaning').filter((line) => !ADDED.test(line)));
   }
 } catch (err) {
   breaks.push(`packs of the last release no longer load together: ${err.message}`);

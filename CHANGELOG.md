@@ -48,7 +48,8 @@ are called out under **Breaking changes**.
 - **Packs have a stricter format, and packs for v0.4 do not load as they are.** What
   used to be ignored, skipped or only logged now stops the gateway from starting,
   before it has written anything, with a list of every problem and its file and
-  line. `odl validate` gives the same list. To move a pack over:
+  line. `odl validate` gives the same list. `odl migrate` moves a pack over, and lists what
+  only you can settle; see `docs/migrating-packs.md`. By hand:
   - In `pack.yaml`, add `format: 1`, rename `seed` to `seeds`, list
     `field-permissions.yaml` under `fieldPermissions`, and remove `provides`.
     `version` and `namespace` are now required, and a dependency is written
@@ -274,6 +275,8 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **`odl migrate`** moves a pack for v0.4 over to the new format. It writes what is the same as
+  before, and lists the rest in `pack.yaml`. The gateway refuses the pack until the list is gone.
 - **`odl validate` lists what the actions of each pack send,** and where, with the
   restricted fields marked.
 - **`deleteLink` takes a `condition`,** as updates and new links do.

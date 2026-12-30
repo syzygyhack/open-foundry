@@ -8,12 +8,12 @@
 
 import { Command } from 'commander';
 import { readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   InMemorySchemaRegistry, classify, diff, generateGraphQLSchema, parseOdl, reverseDiff, validateSchema,
 } from '@openfoundry/odl';
 import type { MigrationPlan, SchemaChange } from '@openfoundry/odl';
-import { PackError, compilePacks, findPacks } from './index.js';
+import { PackError, compilePacks, findPacks, migratePack } from './index.js';
 
 // ─── Helpers ───
 
@@ -64,6 +64,29 @@ program
         ));
         process.stdout.write(`\n${name} sends or copies, "!" marks what not everybody may see:\n${lines.join('')}`);
       }
+    } catch (err) {
+      if (!(err instanceof PackError)) throw err;
+      process.stderr.write(`${err.message}\n`);
+      process.exitCode = 1;
+    }
+  });
+
+// ─── migrate ───
+
+program
+  .command('migrate <pack> [others...]')
+  .description('Move a pack for v0.4 over to the format of this version. Name the packs that it is loaded with as well; they are read, and not changed.')
+  .option('--dry-run', 'Write nothing, and say what is left to settle')
+  .action((pack: string, others: string[], { dryRun = false }: { dryRun?: boolean }) => {
+    try {
+      const { files, unsettled } = migratePack(pack, others);
+      if (!dryRun) for (const [path, text] of files) writeFileSync(join(pack, path), text);
+      process.stdout.write(`${dryRun ? 'Would change' : 'Changed'}: ${[...files.keys()].join(', ')}.\n`);
+      if (unsettled.length > 0) {
+        process.stdout.write(`\nOnly you can settle these. They are ${dryRun ? 'not written yet; they go' : 'listed'} under "unsettled" in pack.yaml:\n\n${unsettled.map((text, i) => `${i + 1}. ${text}\n`).join('')}\nDelete the list when you have gone through it.`);
+        process.exitCode = 1;
+      }
+      process.stdout.write('\nThen run "odl validate". docs/migrating-packs.md says what else has changed for every pack.\n');
     } catch (err) {
       if (!(err instanceof PackError)) throw err;
       process.stderr.write(`${err.message}\n`);

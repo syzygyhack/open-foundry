@@ -265,6 +265,7 @@ Start at [`docs/`](docs/) for the full index.
 |----------|-------------|
 | [Build your first domain pack](docs/first-domain-pack.md) | Tutorial — a complete worked example |
 | [`docs/external-domain-packs.md`](docs/external-domain-packs.md) | Domain-pack reference |
+| [`docs/migrating-packs.md`](docs/migrating-packs.md) | Moving your own packs from v0.4 to v0.5 |
 | [`docs/open-foundry-spec-v2.md`](docs/open-foundry-spec-v2.md) | Full technical specification |
 | [`docs/api-spec.md`](docs/api-spec.md) | API contract artifacts and codegen |
 | [`docs/repository-map.md`](docs/repository-map.md) | Packages, storage providers, test layers |

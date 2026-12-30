@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
-import { LineCounter, isMap, isNode, isScalar, parseDocument, visit } from 'yaml';
+import { LineCounter, isMap, isNode, isScalar, isSeq, parseDocument, visit } from 'yaml';
 import type { Document, Node } from 'yaml';
 import { isKept } from './fields.js';
 import type { Problem } from './problems.js';
@@ -38,6 +38,8 @@ export interface Content<T> {
   value: T;
   /** The line of what stands at a path, or of its key. */
   lineOf(path: Path, ofKey?: boolean): number | undefined;
+  /** In pack.yaml: how much `odl migrate` left to the author, who has not deleted the list. */
+  unsettled?: { points: number; line: number | undefined };
 }
 
 /** The content of a file, or undefined if anything in it is wrong. */
@@ -79,7 +81,7 @@ export function readYaml<T = unknown>(kind: Kind, file: string, text: string, pr
   if (kind === 'pack' && isMap(doc.contents)) {
     const format = doc.get('format');
     if (format === undefined) {
-      report(undefined, `"format: ${FORMAT}" is missing: this is a pack for v0.4. Move it over with "odl migrate".`);
+      report(undefined, `"format: ${FORMAT}" is missing: this is a pack for v0.4. Move it over with "odl migrate"; see docs/migrating-packs.md.`);
       return undefined;
     }
     if (typeof format === 'number' && format !== FORMAT) {
@@ -88,9 +90,16 @@ export function readYaml<T = unknown>(kind: Kind, file: string, text: string, pr
     }
   }
 
+  let unsettled: Content<T>['unsettled'];
+  if (kind === 'pack' && doc.has('unsettled')) {
+    const list: unknown = doc.get('unsettled');
+    unsettled = { points: isSeq(list) ? list.items.length : 1, line: lineAt(offsetOf(doc, ['unsettled'], true)) };
+    doc.delete('unsettled');
+  }
+
   const value: unknown = doc.toJS();
   const validate = validatorOf(kind);
-  if (validate(value)) return { value: value as T, lineOf: (path, ofKey) => lineAt(offsetOf(doc, path, ofKey)) };
+  if (validate(value)) return { value: value as T, lineOf: (path, ofKey) => lineAt(offsetOf(doc, path, ofKey)), ...(unsettled ? { unsettled } : {}) };
   const found = validate.errors!
     .filter((error) => !SUMMARIES.has(error.keyword))
     .map((error) => ({ offset: offsetOf(doc, pathOf(error, value), isAboutKey(error)), message: messageOf(error, value) }))

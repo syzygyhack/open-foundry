@@ -4,13 +4,90 @@
 setting of api: CEL_EVALUATOR_URL removed
 chart.celEvaluator removed
 chart.celEvaluatorService removed
-pack aml of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
-pack core of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
-pack nhs-acute of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
-pack supply-chain of the last release no longer loads: "format: 1" is missing: this is a pack for v0.4. Move it over with "odl migrate".
 graphql: Field ToolDescriptor.reversible was removed.
 setting of api: DEFAULT_CONSENT_PURPOSE removed
 setting of api: CONSENT_PURPOSES removed
 setting of api: CONSENT_SUBJECT_TYPES removed
 setting of api: CONSENT_EXEMPTION_PURPOSE removed
 pack.nhs-acute.events.nhs.acute.patient.registered.triageCategory removed
+packs of the last release: Field ToolDescriptor.reversible was removed.
+# What `odl migrate` leaves to the author in the packs of v0.4.5. answers.mjs settles each:
+to settle in aml: pack.yaml: Say under "dataSubjects" which types are people whose consent counts, or {} for nobody. Until now it was the types in the setting CONSENT_SUBJECT_TYPES, by default Patient, each for the purpose in DEFAULT_CONSENT_PURPOSE, by default DIRECT_CARE. A link type with such a person at one end then needs "aboutSubject". If CONSENT_DIRECT_CARE_EXEMPTION is on, write "exemption: viewer" too, or it stops working. List under "consentPurposes" what else consent can be recorded for: until now the setting CONSENT_PURPOSES, by default also CARE_PLANNING, SERVICE_MANAGEMENT, RESEARCH and NATIONAL_REPORTING.
+to settle in aml: schema/account.odl: account: No link type is called Owner, so "owner" gave nobody anything. Take it out of the rules, or write @relation(name: "owner") on the field that leads there, which gives access.
+to settle in aml: schema/transaction.odl: transaction: No link type is called SourceAccount, so "source_account" gave nobody anything. Take it out of the rules, or write @relation(name: "source_account") on the field that leads there, which gives access.
+to settle in aml: schema/actions.odl: FlagTransaction: "viewer" was asked for on customer. Is it enough for what the action does with it?
+to settle in aml: schema/actions.odl: AssignAlertToCase: "viewer" was asked for on investigationCase. Is it enough for what the action does with it?
+to settle in aml: schema/actions.odl: SubmitReport: "viewer" was asked for on investigationCase. Is it enough for what the action does with it?
+to settle in aml: actions/flag-transaction.yaml: FlagTransaction: sideEffects[0]: It needs "object", which it is about. It can be: transaction, customer, alert.
+to settle in aml: actions/assign-alert-to-case.yaml: AssignAlertToCase: sideEffects[0]: It needs "object", which it is about. It can be: alert, investigationCase.
+to settle in aml: actions/file-report.yaml: FileReport: sideEffects[0]: It needs "object", which it is about. It can be: investigationCase, suspiciousActivityReport.
+to settle in aml: actions/submit-report.yaml: SubmitReport: sideEffects[0]: It needs "object", which it is about. It can be: sar, investigationCase.
+to settle in aml: actions/submit-report.yaml: SubmitReport: sideEffects[1]: It needs "object", which it is about. It can be: sar, investigationCase.
+to settle in aml: actions/submit-report.yaml: SubmitReport: sideEffects[1]: It was tried 5 times. Everything is tried three times now.
+to settle in aml: actions/submit-report.yaml: SubmitReport: sideEffects[1]: The receiver was sent the text of the manifest, such as "patient.id", and gets the values now. ${REGULATORY_WEBHOOK_URL} was not filled in either, so nothing arrived until now. Check that it may have them.
+to settle in aml: actions/freeze-account.yaml: FreezeAccount: sideEffects[1]: The receiver was sent the text of the manifest, such as "patient.id", and gets the values now. ${COREBANKING_WEBHOOK_URL} was not filled in either, so nothing arrived until now. Check that it may have them.
+to settle in nhs-acute: pack.yaml: Say under "dataSubjects" which types are people whose consent counts, or {} for nobody. Until now it was the types in the setting CONSENT_SUBJECT_TYPES, by default Patient, each for the purpose in DEFAULT_CONSENT_PURPOSE, by default DIRECT_CARE. This pack has a type Patient. A link type with such a person at one end then needs "aboutSubject". If CONSENT_DIRECT_CARE_EXEMPTION is on, write "exemption: viewer" too, or it stops working. List under "consentPurposes" what else consent can be recorded for: until now the setting CONSENT_PURPOSES, by default also CARE_PLANNING, SERVICE_MANAGEMENT, RESEARCH and NATIONAL_REPORTING.
+to settle in nhs-acute: schema/actions.odl: AdmitPatient: "viewer" was asked for on ward, bed, consultant. Is it enough for what the action does with them?
+to settle in nhs-acute: schema/actions.odl: TransferWard: "viewer" was asked for on toWard, toBed. Is it enough for what the action does with them?
+to settle in nhs-acute: actions/admit-patient.yaml: AdmitPatient: sideEffects[0]: It needs "object", which it is about. It can be: patient, ward, consultant.
+to settle in nhs-acute: actions/discharge-patient.yaml: DischargePatient: effects[1]: No permission was asked for on patient.currentBed, which this changes, so it says "permission: none". Name one that the caller needs, if you can.
+to settle in nhs-acute: actions/discharge-patient.yaml: DischargePatient: effects[2]: No permission was asked for on the Ward at the other end, so it says "permission: none". Name one that the caller needs, if you can.
+to settle in nhs-acute: actions/discharge-patient.yaml: DischargePatient: effects[3]: No permission was asked for on the Bed at the other end, so it says "permission: none". Name one that the caller needs, if you can.
+to settle in nhs-acute: actions/discharge-patient.yaml: DischargePatient: effects[4]: No permission was asked for on the Consultant at the other end, so it says "permission: none". Name one that the caller needs, if you can.
+to settle in nhs-acute: actions/discharge-patient.yaml: DischargePatient: sideEffects[0]: It needs "object", which it is about. It can be: patient, dischargeRecord.
+to settle in nhs-acute: actions/transfer-ward.yaml: TransferWard: effects[1]: No permission was asked for on patient.currentBed, which this changes, so it says "permission: none". Name one that the caller needs, if you can.
+to settle in nhs-acute: actions/transfer-ward.yaml: TransferWard: effects[2]: No permission was asked for on the Ward at the other end, so it says "permission: none". Name one that the caller needs, if you can.
+to settle in nhs-acute: actions/transfer-ward.yaml: TransferWard: effects[3]: No permission was asked for on the Bed at the other end, so it says "permission: none". Name one that the caller needs, if you can.
+to settle in nhs-acute: actions/transfer-ward.yaml: TransferWard: sideEffects[0]: It needs "object", which it is about. It can be: patient, toWard, transfer.
+to settle in nhs-acute: actions/register-patient.yaml: RegisterPatient: effects[1]: The evidence was stored with its quotes, and is stored without them now.
+to settle in nhs-acute: actions/register-patient.yaml: RegisterPatient: sideEffects[0]: patient.id was empty, and is the ID of the new object now. Check that it is meant, and may be known.
+to settle in supply-chain: pack.yaml: Say under "dataSubjects" which types are people whose consent counts, or {} for nobody. Until now it was the types in the setting CONSENT_SUBJECT_TYPES, by default Patient, each for the purpose in DEFAULT_CONSENT_PURPOSE, by default DIRECT_CARE. A link type with such a person at one end then needs "aboutSubject". If CONSENT_DIRECT_CARE_EXEMPTION is on, write "exemption: viewer" too, or it stops working. List under "consentPurposes" what else consent can be recorded for: until now the setting CONSENT_PURPOSES, by default also CARE_PLANNING, SERVICE_MANAGEMENT, RESEARCH and NATIONAL_REPORTING.
+to settle in supply-chain: schema/purchase-order.odl: purchase_order: "ordered_from" stands for links of the type OrderedFrom, and no field of PurchaseOrder leads along them. Write @relation(name: "ordered_from") on one that does.
+to settle in supply-chain: schema/shipment.odl: shipment: "ships_to" stands for links of the type ShipsTo, and no field of Shipment leads along them. Write @relation(name: "ships_to") on one that does.
+to settle in supply-chain: schema/inventory-record.odl: inventory_record: No link type is called AtFacility, so "at_facility" gave nobody anything. Take it out of the rules, or write @relation(name: "at_facility") on the field that leads there, which gives access.
+to settle in supply-chain: schema/actions.odl: CreateOrder: "viewer" was asked for on product. Is it enough for what the action does with it?
+to settle in supply-chain: schema/actions.odl: ShipOrder: "viewer" was asked for on origin, destination. Is it enough for what the action does with them?
+to settle in supply-chain: schema/actions.odl: ReceiveShipment: "viewer" was asked for on order, destination, product, inventoryRecord. Is it enough for what the action does with them?
+to settle in supply-chain: actions/create-order.yaml: CreateOrder: sideEffects[0]: It needs "object", which it is about. It can be: supplier, product, purchaseOrder.
+to settle in supply-chain: actions/ship-order.yaml: ShipOrder: sideEffects[0]: It needs "object", which it is about. It can be: order, origin, destination, shipment.
+to settle in supply-chain: actions/receive-shipment.yaml: ReceiveShipment: sideEffects[0]: It needs "object", which it is about. It can be: shipment, order, destination.
+to settle in supply-chain: actions/receive-shipment.yaml: ReceiveShipment: sideEffects[1]: It needs "object", which it is about. It can be: shipment, order, destination.
+to settle in supply-chain: actions/receive-shipment.yaml: ReceiveShipment: sideEffects[1]: The receiver was sent the text of the manifest, such as "patient.id", and gets the values now. ${INVENTORY_WEBHOOK_URL} was not filled in either, so nothing arrived until now. Check that it may have them.
+# How they differ from ours then. Other permissions, and objects that have to belong together:
+meaning.actions.AssignAlertToCase.access.investigationCase: "viewer", and ours "can_review"
+meaning.actions.SubmitReport.access.investigationCase: "viewer", and ours "can_close"
+meaning.actions.SubmitReport.preconditions.sar.caseRef == investigationCase.id: nothing, and ours true
+meaning.actions.AdmitPatient.access.bed: "viewer", and ours "editor"
+meaning.actions.AdmitPatient.preconditions.bed == null || (bed.ward != null && bed.ward.id == ward.id): nothing, and ours true
+meaning.actions.TransferWard.access.toBed: "viewer", and ours "editor"
+meaning.actions.TransferWard.preconditions.toBed == null || (toBed.ward != null && toBed.ward.id == toWard.id): nothing, and ours true
+meaning.actions.ReceiveShipment.access.inventoryRecord: "viewer", and ours "can_adjust"
+meaning.actions.ReceiveShipment.preconditions.shipment.order.id == order.id: nothing, and ours true
+meaning.actions.ReceiveShipment.preconditions.shipment.destination.id == destination.id: nothing, and ours true
+meaning.actions.ReceiveShipment.preconditions.product == null || product.id == order.product.id: nothing, and ours true
+meaning.actions.ReceiveShipment.preconditions.inventoryRecord == null || (inventoryRecord.product.id == order.product.id && inventoryRecord.facility.id == destination.id): nothing, and ours true
+# Sensitive fields, and who sees them:
+meaning.types.Customer.fields.name.sensitive: nothing, and ours {}
+meaning.types.Customer.fields.dateOfBirth.sensitive: nothing, and ours {}
+meaning.types.Customer.fields.taxId.sensitive: nothing, and ours {}
+meaning.types.Account.fields.accountNumber.sensitive: nothing, and ours {}
+meaning.types.Supplier.fields.contactEmail.sensitive: nothing, and ours {}
+meaning.actions.FreezeAccount.sideEffects.1.discloses: nothing, and ours ["account.accountNumber"]
+meaning.fieldPermissions.Patient.fieldsByRole.clinician.6: nothing, and ours "presentingComplaint"
+meaning.fieldPermissions.Patient.fieldsByRole.nurse_in_charge.6: nothing, and ours "presentingComplaint"
+meaning.fieldPermissions.Customer: nothing, and ours {"alwaysVisible":["id","externalId","type","riskLevel","kycStatus","kycExpiryDate","country"],"fieldsByRole":{"compliance_analyst":["name","dateOfBirth","taxId"],"compliance_officer":["name","dateOfBirth","taxId"],"bsa_officer":["name","dateOfBirth","taxId"]}}
+meaning.fieldPermissions.Account: nothing, and ours {"alwaysVisible":["id","type","status","currency","customer","openDate","lastActivityDate"],"fieldsByRole":{"compliance_analyst":["accountNumber"],"compliance_officer":["accountNumber"],"bsa_officer":["accountNumber"]}}
+meaning.fieldPermissions.Supplier: nothing, and ours {"alwaysVisible":["id","name","code","tier","contactName","country","leadTimeDays","onTimeDeliveryRate"],"fieldsByRole":{"procurement_manager":["contactEmail"],"supply_chain_admin":["contactEmail"]}}
+# Consent, and what a refusal does not stop:
+meaning.types.Ward.fields.currentOccupancy.computed.operational: nothing, and ours true
+meaning.types.Ward.fields.patients.link.showWithheld: nothing, and ours true
+meaning.types.DischargedPatient.linkType.aboutSubject: "NONE", and ours "OPTIONAL"
+meaning.types.DischargePatient.fields.patient.param.despiteRefusal: nothing, and ours true
+meaning.types.TransferWard.fields.patient.param.despiteRefusal: nothing, and ours true
+meaning.actions.RegisterPatient.effects.1.condition: "!(has(params.consent) && params.consent == false)", and ours "params.consent == true"
+meaning.actions.RegisterPatient.effects.2: nothing, and ours {"type":"recordConsent","subject":"patient","purpose":"DIRECT_CARE","decision":"DENY","evidence":"'Recorded at registration'","condition":"params.consent == false"}
+meaning.actions.RegisterPatient.sideEffects.0.config.data.triageCategory: "params.triageCategory", and ours nothing
+# A plural, and what two events are about:
+meaning.types.Staff.objectType.plural: nothing, and ours "StaffMembers"
+meaning.actions.FileReport.sideEffects.0.object: "investigationCase", and ours "suspiciousActivityReport"
+meaning.actions.ShipOrder.sideEffects.0.object: "order", and ours "shipment"
