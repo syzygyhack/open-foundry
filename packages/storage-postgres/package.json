@@ -28,6 +28,8 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@openfga/syntax-transformer": "^0.2.3",
+    "@openfoundry/packs": "workspace:*",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
     "vitest": "^5.1.0"

@@ -418,6 +418,12 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
     devDependencies:
+      '@openfga/syntax-transformer':
+        specifier: ^0.2.3
+        version: 0.2.3
+      '@openfoundry/packs':
+        specifier: workspace:*
+        version: link:../packs
       '@types/node':
         specifier: ^24.19.4
         version: 24.19.5
@@ -834,6 +840,10 @@ packages:
 
   '@openfga/sdk@0.9.8':
     resolution: {integrity: sha512-iIhoo52XXJQXMSpLLe7iJRCV4Yy/6IkhnuugN0kU1WVDu+Z5HtmhAmNG2Ta/k6hUSrqUWLUX+LkfKRs9guwVBg==}
+    engines: {node: '>=20.19.0'}
+
+  '@openfga/syntax-transformer@0.2.3':
+    resolution: {integrity: sha512-C37ZOigq+Suiqu7gQbTJEktjWSM8ugnJ3Jnvki9iZdWaT/x9xVm515SpiUJf0ag+iySaOpzSHSKB10keYkUDcg==}
     engines: {node: '>=20.19.0'}
 
   '@opentelemetry/api-config@0.303.0':
@@ -1405,6 +1415,10 @@ packages:
   ansi-styles@4.3.0:
     resolution: {integrity: sha512-zbB9rCJAT1rbjiVDb2hqKFHNYLxgtk8NURxZ3IZwD3F6NtxbXZQCnnSi1Lkx+IDohdPlFp222wVALIheZJQSEg==}
     engines: {node: '>=8'}
+
+  antlr4@4.13.2:
+    resolution: {integrity: sha512-QiVbZhyy4xAZ17UPEuG3YTOt8ZaoeOR1CvEAqrEsDBsOqINslaB147i9xqljZqoyf5S+EUlGStaj+t22LT9MOg==}
+    engines: {node: '>=16'}
 
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
@@ -2516,6 +2530,12 @@ snapshots:
       - debug
       - supports-color
 
+  '@openfga/syntax-transformer@0.2.3':
+    dependencies:
+      ajv: 8.21.0
+      antlr4: 4.13.2
+      yaml: 2.9.1
+
   '@opentelemetry/api-config@0.303.0': {}
 
   '@opentelemetry/api@1.10.0': {}
@@ -3018,6 +3038,8 @@ snapshots:
   ansi-styles@4.3.0:
     dependencies:
       color-convert: 2.0.1
+
+  antlr4@4.13.2: {}
 
   assertion-error@2.0.1: {}
 

@@ -2,20 +2,23 @@
  * The same facts and rules, asked of PostgreSQL and of a real OpenFGA server:
  * every check and every list must match.
  *
- * The model and tuples for OpenFGA are made here from the random rules, or by hand,
- * and never from our reader or its paths, so that a mistake there shows.
+ * What we ask comes from compiled packs: the rules, and the fields that stand behind them.
+ * The model and tuples for OpenFGA are made here from the random rules, by hand, or by
+ * OpenFGA's own reader, and never from our reader or its paths, so that a mistake there shows.
  *
  * Set PG_TEST_URL and OPENFGA_TEST_URL. ACCESS_SEEDS=5,6,7 tries other rules.
  */
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { globSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { transformer } from '@openfga/syntax-transformer';
 import { MAX_ACCESS_HOPS, parseAccessRules } from '@openfoundry/odl';
+import type { ParsedSchema } from '@openfoundry/odl';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAccessSql } from '../index.js';
 import type { ObjectRelationSource } from '../index.js';
-import { Facts, OpenFga, readEveryWay, readSchema } from './fixture.js';
+import { Facts, OpenFga, compilePack, readEveryWay, readSchema } from './fixture.js';
 import type { Tuple } from './fixture.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
@@ -24,6 +27,17 @@ const SEEDS = process.env['ACCESS_SEEDS']?.split(',').map(Number) ?? Array.from(
 
 const USERS = ['ann', 'bob', 'cat'];
 const IDS = ['a', 'b', 'c'];
+
+/** mulberry32 */
+function randomFrom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 // ─── Random rules ───
 
@@ -54,7 +68,7 @@ function randomTypes(random: () => number): Type[] {
       };
     }
     const users: Type['users'] = { held: [{ grant: true }] };
-    for (const relation of ['reader', 'writer', 'can_act']) {
+    for (const relation of ['viewer', 'writer', 'can_act']) {
       const term = (): Term => {
         const x = random();
         const through = pick(Object.keys(objects));
@@ -82,10 +96,14 @@ function randomTypes(random: () => number): Type[] {
 /** The name in the rules. `APIKey` is stored as `a_p_i_key`, so the two must not be confused. */
 const snake = (name: string): string => (name === 'APIKey' ? 'api_key' : name.replace(/(?!^)([A-Z])/g, '_$1').toLowerCase());
 
+/** With a field for each relation, as a pack has it. */
 function toOdl(types: Type[]): string {
   return types.map(({ name, objects }) => {
-    const fields = Object.values(objects).flatMap(({ to, source }) => (source.kind === 'reference' ? [`  ${source.field}: ${to}`] : []));
-    const links = Object.values(objects).flatMap(({ to, source }) => {
+    const relations = Object.entries(objects);
+    const fields = relations.map(([relation, { to, source }], k) => (source.kind === 'reference'
+      ? `  ${source.field}: ${to} @relation(name: "${relation}")`
+      : `  via${k}: [${to}!] @link(type: "${source.link}", direction: ${source.objectIs === 'from' ? 'OUTBOUND' : 'INBOUND'}) @relation(name: "${relation}")`));
+    const links = relations.flatMap(([, { to, source }]) => {
       if (source.kind !== 'link') return [];
       const [from, target] = source.objectIs === 'from' ? [name, to] : [to, name];
       return [`type ${source.link} @linkType(from: "${from}", to: "${target}", cardinality: MANY_TO_MANY) {\n  id: ID! @primary\n}`];
@@ -121,12 +139,39 @@ function toModel(types: Type[]): unknown[] {
   }))];
 }
 
+// ─── The packs ───
+
+const ROOT = resolve(import.meta.dirname, '../../../../..');
+const packs = (...dirs: string[]) => findPacks({ dirs: dirs.map((dir) => join(ROOT, dir)) });
+
+const asCase = ({ schema, permissionRules: rules, relations: sources }: ReturnType<typeof compilePacks>) => ({ schema, rules, sources });
+
+interface FgaType {
+  type: string;
+  relations?: Record<string, unknown>;
+  metadata?: { relations?: Record<string, { directly_related_user_types?: { type: string }[] }> } | null;
+}
+
+/** The permission rules of packs as OpenFGA reads them, file by file. */
+function officialModel(sources: ReturnType<typeof packs>): FgaType[] {
+  // A pack with a file here that it does not list does not load.
+  const files = sources.flatMap(({ dir }) => globSync('permissions/*.fga', { cwd: dir }).map((file) => join(dir, file)));
+  const types = files.flatMap((file) => {
+    const text = readFileSync(file, 'utf8');
+    // The header may be left out in a pack.
+    const whole = /^model$/m.test(text) ? text : `model\n  schema 1.1\n${text}`;
+    return (transformer.transformDSLToJSONObject(whole) as { type_definitions: FgaType[] }).type_definitions;
+  });
+  // Every file has its own `type user`.
+  return [{ type: 'user' }, ...types.filter(({ type }) => type !== 'user')];
+}
+
 // ─── Comparison ───
 
 interface Case {
-  odl: string;
+  schema: ParsedSchema;
   rules: string;
-  sources: Record<string, ObjectRelationSource>;
+  sources: Readonly<Record<string, ObjectRelationSource>>;
   model: unknown[];
   /** Object type to its user relations. */
   permissions: Record<string, string[]>;
@@ -148,7 +193,7 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
 
   /** Every answer, as `type.permission user id`, after comparing the four ways to ask. */
   async function compare(test: Case, ids: Record<string, string[]>): Promise<{ yes: Set<string>; total: number }> {
-    const schema = readSchema(test.odl);
+    const { schema } = test;
     const facts = await Facts.create(db, schema);
     let fga: OpenFga | undefined;
     try {
@@ -194,19 +239,10 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
   const seen = { yes: 0, total: 0 };
 
   it.each(SEEDS)('agree on random rules and facts, seed %i', async (seed) => {
-    let state = seed;
-    const random = (): number => {
-      // mulberry32
-      state = (state + 0x6d2b79f5) | 0;
-      let t = Math.imul(state ^ (state >>> 15), 1 | state);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
+    const random = randomFrom(seed);
     const types = randomTypes(random);
     const { yes, total } = await compare({
-      odl: toOdl(types),
-      rules: toRules(types),
-      sources: Object.fromEntries(types.flatMap(({ name, objects }) => Object.entries(objects).map(([relation, { source }]) => [`${snake(name)}.${relation}`, source]))),
+      ...asCase(compilePack(toOdl(types), toRules(types))),
       model: toModel(types),
       permissions: Object.fromEntries(types.map(({ name, users }) => [name, Object.keys(users)])),
       facts: async (facts) => {
@@ -252,7 +288,7 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
 
   const grantTo = (...relations: string[]) => Object.fromEntries(relations.map((relation) => [relation, direct('user')]));
   const ONE_WAY: Case = {
-    odl: `
+    schema: readSchema(`
       type Top @objectType { id: ID! @primary label: String }
       type Upper @objectType { id: ID! @primary label: String }
       type Middle @objectType { id: ID! @primary top: Top }
@@ -261,7 +297,7 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
       type UpperInTop @linkType(from: "Upper", to: "Top", cardinality: MANY_TO_ONE) { id: ID! @primary }
       type UpperHasMiddle @linkType(from: "Upper", to: "Middle", cardinality: ONE_TO_MANY) { id: ID! @primary }
       type LowInMiddle @linkType(from: "Low", to: "Middle", cardinality: MANY_TO_ONE) { id: ID! @primary }
-      type LeafInLow @linkType(from: "Leaf", to: "Low", cardinality: MANY_TO_ONE) { id: ID! @primary }`,
+      type LeafInLow @linkType(from: "Leaf", to: "Low", cardinality: MANY_TO_ONE) { id: ID! @primary }`),
     rules: `
       type user
       type top
@@ -346,7 +382,7 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
   });
 
   it('are planned quickly, however long the path', async () => {
-    const schema = readSchema(ONE_WAY.odl);
+    const { schema } = ONE_WAY;
     const facts = await Facts.create(db, schema);
     try {
       const sql = createAccessSql({ rules: parseAccessRules(ONE_WAY.rules), schema, sources: ONE_WAY.sources, dataSchema: facts.name, accessSchema: facts.accessName });
@@ -369,27 +405,12 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
   // ── The NHS pack ──
 
   it('agree on the rules of the NHS pack', async () => {
-    const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..', 'domain-packs/nhs-acute');
     const from = (relation: string, through: string) => ({ tupleToUserset: { tupleset: { relation: through }, computedUserset: { relation } } });
     const same = (...relations: string[]) => (relations.length === 1 ? { computedUserset: { relation: relations[0] } } : { union: { child: relations.map((relation) => ({ computedUserset: { relation } })) } });
     const self = { this: {} };
     const wards = ['w1', 'w2'];
     const { yes } = await compare({
-      odl: `
-        type Ward @objectType { id: ID! @primary name: String }
-        type Patient @objectType { id: ID! @primary name: String }
-        type Bed @objectType { id: ID! @primary number: String }
-        type Consultant @objectType { id: ID! @primary name: String }
-        type Staff @objectType { id: ID! @primary name: String }
-        type DischargeRecord @objectType { id: ID! @primary patient: Patient }
-        type Transfer @objectType { id: ID! @primary patient: Patient }
-        type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE) { id: ID! @primary }
-        type BedInWard @linkType(from: "Bed", to: "Ward", cardinality: MANY_TO_ONE) { id: ID! @primary }`,
-      rules: readFileSync(`${root}/permissions/nhs-roles.fga`, 'utf8'),
-      sources: {
-        'patient.admitted_to': { kind: 'link', link: 'AdmittedTo', objectIs: 'from' },
-        'bed.bed_in_ward': { kind: 'link', link: 'BedInWard', objectIs: 'from' },
-      },
+      ...asCase(compilePacks(packs('domain-packs/core', 'domain-packs/nhs-acute'))),
       // Written by hand from nhs-roles.fga.
       model: [
         { type: 'user' },
@@ -448,5 +469,118 @@ describe.skipIf(!PG_TEST_URL || !OPENFGA_TEST_URL)('permissions in PostgreSQL an
       'patient.can_admit cat p1', 'patient.can_admit cat p2', 'patient.can_discharge cat p2', 'patient.can_transfer cat p2',
       'consultant.viewer ann x', 'staff.viewer bob y', 'discharge_record.viewer ann x', 'transfer.viewer cat y',
     ].sort());
+  });
+
+  // ── Every pack ──
+
+  /** What stands behind each relation between objects, by hand: the link, from which end, or the field. */
+  const BEHIND: Record<string, { on: string; to: string; link: string; objectIs: 'from' | 'to' } | { on: string; to: string; field: string }> = {
+    'patient.admitted_to': { on: 'Patient', to: 'Ward', link: 'AdmittedTo', objectIs: 'from' },
+    'bed.bed_in_ward': { on: 'Bed', to: 'Ward', link: 'BedInWard', objectIs: 'from' },
+    'purchase_order.ordered_from': { on: 'PurchaseOrder', to: 'Supplier', field: 'supplier' },
+    'shipment.ships_to': { on: 'Shipment', to: 'Facility', field: 'destination' },
+    'inventory_record.at_facility': { on: 'InventoryRecord', to: 'Facility', field: 'facility' },
+  };
+
+  /** All packs, with what OpenFGA's reader says of their rules. */
+  function everyPack() {
+    const sources = packs('domain-packs', 'examples', 'packages/api/src/__tests__/fixtures/external-pack', 'tests/integration/fixtures/bank-pack');
+    const compiled = compilePacks(sources);
+    const model = officialModel(sources);
+    const names = compiled.schema.objectTypes.map(({ name }) => name);
+    const typeOf = (name: string): FgaType => model.find(({ type }) => type === snake(name))!;
+    const heldBy = (name: string, relation: string) => typeOf(name).metadata?.relations?.[relation]?.directly_related_user_types?.[0]?.type;
+    /** What users can have on each type, and what of that can be granted. */
+    const permissions = Object.fromEntries(names.map((name) => [
+      name, Object.keys(typeOf(name).relations ?? {}).filter((relation) => [undefined, 'user'].includes(heldBy(name, relation))),
+    ]));
+    const granted = Object.fromEntries(names.map((name) => [name, permissions[name]!.filter((relation) => heldBy(name, relation) === 'user')]));
+    return { compiled, model, names, permissions, granted };
+  }
+
+  it('know the same types and relations of every pack', () => {
+    const { compiled, model, names, permissions } = everyPack();
+    expect(Object.keys(compiled.relations).sort()).toEqual(Object.keys(BEHIND).sort());
+    expect(model.map(({ type }) => type).sort()).toEqual(['user', ...names.map(snake)].sort());
+    const ours = parseAccessRules(compiled.permissionRules).permissions;
+    for (const name of names) expect([...ours.get(snake(name))!.keys()].sort(), name).toEqual([...permissions[name]!].sort());
+  });
+
+  /** Each object has one way in, so that a way that is lost cannot hide behind another. */
+  it('agree on every pack when one way alone gives access', { timeout: 120_000 }, async () => {
+    const { compiled, model, names, permissions, granted } = everyPack();
+    const ids: Record<string, string[]> = {};
+    const { yes } = await compare({
+      ...asCase(compiled), model, permissions,
+      facts: async (facts) => {
+        const tuples: Tuple[] = [];
+        // An object on which ann was granted one relation, for each; and none.
+        for (const name of names) {
+          ids[name] = ['nothing', ...granted[name]!];
+          await facts.object(name, 'nothing');
+          for (const relation of granted[name]!) {
+            await facts.object(name, relation);
+            await facts.grant(name, relation, relation, 'ann');
+            tuples.push({ user: 'user:ann', relation, object: `${snake(name)}:${relation}` });
+          }
+        }
+        // And one that leads to each of those, on which nobody was granted anything.
+        for (const [key, behind] of Object.entries(BEHIND)) {
+          const relation = key.split('.')[1]!;
+          for (const target of [...ids[behind.to]!]) {
+            const id = `by_${relation}_to_${target}`;
+            await facts.object(behind.on, id, 'field' in behind ? { [behind.field]: target } : {});
+            if ('link' in behind) await facts.link(behind.link, ...(behind.objectIs === 'from' ? [id, target] as const : [target, id] as const));
+            tuples.push({ user: `${snake(behind.to)}:${target}`, relation, object: `${snake(behind.on)}:${id}` });
+            ids[behind.on]!.push(id);
+          }
+        }
+        for (const list of Object.values(ids)) list.sort();
+        return tuples;
+      },
+    }, ids);
+    // By hand: what each relation between objects gives, and every grant gives itself.
+    expect([...yes].filter((answer) => answer.includes(' by_')).sort()).toEqual([
+      'patient.viewer ann by_admitted_to_to_assigned', 'patient.editor ann by_admitted_to_to_assigned',
+      'bed.viewer ann by_bed_in_ward_to_assigned', 'bed.editor ann by_bed_in_ward_to_assigned', 'bed.can_clean ann by_bed_in_ward_to_assigned', 'bed.can_clean ann by_bed_in_ward_to_porter',
+      'purchase_order.viewer ann by_ordered_from_to_viewer', 'shipment.viewer ann by_ships_to_to_assigned',
+      'inventory_record.viewer ann by_at_facility_to_assigned', 'inventory_record.editor ann by_at_facility_to_assigned', 'inventory_record.can_adjust ann by_at_facility_to_assigned',
+    ].sort());
+    for (const name of names) for (const relation of granted[name]!) expect(yes.has(`${snake(name)}.${relation} ann ${relation}`), `${name}.${relation}`).toBe(true);
+  });
+
+  it.each([1, 2, 3])('agree on the rules of every pack, with random facts, seed %i', { timeout: 120_000 }, async (seed) => {
+    const random = randomFrom(seed);
+    const { compiled, model, names, permissions, granted } = everyPack();
+    const { yes, total } = await compare({
+      ...asCase(compiled), model, permissions,
+      facts: async (facts) => {
+        const tuples: Tuple[] = [];
+        for (const name of names) {
+          for (const id of IDS) {
+            const object = `${snake(name)}:${id}`;
+            const fields: Record<string, string> = {};
+            for (const [key, behind] of Object.entries(BEHIND)) {
+              if (behind.on !== name || random() < 0.2) continue;
+              const target = IDS[Math.floor(random() * IDS.length)]!;
+              if ('field' in behind) fields[behind.field] = target;
+              else await facts.link(behind.link, ...(behind.objectIs === 'from' ? [id, target] as const : [target, id] as const));
+              tuples.push({ user: `${snake(behind.to)}:${target}`, relation: key.split('.')[1]!, object });
+            }
+            await facts.object(name, id, fields);
+            for (const relation of granted[name]!) {
+              for (const user of USERS) {
+                if (random() >= 0.2) continue;
+                await facts.grant(name, id, relation, user);
+                tuples.push({ user: `user:${user}`, relation, object });
+              }
+            }
+          }
+        }
+        return tuples;
+      },
+    }, Object.fromEntries(names.map((name) => [name, IDS])));
+    expect(yes.size / total).toBeGreaterThan(0.2);
+    expect(yes.size / total).toBeLessThan(0.8);
   });
 });

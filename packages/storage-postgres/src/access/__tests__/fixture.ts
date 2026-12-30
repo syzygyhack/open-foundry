@@ -2,8 +2,13 @@
  * Tables and facts for the permission tests, and a client for a real OpenFGA.
  * The tables come from our own schema code.
  */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseOdl } from '@openfoundry/odl';
 import type { ParsedSchema } from '@openfoundry/odl';
+import { compilePacks } from '@openfoundry/packs';
+import type { CompiledPacks } from '@openfoundry/packs';
 import pg from 'pg';
 import { generateLinkTableDDL } from '../../schema/ddl-links.js';
 import { generateObjectTableDDL } from '../../schema/ddl-objects.js';
@@ -17,6 +22,19 @@ export function readSchema(source: string): ParsedSchema {
 }
 
 let schemas = 0;
+
+/** A pack of nothing but these types and permission rules, as the gateway would load it. */
+export function compilePack(odl: string, rules: string): CompiledPacks {
+  const dir = mkdtempSync(join(tmpdir(), 'of-access-'));
+  try {
+    writeFileSync(join(dir, 'pack.yaml'), 'format: 1\nname: random\nversion: 0.1.0\nnamespace: test.random\ndataSubjects: {}\nschema:\n  - types.odl\npermissions:\n  - rules.fga\n');
+    writeFileSync(join(dir, 'types.odl'), odl);
+    writeFileSync(join(dir, 'rules.fga'), rules);
+    return compilePacks([{ name: 'random', dir }]);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
 
 /** One schema of tables, dropped by `close`. */
 export class Facts {
