@@ -451,7 +451,8 @@ effects → audit). These bite a production single-trust pilot specifically.
   `patient.viewer = viewer from admitted_to` derives from ward admission, so nobody has
   it on a freshly seeded or synced patient, and `AdmitPatient` fails with
   `CONSENT_DENIED`. Record the decision first, with `POST /api/v1/consent` or GraphQL
-  `recordConsent` (role-gated and audited; the decision is `"GRANT"` or `"DENY"`).
+  `recordConsent` (role-gated and audited; the decision is `GRANT` or `DENY`, and has to be
+  given).
   `RegisterPatient` records the
   answer that it is given: `consent: true` or `consent: false`. If it is left out, the
   patient is undecided, and the answer has to be recorded before the admission.

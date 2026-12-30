@@ -44,7 +44,7 @@ describeWithDocker('Consent record API', () => {
   it('rejects an unknown purpose with 400', async () => {
     const res = await restRaw('/consent', {
       method: 'POST',
-      body: JSON.stringify({ subject: patientId, purpose: 'MARKETING' }),
+      body: JSON.stringify({ subject: patientId, purpose: 'MARKETING', decision: 'GRANT' }),
     });
     expect(res.status).toBe(400);
   });

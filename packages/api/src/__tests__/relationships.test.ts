@@ -134,7 +134,7 @@ describe('relationship grant/revoke routes', () => {
     const deps = { ...d.deps, schema, grantAllowlist: ALLOW, consentService: { recordConsent: async () => {} }, dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]), consentPurposes: ['DIRECT_CARE'] } as unknown as ApiDependencies;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { Mutation } = generateResolvers(schema as never, deps).resolvers as any;
-    for (const [name, input] of [['grantRelationship', body], ['recordConsent', { subject: 'p-1' }]] as const) {
+    for (const [name, input] of [['grantRelationship', body], ['recordConsent', { subject: 'p-1', decision: 'GRANT' }]] as const) {
       const err = await Mutation[name](null, { input }, ctxFor(['nobody', 'admin'])).then(() => null, (e: Error) => e);
       expect(err, name).toBeInstanceOf(Error);
       expect(err!.message, name).toBe('An internal error occurred');

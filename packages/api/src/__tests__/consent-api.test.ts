@@ -28,7 +28,7 @@ describe('applyConsentRecord', () => {
   beforeEach(() => { d = mockDeps(); });
 
   it('records a GRANT for a recorder role and audits it', async () => {
-    const r = await applyConsentRecord(d.deps, { subject: 'p-1' }, ADMIN, 'default', 't1');
+    const r = await applyConsentRecord(d.deps, { subject: 'p-1', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(true);
     expect(r.data).toMatchObject({ subject: 'p-1', purpose: 'DIRECT_CARE', decision: 'GRANT', recorded: true });
     expect(d.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default');
@@ -46,7 +46,7 @@ describe('applyConsentRecord', () => {
   });
 
   it('denies a non-recorder role (403) and audits the denial', async () => {
-    const r = await applyConsentRecord(d.deps, { subject: 'p-1' }, CLERK, 'default', 't1');
+    const r = await applyConsentRecord(d.deps, { subject: 'p-1', decision: 'GRANT' }, CLERK, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.category).toBe('authorization');
     expect(d.recordConsent).not.toHaveBeenCalled();
@@ -56,7 +56,7 @@ describe('applyConsentRecord', () => {
   });
 
   it('defaults to admin-only: a clinical role (nurse_in_charge) is denied without config', async () => {
-    const r = await applyConsentRecord(d.deps, { subject: 'p-1' }, NURSE, 'default', 't1');
+    const r = await applyConsentRecord(d.deps, { subject: 'p-1', decision: 'GRANT' }, NURSE, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.category).toBe('authorization');
     expect(d.recordConsent).not.toHaveBeenCalled();
@@ -64,13 +64,13 @@ describe('applyConsentRecord', () => {
 
   it('honours configured consentRecorderRoles (deps.consentRecorderRoles)', async () => {
     const nd = mockDeps(true, ['admin', 'nurse_in_charge', 'clinician']);
-    const r = await applyConsentRecord(nd.deps, { subject: 'p-1' }, NURSE, 'default', 't1');
+    const r = await applyConsentRecord(nd.deps, { subject: 'p-1', decision: 'GRANT' }, NURSE, 'default', 't1');
     expect(r.ok).toBe(true);
     expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default');
   });
 
   it('audits consent as a pack-agnostic "consent" object, not "patient"', async () => {
-    await applyConsentRecord(d.deps, { subject: 'cust-1' }, ADMIN, 'default', 't1');
+    await applyConsentRecord(d.deps, { subject: 'cust-1', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
       operation: expect.objectContaining({ objectType: 'consent', objectId: 'cust-1' }),
     }));
@@ -78,7 +78,7 @@ describe('applyConsentRecord', () => {
 
   it('a store failure is CONSENT_WRITE_FAILED with a generic message; the audit keeps the cause', async () => {
     d.recordConsent.mockRejectedValueOnce(new Error('connect ECONNREFUSED 10.0.0.7:5432'));
-    const r = await applyConsentRecord(d.deps, { subject: 'p-1' }, ADMIN, 'default', 't1');
+    const r = await applyConsentRecord(d.deps, { subject: 'p-1', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r).toMatchObject({ ok: false, code: 'CONSENT_WRITE_FAILED', category: 'system', message: 'Consent write failed' });
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
       detail: expect.objectContaining({ result: 'error', denialReason: 'connect ECONNREFUSED 10.0.0.7:5432' }),
@@ -86,27 +86,26 @@ describe('applyConsentRecord', () => {
   });
 
   it('rejects a missing subject', async () => {
-    const r = await applyConsentRecord(d.deps, {}, ADMIN, 'default', 't1');
-    expect(r.ok).toBe(false);
-    expect(r.code).toBe('VALIDATION_ERROR');
+    const r = await applyConsentRecord(d.deps, { decision: 'GRANT' }, ADMIN, 'default', 't1');
+    expect(r).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', message: 'Missing required field: subject' });
   });
 
   it('rejects an unknown purpose', async () => {
-    const r = await applyConsentRecord(d.deps, { subject: 'p-1', purpose: 'MARKETING' }, ADMIN, 'default', 't1');
+    const r = await applyConsentRecord(d.deps, { subject: 'p-1', purpose: 'MARKETING', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.code).toBe('INVALID_PURPOSE');
   });
 
   it('accepts a purpose that a pack names', async () => {
     const nd = mockDeps(true, undefined, BANK);
-    const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'KYC' }, ADMIN, 'default', 't1');
+    const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'KYC', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(true);
     expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'cust-1' }, 'KYC', 'GRANT', undefined, 'default');
   });
 
   it('rejects an NHS purpose that no pack names', async () => {
     const nd = mockDeps(true, undefined, BANK);
-    const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'DIRECT_CARE' }, ADMIN, 'default', 't1');
+    const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'DIRECT_CARE', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.code).toBe('INVALID_PURPOSE');
     expect(r.message).toContain('KYC');
@@ -114,14 +113,14 @@ describe('applyConsentRecord', () => {
 
   it('takes the only type of person, and that type\'s purpose, if none is given', async () => {
     const nd = mockDeps(true, undefined, BANK);
-    expect((await applyConsentRecord(nd.deps, { subject: 'c-1' }, ADMIN, 'default', 't1')).data).toMatchObject({ purpose: 'KYC' });
+    expect((await applyConsentRecord(nd.deps, { subject: 'c-1', decision: 'GRANT' }, ADMIN, 'default', 't1')).data).toMatchObject({ purpose: 'KYC' });
     expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'c-1' }, 'KYC', 'GRANT', undefined, 'default');
   });
 
   it('asks for the type if there are several', async () => {
     const both = { dataSubjects: new Map([...NHS.dataSubjects, ...BANK.dataSubjects]), consentPurposes: [...NHS.consentPurposes, ...BANK.consentPurposes] };
     const nd = mockDeps(true, undefined, both);
-    const record = (body: object) => applyConsentRecord(nd.deps, { subject: 'x-1', ...body }, ADMIN, 'default', 't1');
+    const record = (body: object) => applyConsentRecord(nd.deps, { subject: 'x-1', decision: 'GRANT', ...body }, ADMIN, 'default', 't1');
     expect(await record({})).toMatchObject({ code: 'INVALID_SUBJECT_TYPE', message: 'Missing required field: subjectType. Valid: Patient, Customer.' });
     for (const subjectType of ['Ward', 'constructor', 7]) expect(await record({ subjectType })).toMatchObject({ ok: false, code: 'INVALID_SUBJECT_TYPE' });
     expect(nd.recordConsent).not.toHaveBeenCalled();
@@ -132,8 +131,16 @@ describe('applyConsentRecord', () => {
 
   it('records nothing if no pack names anybody', async () => {
     const nd = mockDeps(true, undefined, { dataSubjects: new Map(), consentPurposes: [] });
-    expect(await applyConsentRecord(nd.deps, { subject: 'p-1' }, ADMIN, 'default', 't1')).toMatchObject({ ok: false, code: 'NO_CONSENT_SUBJECTS' });
+    expect(await applyConsentRecord(nd.deps, { subject: 'p-1', decision: 'GRANT' }, ADMIN, 'default', 't1')).toMatchObject({ ok: false, code: 'NO_CONSENT_SUBJECTS' });
     expect(nd.recordConsent).not.toHaveBeenCalled();
+  });
+
+  it('takes nothing for a decision that was not stated', async () => {
+    for (const decision of [undefined, null, '', ' ', true, ['GRANT']]) {
+      const r = await applyConsentRecord(d.deps, { subject: 'p-1', decision }, ADMIN, 'default', 't1');
+      expect(r, String(decision)).toMatchObject({ ok: false, category: 'validation', message: 'Missing required field: decision. It is GRANT or DENY.' });
+    }
+    expect(d.recordConsent).not.toHaveBeenCalled();
   });
 
   it('rejects an invalid decision', async () => {
@@ -144,7 +151,7 @@ describe('applyConsentRecord', () => {
 
   it('fails when consent service is not configured', async () => {
     const nd = mockDeps(false);
-    const r = await applyConsentRecord(nd.deps, { subject: 'p-1' }, ADMIN, 'default', 't1');
+    const r = await applyConsentRecord(nd.deps, { subject: 'p-1', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.code).toBe('CONSENT_NOT_CONFIGURED');
   });
@@ -156,10 +163,10 @@ describe('generateConsentRoutes', () => {
     const routes = generateConsentRoutes(deps);
     const route = routes.find((r) => r.method === 'POST')!;
     const ctx = { user: { id: 'u1', roles: ['admin'] }, requestContext: { tenantId: 'default', traceId: 't1' } } as never;
-    const ok = await route.handler({ body: { subject: 'p-1' } } as never, ctx);
+    const ok = await route.handler({ body: { subject: 'p-1', decision: 'GRANT' } } as never, ctx);
     expect(ok.status).toBe(200);
     const denied = await route.handler(
-      { body: { subject: 'p-1' } } as never,
+      { body: { subject: 'p-1', decision: 'GRANT' } } as never,
       { user: { id: 'u2', roles: ['receptionist'] }, requestContext: { tenantId: 'default', traceId: 't1' } } as never,
     );
     expect(denied.status).toBe(403);

@@ -344,7 +344,7 @@ describeMaybe('security enforcement (production mode)', () => {
     // The clinician may admit this patient, who consents: only the other
     // objects can be the reason for a refusal.
     await grant('clinician', 'patient', createdPatientId);
-    await asAdmin(`${CONFIG.restBaseUrl}/consent`, { subject: createdPatientId });
+    await asAdmin(`${CONFIG.restBaseUrl}/consent`, { subject: createdPatientId, decision: 'GRANT' });
 
     const noWard = await admit();
     expect(noWard.success).toBe(false);

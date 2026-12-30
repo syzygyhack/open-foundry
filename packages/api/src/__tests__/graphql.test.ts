@@ -1229,7 +1229,7 @@ describe('GraphQL recordConsent resolver', () => {
     const { resolvers } = generateResolvers(parsed, deps);
     const ctx = createResolverContext(deps, { ...createMockUser(), roles: ['admin'] });
     const res = await (resolvers['Mutation']!['recordConsent'] as (...a: unknown[]) => Promise<Record<string, unknown>>)(
-      null, { input: { subject: 'p-1' } }, ctx,
+      null, { input: { subject: 'p-1', decision: 'GRANT' } }, ctx,
     );
     expect(res.recorded).toBe(true);
     expect(recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'tenant-1');
@@ -1240,7 +1240,7 @@ describe('GraphQL recordConsent resolver', () => {
     const { resolvers } = generateResolvers(parsed, deps);
     const ctx = createResolverContext(deps, { ...createMockUser(), roles: ['receptionist'] });
     await expect(
-      (resolvers['Mutation']!['recordConsent'] as (...a: unknown[]) => Promise<unknown>)(null, { input: { subject: 'p-1' } }, ctx),
+      (resolvers['Mutation']!['recordConsent'] as (...a: unknown[]) => Promise<unknown>)(null, { input: { subject: 'p-1', decision: 'GRANT' } }, ctx),
     ).rejects.toThrow(/Not permitted/);
     expect(recordConsent).not.toHaveBeenCalled();
   });

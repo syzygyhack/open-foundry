@@ -5904,6 +5904,7 @@ paths:
               type: object
               required:
                 - subject
+                - decision
               properties:
                 subject:
                   type: string
@@ -5919,14 +5920,13 @@ paths:
                   enum:
                     - GRANT
                     - DENY
-                  default: GRANT
                 evidence:
                   type: string
       responses:
         "200":
           description: Consent recorded
         "400":
-          description: Validation error (unknown purpose / invalid decision / missing subject)
+          description: Validation error (unknown purpose / missing or invalid decision / missing subject)
           content: *a1
         "401":
           $ref: "#/components/responses/Unauthorized"

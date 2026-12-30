@@ -72,7 +72,9 @@ export async function applyConsentRecord(
   const subject: ConsentSubject = { type, id };
   const purpose = (b.purpose ?? deps.dataSubjects.get(type)!.purpose).toString();
   if (!deps.consentPurposes.includes(purpose)) return refuse('INVALID_PURPOSE', `Unknown purpose '${purpose}'. Valid: ${deps.consentPurposes.join(', ')}.`);
-  const decision = (b.decision ?? 'GRANT').toString().toUpperCase();
+  // Left out, it was once taken for a GRANT.
+  const decision = typeof b.decision === 'string' ? b.decision.trim().toUpperCase() : '';
+  if (!decision) return refuse('VALIDATION_ERROR', 'Missing required field: decision. It is GRANT or DENY.');
   if (decision !== 'GRANT' && decision !== 'DENY') return refuse('INVALID_DECISION', `Decision must be GRANT or DENY (got '${decision}').`);
   const evidence = typeof b.evidence === 'string' ? b.evidence : undefined;
 

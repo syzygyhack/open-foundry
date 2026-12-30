@@ -18,6 +18,8 @@ are called out under **Breaking changes**.
   the chart set it, so they are not affected. If you run the image in another way, set it, and see *Security* below.
 - **In production `DOMAIN_PACKS` is required,** in the chart `domainPacks`. Without a name, every pack in the image was
   loaded. The `version` of a pack in the chart is gone; nothing read it.
+- **A consent request has to state its `decision`,** `GRANT` or `DENY`. In GraphQL it is the enum
+  `ConsentDecision`: a variable for it alone is a `ConsentDecision!`, and it is written without quotes in a query.
 - **`GET /admin/packs` needs a login with the role `admin`.** It answered anybody.
 - **An action is refused if a rule in it cannot be evaluated.** An effect whose
   `condition` failed to evaluate was skipped while the rest was applied, and a
@@ -307,6 +309,10 @@ are called out under **Breaking changes**.
 
 ### Security
 
+- **Consent is never recorded without a decision.** `POST /api/v1/consent` and `recordConsent` took a request without
+  `decision` for a `GRANT`, so that a client which meant to record a refusal and lost the field
+  recorded the opposite. The database cannot tell such records from others; if a client of yours
+  can leave it out, ask those people again.
 - **A gateway without `NODE_ENV` is no longer open to everybody.** If you ran the image by yourself, without the Compose
   stack or the chart, look in its log for `Open Foundry API gateway [DEVELOPMENT]`. If it is there, everybody who could reach
   it could read and change what was in it: check who could, and the audit records of `dev-user`.

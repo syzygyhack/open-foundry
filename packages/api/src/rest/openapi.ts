@@ -374,12 +374,12 @@ function governancePaths(): Record<string, unknown> {
             'application/json': {
               schema: {
                 type: 'object',
-                required: ['subject'],
+                required: ['subject', 'decision'],
                 properties: {
                   subject: { type: 'string', description: 'Consent subject id.' },
                   subjectType: { type: 'string', description: 'The object type of the subject. Required if the packs name more than one under "dataSubjects".' },
                   purpose: { type: 'string', description: 'One that the packs name; default is that of the type of the subject.' },
-                  decision: { type: 'string', enum: ['GRANT', 'DENY'], default: 'GRANT' },
+                  decision: { type: 'string', enum: ['GRANT', 'DENY'] },
                   evidence: { type: 'string' },
                 },
               },
@@ -388,7 +388,7 @@ function governancePaths(): Record<string, unknown> {
         },
         responses: {
           '200': { description: 'Consent recorded' },
-          '400': { description: 'Validation error (unknown purpose / invalid decision / missing subject)', content: errorContent },
+          '400': { description: 'Validation error (unknown purpose / missing or invalid decision / missing subject)', content: errorContent },
           '403': { description: 'Caller lacks a consent-recorder role', content: errorContent },
           '401': { $ref: '#/components/responses/Unauthorized' },
           '429': { $ref: '#/components/responses/RateLimited' },

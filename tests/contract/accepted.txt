@@ -10,6 +10,12 @@ setting of api: CONSENT_PURPOSES removed
 setting of api: CONSENT_SUBJECT_TYPES removed
 setting of api: CONSENT_EXEMPTION_PURPOSE removed
 chart.domainPacks[nhs-acute].version removed
+graphql: Field ConsentInput.decision changed type from String to ConsentDecision!.
+graphql: Field ConsentResult.decision changed type from String! to ConsentDecision!.
+openapi.paths./api/v1/consent.post.requestBody.content.application/json.schema.required: decision is now required
+openapi.paths./api/v1/consent.post.requestBody.content.application/json.schema.properties.decision.default removed
+packs of the last release: Field ConsentInput.decision changed type from String to ConsentDecision!.
+packs of the last release: Field ConsentResult.decision changed type from String! to ConsentDecision!.
 pack.nhs-acute.events.nhs.acute.patient.registered.triageCategory removed
 packs of the last release: Field ToolDescriptor.reversible was removed.
 # The packs of v0.4.5, moved over by `odl migrate` and settled by answers.mjs, and how they differ from ours. Other permissions, and objects that have to belong together:

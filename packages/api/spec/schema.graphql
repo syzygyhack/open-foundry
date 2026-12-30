@@ -313,18 +313,23 @@ type RelationshipResult {
 
 # ─── Consent record (v0.2.0 A2) ───
 
+enum ConsentDecision {
+  GRANT
+  DENY
+}
+
 input ConsentInput {
   subject: ID!
   subjectType: String
   purpose: String
-  decision: String
+  decision: ConsentDecision!
   evidence: String
 }
 
 type ConsentResult {
   subject: String!
   purpose: String!
-  decision: String!
+  decision: ConsentDecision!
   recorded: Boolean!
 }
 

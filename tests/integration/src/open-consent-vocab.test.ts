@@ -129,10 +129,10 @@ describeMaybe('a pack with its own data subjects', () => {
     const read = async () => ((await (await fetch(`${CONFIG.restBaseUrl}/clients/${id}`)).json()) as { data: { name: string | null; _consentRestricted: boolean } }).data;
 
     expect(await read()).toMatchObject({ name: null, _consentRestricted: true });
-    await postConsent({ subject: id, purpose: 'AML_MONITORING' });
+    await postConsent({ subject: id, purpose: 'AML_MONITORING', decision: 'GRANT' });
     expect(await read()).toMatchObject({ _consentRestricted: true });
     // Without a purpose it is that of the client.
-    expect((await postConsent({ subject: id })).json.data?.purpose).toBe('KYC');
+    expect((await postConsent({ subject: id, decision: 'GRANT' })).json.data?.purpose).toBe('KYC');
     expect(await read()).toMatchObject({ name: 'Ada', _consentRestricted: false });
   });
 });

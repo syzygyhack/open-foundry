@@ -19,7 +19,7 @@ const PLATFORM_TYPES = new Set([
   'PageInfo', 'Pagination', 'ErrorResponse', 'SortDirection', 'ChangeType', 'AffectedObject', 'ToolKind', 'ToolDescriptor',
   'ActionError', 'ActionReference', 'AggregateFunction', 'AggregateGroup', 'AggregateResult',
   'AuditRecord', 'BulkActionJob', 'BulkItemError', 'BulkJob', 'BulkJobStatus', 'BulkProgress', 'BulkSummary',
-  'ConsentRecord', 'ConsentResult', 'ObjectSet', 'RelationshipResult', 'SearchHit', 'SearchResult', 'User',
+  'ConsentDecision', 'ConsentRecord', 'ConsentResult', 'ObjectSet', 'RelationshipResult', 'SearchHit', 'SearchResult', 'User',
 ]);
 
 /** Further names of the platform, by where they are. */
