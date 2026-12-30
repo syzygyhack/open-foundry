@@ -1774,7 +1774,10 @@ effects:
         async deleteRelationship(user: string, relation: string, resource: string) { calls.push({ op: 'delete', user, relation, resource }); },
       };
       const linkTupleMap = new Map([
-        ['AdmittedTo', { relation: 'admitted_to', fromType: 'patient', toType: 'ward' }],
+        ['AdmittedTo', [
+          { relation: 'admitted_to', objectIs: 'from' as const, fromType: 'patient', toType: 'ward' },
+          { relation: 'holds', objectIs: 'to' as const, fromType: 'patient', toType: 'ward' },
+        ]],
       ]);
       const exec = executorWith({
         storage,
@@ -1808,8 +1811,10 @@ effects:
         relation: 'admitted_to',
         resource: `patient:${patient._id}`,
       });
-      // UnderCareOf is unmapped → no tuple for it.
-      expect(calls.every(c => c.relation === 'admitted_to')).toBe(true);
+      // The other way round for a relation of the object at the other end.
+      expect(calls).toContainEqual({ op: 'write', user: `patient:${patient._id}`, relation: 'holds', resource: `ward:${ward._id}` });
+      // No relation stands on UnderCareOf.
+      expect(calls).toHaveLength(2);
     });
 
     it('deletes the tuple when a mapped link is removed (discharge)', async () => {

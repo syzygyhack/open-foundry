@@ -238,6 +238,8 @@ function parseFieldDirective(d: DirectiveNode): FieldDirective | null {
         direction: (getEnumArg(d, 'direction') ?? 'OUTBOUND') as Direction,
         history: getBooleanArg(d, 'history'),
       };
+    case 'relation':
+      return { kind: 'relation', name: getStringArg(d, 'name') ?? '' };
     case 'computed':
       return {
         kind: 'computed',

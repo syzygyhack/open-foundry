@@ -13,7 +13,6 @@ type customer
 
 type account
   relations
-    define owner: [customer]
     define compliance_analyst: [user]
     define compliance_officer: [user]
     define bsa_officer: [user]
@@ -22,7 +21,6 @@ type account
 
 type transaction
   relations
-    define source_account: [account]
     define compliance_analyst: [user]
     define compliance_officer: [user]
     define bsa_officer: [user]

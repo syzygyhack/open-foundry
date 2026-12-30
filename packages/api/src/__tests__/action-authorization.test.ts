@@ -10,7 +10,7 @@ import type { CompiledPacks } from '@openfoundry/packs';
 import { AuthorizationService } from '@openfoundry/security';
 import type { OpenFgaClientInterface } from '@openfoundry/security';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { createSecurityLayer } from '../config.js';
+import { createSecurityLayer, linkTupleMapOf } from '../config.js';
 import { toOntologySchema } from '../storage-schema.js';
 
 const ROOT = resolve(import.meta.dirname, '../../../..');
@@ -148,5 +148,30 @@ describe('the shipped actions', () => {
   it('are all listed above', () => {
     expect(shipped.packs.map((p) => p.types.actionTypes)).toEqual([0, 6, 5, 4]);
     expect(shipped.access.size).toBe(15);
+  });
+});
+
+describe('the relations between objects of the shipped packs', () => {
+  it('are backed by these fields', () => {
+    expect(shipped.relations).toEqual({
+      'patient.admitted_to': { kind: 'link', link: 'AdmittedTo', objectIs: 'from' },
+      'bed.bed_in_ward': { kind: 'link', link: 'BedInWard', objectIs: 'from' },
+      'purchase_order.ordered_from': { kind: 'reference', field: 'supplier' },
+      'shipment.ships_to': { kind: 'reference', field: 'destination' },
+      'inventory_record.at_facility': { kind: 'reference', field: 'facility' },
+    });
+  });
+
+  it('are told to OpenFGA for links', () => {
+    expect(Object.fromEntries(linkTupleMapOf(shipped.schema, shipped.relations))).toEqual({
+      AdmittedTo: [{ relation: 'admitted_to', objectIs: 'from', fromType: 'patient', toType: 'ward' }],
+      BedInWard: [{ relation: 'bed_in_ward', objectIs: 'from', fromType: 'bed', toType: 'ward' }],
+    });
+  });
+
+  it('may be several for one type of link', () => {
+    const link = (objectIs: 'from' | 'to') => ({ kind: 'link', link: 'AdmittedTo', objectIs }) as const;
+    expect(linkTupleMapOf(shipped.schema, { 'patient.admitted_to': link('from'), 'bed.of': { kind: 'reference', field: 'x' }, 'ward.holds': link('to') }).get('AdmittedTo'))
+      .toEqual([expect.objectContaining({ relation: 'admitted_to', objectIs: 'from' }), expect.objectContaining({ relation: 'holds', objectIs: 'to' })]);
   });
 });

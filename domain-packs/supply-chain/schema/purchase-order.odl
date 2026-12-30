@@ -9,7 +9,7 @@ type PurchaseOrder @objectType {
   id: ID! @primary
   orderNumber: String! @unique @indexed @immutable
   status: OrderStatus!
-  supplier: Supplier!
+  supplier: Supplier! @relation(name: "ordered_from")
   product: Product!
   quantity: Int! @constraint(expr: "value > 0")
   unitCost: Float! @constraint(expr: "value > 0")

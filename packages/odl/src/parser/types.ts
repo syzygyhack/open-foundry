@@ -43,6 +43,12 @@ export interface ParamDirective {
   permission?: string;
 }
 
+export interface RelationDirective {
+  kind: 'relation';
+  /** A relation to another object, of the permission rules of the type. The field leads to that object. */
+  name: string;
+}
+
 export interface LinkDirective {
   kind: 'link';
   type: string;
@@ -83,6 +89,7 @@ export type FieldDirective =
   | SensitiveDirective
   | ParamDirective
   | LinkDirective
+  | RelationDirective
   | ComputedDirective
   | ConstraintDirective
   | DefaultDirective

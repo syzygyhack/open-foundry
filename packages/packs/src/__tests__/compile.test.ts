@@ -168,10 +168,12 @@ describe('compiling packs', () => {
     it('for who may see what belongs to its objects, unless it depends on it', () => {
       const alone: Files = {
         'pack.yaml': 'format: 1\nname: branches\nversion: 0.1.0\nnamespace: example.branches\nschema:\n  - schema/a.odl\npermissions:\n  - permissions/a.fga\n',
-        'schema/a.odl': 'type Shelf @objectType {\n  id: ID! @primary\n}\n',
+        'schema/a.odl': 'type Shelf @objectType {\n  id: ID! @primary\n  book: Book @relation(name: "holds")\n}\n',
         'permissions/a.fga': 'type user\n\ntype shelf\n  relations\n    define holds: [book]\n    define viewer: viewer from holds\n',
       };
-      expect(only({ library: LIBRARY, branches: alone })).toMatch(/^branches\/permissions\/a\.fga:5 "Book" belongs to the pack "library"/);
+      expect(problemsOf(() => load({ library: LIBRARY, branches: alone })).map((p) => `${p.file}:${p.line} ${p.message}`)).toEqual([
+        expect.stringMatching(/^branches\/schema\/a\.odl:3 "Book" belongs to the pack "library"/), expect.stringMatching(/^branches\/permissions\/a\.fga:5 "Book" belongs to the pack "library"/),
+      ]);
       const depends = alone['pack.yaml']!.replace('schema:', 'dependencies: { example.library: ">=1.0.0" }\nschema:');
       expect(load({ library: LIBRARY, branches: { ...alone, 'pack.yaml': depends } }).packs).toHaveLength(2);
     });
@@ -237,6 +239,7 @@ describe('compiling packs', () => {
 
     it('refuses an object relation as a permission', () => {
       const library = changed(changed(LIBRARY, 'permissions/library.fga', '    define can_lend: viewer\n', '    define can_lend: viewer\n    define owner: [member]\n'), odl, '"can_lend"', '"owner"');
+      library[odl] = library[odl]!.replace('OUTBOUND)', 'OUTBOUND) @relation(name: "owner")');
       expect(problemsOf(() => load({ library })).map((p) => p.message)).toEqual([expect.stringMatching(/"book" has no permission "owner"/)]);
     });
 
@@ -271,6 +274,42 @@ describe('compiling packs', () => {
       });
       expect(problemsOf(() => load({ library: LIBRARY, branches: branches('can_lend') }))).toEqual([]);
       expect(problemsOf(() => load({ library: LIBRARY, branches: branches('can_shut') })).map((p) => `${p.file}:${p.line}`)).toEqual(['branches/schema/branches.odl:2']);
+    });
+  });
+
+  describe('what stands behind a relation from object to object', () => {
+    const RULES = 'permissions/library.fga';
+    const field = 'borrower: Member @link(type: "BorrowedBy", direction: OUTBOUND)';
+    /** The library, where a book may be seen by its borrower's readers. `books` are further fields of a book, `members` of a member. */
+    const related = (borrower: string, books = '', members = '', rules = 'define borrowed_by: [member]') => {
+      const pack = changed(changed(LIBRARY, RULES, '    define viewer: [user]\n    define can_lend', `    ${rules}\n    define viewer: [user]\n    define can_lend`), odl, `  ${field}\n`, `  ${borrower}\n${books}`);
+      return { library: members ? changed(pack, odl, '  email: String\n', `  email: String\n${members}`) : pack };
+    };
+    const refused = (...given: Parameters<typeof related>) => problemsOf(() => load(related(...given))).map((p) => `${p.file}:${p.line} ${p.message}`);
+
+    it('is the field that says so: a link, from either end, or a reference', () => {
+      expect(load({ library: LIBRARY }).relations).toEqual({});
+      expect(load(related(`${field} @relation(name: "borrowed_by")`)).relations).toEqual({ 'book.borrowed_by': { kind: 'link', link: 'BorrowedBy', objectIs: 'from' } });
+      expect(load(related(field, '  owner: Member @relation(name: "borrowed_by")\n')).relations).toEqual({ 'book.borrowed_by': { kind: 'reference', field: 'owner' } });
+      const reader = changed(LIBRARY, RULES, 'type member\n  relations\n', 'type member\n  relations\n    define has: [book]\n');
+      expect(load({ library: changed(reader, odl, '  email: String\n', '  email: String\n  books: [Book!]! @link(type: "BorrowedBy", direction: INBOUND) @relation(name: "has")\n') }).relations)
+        .toEqual({ 'member.has': { kind: 'link', link: 'BorrowedBy', objectIs: 'to' } });
+    });
+
+    it.each<[string, Parameters<typeof related>, RegExp]>([
+      ['no field', [field], /^library\/permissions\/library\.fga:8 Nothing says which field of a Book stands behind "borrowed_by"\. Write @relation\(name: "borrowed_by"\) on the field that leads to its Member\.$/],
+      ['two fields', [`${field} @relation(name: "borrowed_by")`, '  owner: Member @relation(name: "borrowed_by")\n'], /^library\/schema\/library\.odl:10 "borrower" stands behind "borrowed_by" already\.$/],
+      ['a relation that the rules lack', [`${field} @relation(name: "borrowed_by")`, '  owner: Member @relation(name: "owned_by")\n'], /library\.odl:10 The rules of "book" have no relation "owned_by" to another object\. They have: borrowed_by\.$/],
+      ['a permission of users', [`${field} @relation(name: "borrowed_by")`, '  owner: Member @relation(name: "viewer")\n'], /library\.odl:10 The rules of "book" have no relation "viewer" to another object/],
+      ['a field that leads to another type', ['other: Book @relation(name: "borrowed_by")'], /library\.odl:9 "borrowed_by" leads to a Member, and "other" to a Book\.$/],
+      ['a field that is no object', [field, '  note: String @relation(name: "borrowed_by")\n'], /library\.odl:10 "note" leads to no object, so it cannot stand behind a relation\.$/],
+      ['links that are over', ['borrower: Member @link(type: "BorrowedBy", direction: OUTBOUND, history: true) @relation(name: "borrowed_by")'], /library\.odl:9 "borrower" also gives links that are over, which would still give access\. Use a field without "history"\.$/],
+    ])('refuses %s', (_name, given, message) => {
+      expect(refused(...given)).toEqual([expect.stringMatching(message)]);
+    });
+
+    it('is refused on the fields of links and actions', () => {
+      expect(problemsOf(() => load(inLibrary(odl, '  note: String\n', '  note: String @relation(name: "x")\n'))).map((p) => p.message)).toEqual([expect.stringMatching(/"@relation" is not known here/)]);
     });
   });
 

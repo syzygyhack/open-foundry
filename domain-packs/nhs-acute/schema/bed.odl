@@ -7,6 +7,6 @@ type Bed @objectType {
   number: String! @indexed
   type: BedType!
   status: BedStatus!
-  ward: Ward @link(type: "BedInWard", direction: OUTBOUND)
+  ward: Ward @link(type: "BedInWard", direction: OUTBOUND) @relation(name: "bed_in_ward")
   patient: Patient @link(type: "OccupiesBed", direction: INBOUND)
 }

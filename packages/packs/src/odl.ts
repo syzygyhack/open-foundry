@@ -73,6 +73,7 @@ const ON_FIELD: Directives = {
     direction: { takes: ['OUTBOUND', 'INBOUND'], required: true },
     history: { takes: 'true or false' },
   },
+  relation: { name: { takes: 'text', required: true } },
   computed: {
     fn: { takes: 'text', required: true },
     args: { takes: 'a group of keys', required: true },

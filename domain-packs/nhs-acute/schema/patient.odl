@@ -17,7 +17,7 @@ type Patient @objectType {
   status: PatientStatus!
   triageCategory: TriageCategory
   presentingComplaint: String
-  currentWard: Ward @link(type: "AdmittedTo", direction: OUTBOUND)
+  currentWard: Ward @link(type: "AdmittedTo", direction: OUTBOUND) @relation(name: "admitted_to")
   currentBed: Bed @link(type: "OccupiesBed", direction: OUTBOUND)
   admissions: [AdmittedTo!]! @link(type: "AdmittedTo", direction: OUTBOUND, history: true)
   consultant: Consultant @link(type: "UnderCareOf", direction: OUTBOUND)

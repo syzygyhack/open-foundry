@@ -20,7 +20,8 @@ export function checkField(field: FieldDefinitionNode, stored: boolean, report: 
   const type = typeOf(field.type);
   const directives = field.directives ?? [];
   const find = (wanted: string): ConstDirectiveNode | undefined => directives.find((d) => d.name.value === wanted);
-  const names = [...new Set(directives.map((d) => d.name.value))];
+  // A relation says something of what the field leads to, by a link or by an ID.
+  const names = [...new Set(directives.map((d) => d.name.value))].filter((n) => n !== 'relation');
 
   if (type.lists > 1) report(field, `The field "${name}" cannot be a list of lists.`);
 

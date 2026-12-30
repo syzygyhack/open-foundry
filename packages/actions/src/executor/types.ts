@@ -167,14 +167,25 @@ export interface RelationshipWriter {
 }
 
 /**
- * Maps an ontology link type to the ReBAC tuple it should mint. Keyed by link
- * type name. `relation` is the OpenFGA relation on the `fromType` object that
- * references the `toType` object; `fromType`/`toType` are FGA type names
- * (snake_case). The executor emits `(toType:toId, relation, fromType:fromId)`
- * on link create and deletes it on link delete. Only mapped link types are
- * synced, so unmapped links (no corresponding FGA relation) are skipped.
+ * What each link type says to OpenFGA: the relations that packs put on its fields. A
+ * link type that is not here says nothing.
  */
-export type LinkTupleMap = Map<string, { relation: string; fromType: string; toType: string }>;
+export type LinkTupleMap = ReadonlyMap<string, readonly {
+  relation: string;
+  /** The end at which the object with the relation is. */
+  objectIs: 'from' | 'to';
+  /** The types at both ends, as the permission rules name them. */
+  fromType: string;
+  toType: string;
+}[]>;
+
+/** The relationships that a link stands for, as `writeRelationship` takes them: user, relation, resource. */
+export function linkTuples(map: LinkTupleMap | undefined, link: { type: string; fromId: string; toId: string }): [string, string, string][] {
+  return (map?.get(link.type) ?? []).map(({ relation, objectIs, fromType, toType }) => {
+    const [from, to] = [`${fromType}:${link.fromId}`, `${toType}:${link.toId}`];
+    return objectIs === 'from' ? [to, relation, from] : [from, relation, to];
+  });
+}
 
 /** Dependencies injected into the ActionExecutor. */
 export interface ActionExecutorConfig {

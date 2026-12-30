@@ -322,6 +322,7 @@ type Diagnosis @objectType {
 | `@objectType(plural?)` | type | Marks a type as an ontology ObjectType. `plural` is the name of its lists where the rules of English give a wrong one, as in `@objectType(plural: "StaffMembers")` for `Staff`. The API does not use it yet |
 | `@linkType(from, to, cardinality)` | type | Marks a type as a LinkType |
 | `@link(type, direction, history?)` | field | References a link from an ObjectType field |
+| `@relation(name)` | field | Names the relation of the permission rules that this field stands behind. See Section 7.1.1 |
 | `@actionType(roles)` | type | Marks a type as an ActionType. `roles`: who may run it. See Section 7.1.4 |
 | `@function(runtime, entry)` | type | Marks a type as a Function |
 | `@primary` | field | Marks the primary identifier field |
@@ -1981,6 +1982,20 @@ type patient
 
 This model encodes: a user assigned to a ward can view and edit patients admitted to that ward. A user designated as a patient's clinician can discharge that patient. Permissions traverse the graph — when a patient moves wards, their visibility changes automatically.
 
+**Relations between objects.** `admitted_to: [ward]` leads from a patient to a ward. The schema says what stands behind it:
+
+```graphql
+type Patient @objectType {
+  id: ID! @primary
+  currentWard: Ward @link(type: "AdmittedTo", direction: OUTBOUND) @relation(name: "admitted_to")
+}
+```
+
+> **Partly built.** A relation whose field holds an ID gives no access yet.
+
+1. Each relation to another object MUST have exactly one field with `@relation`, on the type that has the relation. The field leads to the type that the rule names. A pack where one is missing, or stands behind nothing, is refused.
+2. The field is a link, from either end, or holds an ID. A list of links counts with every link in it. A field with `history: true` is refused, since links that are over would still give access.
+
 #### 7.1.2 Permission Levels
 
 > **Partly built.** There is no permission for a whole type, or for editing a single field.
@@ -3383,6 +3398,7 @@ Degraded mode requirements:
 | `@objectType` | type | `@objectType(plural: String)` |
 | `@linkType` | type | `@linkType(from: String!, to: String!, cardinality: Cardinality!)` |
 | `@link` | field | `@link(type: String!, direction: Direction!, history: Boolean)` |
+| `@relation` | field | `@relation(name: String!)` |
 | `@actionType` | type | `@actionType(roles: [String!])` |
 | `@function` | type | `@function(runtime: String!, entry: String!)` |
 | `@primary` | field | `@primary` |

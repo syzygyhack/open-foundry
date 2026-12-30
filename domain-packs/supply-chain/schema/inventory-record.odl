@@ -12,5 +12,5 @@ type InventoryRecord @objectType {
   stockLevel: StockLevel!
   lastCountDate: DateTime
   product: Product!
-  facility: Facility!
+  facility: Facility! @relation(name: "at_facility")
 }

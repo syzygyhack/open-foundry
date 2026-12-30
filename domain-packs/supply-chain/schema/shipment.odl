@@ -16,5 +16,5 @@ type Shipment @objectType {
   actualArrival: DateTime
   order: PurchaseOrder!
   origin: Facility!
-  destination: Facility!
+  destination: Facility! @relation(name: "ships_to")
 }

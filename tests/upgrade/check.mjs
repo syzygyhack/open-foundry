@@ -43,6 +43,11 @@ async function samePermissions() {
   // In any order: OpenFGA finds a type by its name.
   const rules = ({ type_definitions: types, ...rest }) => ({ ...rest, id: '', types: Object.fromEntries(types.map((type) => [type.type, type])) });
   assert.equal(model.type_definitions.length, saved.model.type_definitions.length);
+  // Two relations of the AML pack that no permission used are gone.
+  for (const [type, relation] of released ? [] : [['account', 'owner'], ['transaction', 'source_account']]) {
+    const { relations, metadata } = saved.model.type_definitions.find((t) => t.type === type);
+    assert.ok(delete relations[relation] && delete metadata.relations[relation]);
+  }
   assert.deepEqual(rules(model), rules(saved.model), 'the permission rules are the same');
 }
 

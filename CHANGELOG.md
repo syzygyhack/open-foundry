@@ -163,6 +163,15 @@ are called out under **Breaking changes**.
   - Write a list of objects as `[Ward!]`. If it is required, it must hold at least one.
   - Write permission rules for every object type, with at least `viewer`. The gateway
     used to make up rules for a type without any.
+- **Packs say which field stands behind a relation between objects.** A rule such as
+  `viewer from admitted_to` worked only if a link type had the same name, `AdmittedTo`, and
+  nothing warned if none had. Now write `@relation(name: "admitted_to")` on the field that leads
+  to the other object, a link or an ID. Names need not match. A relation without a field
+  is refused.
+  - In the supply chain pack, the fields that hold IDs stand behind the three relations. They
+    give no access yet, and new links of the types `OrderedFrom` and `ShipsTo` no longer
+    do. No shipped action makes such links. What earlier ones gave stays until it is revoked.
+  - The AML pack loses the relations `owner` and `source_account`, which no permission used.
 - **The shipped actions check roles first,** with `@actionType(roles: ...)`. The answer to
   a user without the role is `AUTHORIZATION_DENIED`, which was `PRECONDITION_FAILED`, and is
   in the audit. The roles are the same.

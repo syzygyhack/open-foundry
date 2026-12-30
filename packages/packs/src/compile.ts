@@ -15,6 +15,7 @@ import type { Tree } from '@openfoundry/cel-evaluator';
 import { AccessRuleError, accessTypeName, parseAccessRules, parseOdl, validateSchema } from '@openfoundry/odl';
 import type { AccessRules, ParsedSchema } from '@openfoundry/odl';
 import { accessOf } from './access.js';
+import { sentBy } from './disclosures.js';
 import type { PackSource } from './find.js';
 import { SCALARS, checkNames } from './names.js';
 import { readOdl } from './odl.js';
@@ -24,11 +25,11 @@ import type { RuleType } from './permissions.js';
 import { PackError } from './problems.js';
 import type { Problem } from './problems.js';
 import { readYaml } from './read.js';
-import { checkRule } from './rule-types.js';
-import { sentBy } from './disclosures.js';
-import { checkManifest, settingsOf } from './values.js';
 import type { Content, Kind } from './read.js';
-import type { ActionAccess, CompiledPack, CompiledPacks, FieldPermissions, PackYaml, SeedLink, SeedObject } from './types.js';
+import { relationsOf } from './relations.js';
+import { checkRule } from './rule-types.js';
+import type { ActionAccess, CompiledPack, CompiledPacks, FieldPermissions, PackYaml, RelationSource, SeedLink, SeedObject } from './types.js';
+import { checkManifest, settingsOf } from './values.js';
 
 interface SourceFile<T> {
   /** As problems name it: the pack, then the path in it. */
@@ -65,7 +66,7 @@ interface Owned extends Definition {
 export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
   const packs = stage((problems) => sources.map((source) => readPack(source, problems)));
 
-  const { owners, manifests, schema, access } = stage((problems) => {
+  const { owners, manifests, schema, access, relations } = stage((problems) => {
     checkIdentity(packs, problems);
     const defined = collectDefinitions(packs, problems);
     checkNames([...defined.values()], problems);
@@ -75,7 +76,7 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     const access = checkAccess(packs, defined, merged, problems);
     checkFieldPermissions(packs, defined, merged, problems);
     checkSeeds(packs, defined, merged, problems);
-    return { owners: defined, manifests: parsed, schema: merged, access };
+    return { owners: defined, manifests: parsed, schema: merged, ...access };
   });
 
   const rules = stage((problems) => {
@@ -98,6 +99,7 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     schema,
     manifests,
     access,
+    relations,
     rules,
     permissionRules: `${joinRules(packs).map((l) => l.text).join('\n')}\n`,
     fieldPermissions: fieldPermissionsOf(packs),
@@ -352,18 +354,30 @@ function readAccessRules(packs: readonly Pack[], types: ReadonlyMap<string, Owne
   }
 }
 
+interface Access {
+  access: Map<string, ActionAccess>;
+  relations: Record<string, RelationSource>;
+}
+
 /** Who may see and do what. */
-function checkAccess(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, schema: ParsedSchema, problems: Problem[]): Map<string, ActionAccess> {
+function checkAccess(packs: readonly Pack[], owners: ReadonlyMap<string, Owned>, schema: ParsedSchema, problems: Problem[]): Access {
   const types = new Map([...owners.values()].filter((o) => o.kind === 'object type').map((o) => [accessTypeName(o.name), o]));
   const rules = readAccessRules(packs, types, problems);
   // What has been reported would be reported again, as a parameter without a type or a permission.
-  if (!rules || problems.length > 0) return new Map();
+  if (!rules || problems.length > 0) return { access: new Map(), relations: {} };
   const { access, problems: found } = accessOf(schema, rules);
   for (const { action, param, message } of found) {
     const owner = owners.get(action)!;
     report(problems, owner.file, param === undefined ? owner.line : owner.fields.get(param), message);
   }
-  return access;
+  const { relations, problems: unclear } = relationsOf(schema, rules);
+  const joined = joinRules(packs);
+  for (const { type, field, relation, message } of unclear) {
+    const owner = owners.get(type)!;
+    const { file, line } = field === undefined ? joined[rules.lines.get(`${accessTypeName(type)}.${relation}`)! - 1]! : { file: owner.file, line: owner.fields.get(field) };
+    report(problems, file, line, message);
+  }
+  return { access, relations };
 }
 
 /** The fields that an object or link holds itself, by type. */

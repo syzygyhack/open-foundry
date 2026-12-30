@@ -315,6 +315,27 @@ are exactly what your files say: nothing is generated or added. Each object type
 rules in the pack that defines it, with at least `viewer`, which every read asks for. The
 type is written in lower case, as `purchase_order` for `PurchaseOrder`.
 
+A relation can lead to another object, so that whoever may see a ward may see its beds. Write
+on a field of the type what stands behind it:
+
+```
+type bed
+  relations
+    define in_ward: [ward]
+    define viewer: viewer from in_ward
+```
+
+```graphql
+type Bed @objectType {
+  id: ID! @primary
+  ward: Ward @link(type: "BedInWard", direction: OUTBOUND) @relation(name: "in_ward")
+}
+```
+
+Each such relation needs exactly one field, on that type, that leads to the type that the
+rule names. The field can be a link, or hold an ID (`supplier: Supplier!`). Names do not
+have to match. **Not built yet:** a field that holds an ID gives no access so far; a link does.
+
 ### Who May Run an Action
 
 ```graphql

@@ -20,7 +20,7 @@ const action = (name: string, param = 'a') => `type ${name} @actionType {\n  ${p
 describe('the names of a pack', () => {
   it('may be ordinary words, results among them', () => {
     const odl = ['Patient', 'LabResult', 'HTTPLog', 'Case', 'Event', 'Role', 'Icd10Code', 'Audit', 'Consent', 'Node', 'Pack', 'Search', 'Tenant'].map((n) => object(n)).join('')
-      + link('AdmittedTo') + link('Relationship') + link('HasGP') + link('HasGp').replace('from: "A"', 'from: "C"') + action('AdmitPatient') + action('RecordLab') + action('RecordLabResult')
+      + link('AdmittedTo') + link('Relationship') + link('HasGP') + link('HasGp') + action('AdmitPatient') + action('RecordLab') + action('RecordLabResult')
       + 'enum BedStatus { FREE }\nenum AntiMoneyLaunderingCustomerDueDiligenceReviewStatus { DONE }\n';
     expect(namesIn(odl)).toEqual([]);
   });
@@ -61,7 +61,6 @@ describe('the names of a pack', () => {
     ['a declared plural whose search is another type', object('Person').replace('@objectType', '@objectType(plural: "People")') + object('SearchPeople'), 5, /"SearchPeople" and "Person".*"searchPeople"/],
     ['a declared plural that is a query of the platform', object('Gadget').replace('@objectType', '@objectType(plural: "AvailableTools")'), 1, /availableTools/],
     ['a declared plural that is a path of the platform', object('Deed').replace('@objectType', '@objectType(plural: "Actions")'), 1, /REST path "\/actions"/],
-    ['two link types of one type that are one in the permission rules', link('HasGP') + link('HasGp'), 4, /"a\.has_gp"/],
     ['two unique fields with one index, of which the second would not be made', object('Visit', 'doctorCode: String @unique') + object('VisitDoctor', 'code: String @unique'), 5, /index "uq_visit_doctor_code"/],
     ['two unique fields whose index is one when PostgreSQL has cut its name', `type ${'Visit'.repeat(8)} @objectType {\n  id: ID! @primary\n  ${'code'.repeat(6)}A: String @unique\n  ${'code'.repeat(6)}B: String @unique\n}\n`, 1, /too long|index/],
     ['a unique field whose index has the name of a primary key', object('UqVisit') + object('Visit', 'pkey: String @unique'), 5, /index "uq_visit_pkey"/],

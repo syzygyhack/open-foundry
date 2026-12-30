@@ -33,6 +33,13 @@ export interface Sent {
   restricted: string[];
 }
 
+/** What leads from an object to the one that it has a relation to. */
+export type RelationSource =
+  /** A link type. `objectIs`: the end at which the object with the relation is. */
+  | { kind: 'link'; link: string; objectIs: 'from' | 'to' }
+  /** A field that holds the ID of the other object. */
+  | { kind: 'reference'; field: string };
+
 /** What the caller of an action needs. All of it. */
 export interface ActionAccess {
   /** One of these, as the login gives them. */
@@ -92,6 +99,8 @@ export interface CompiledPacks {
   manifests: ReadonlyMap<string, ActionManifest>;
   /** Who may run each action, by its name. There is one for every action type. */
   access: ReadonlyMap<string, ActionAccess>;
+  /** What stands behind each relation from object to object, as `patient.admitted_to`. */
+  relations: Readonly<Record<string, RelationSource>>;
   /** Constraints, preconditions and conditions. All of them compile. */
   rules: Rule[];
   /** The permission rules of all packs, written out in one form. */

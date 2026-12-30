@@ -150,10 +150,9 @@ const claimed = {
   index: (name: string, by: string) => ({ ...claim('table', 'index', name.slice(0, MAX_NAME)), by }),
   primaryKey: (table: string) => ({ ...claim('table', 'index', `${table.slice(0, MAX_NAME - '_pkey'.length)}_pkey`), by: `the key of ${table}` }),
   access: (name: string) => claim('access', 'type of the permission rules', name),
-  relation: (name: string) => claim('relation', 'relation of the permission rules', name),
 };
 
-function claimsOf({ name, kind, indexed, from = '', plural = pluralOf(name) }: Definition): Claim[] {
+function claimsOf({ name, kind, indexed, plural = pluralOf(name) }: Definition): Claim[] {
   const one = lowerFirst(name);
   const many = `${one}s`;
   const table = column(name);
@@ -169,7 +168,7 @@ function claimsOf({ name, kind, indexed, from = '', plural = pluralOf(name) }: D
       ...indexed.map(({ field, unique }) => claimed.index(`${unique ? 'uq' : 'idx'}_${table}_${column(field)}`, `${name}.${field}`)),
     ];
     case 'link type': return [
-      claimed.type(name), claimed.relation(`${accessTypeName(from)}.${accessTypeName(name)}`), claimed.table(table), claimed.primaryKey(table),
+      claimed.type(name), claimed.table(table), claimed.primaryKey(table),
       ...['idx', 'uq'].flatMap((prefix) => ['from', 'to'].map((end) => claimed.index(`${prefix}_${table}_${end}`, `${end} of ${name}`))),
     ];
     case 'action type': return [claimed.type(`${name}Input`), claimed.type(`${name}Result`), claimed.mutation(one), claimed.path(`actions/${name}`)];

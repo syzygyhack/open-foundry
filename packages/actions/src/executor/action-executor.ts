@@ -50,7 +50,9 @@ import type {
   ActionError,
   AffectedObject,
   ActionExecutorConfig,
+  ChangeType,
 } from './types.js';
+import { linkTuples } from './types.js';
 import { createdName, rulesOfAction } from './rules.js';
 
 /** Exported for tests. */
@@ -1015,33 +1017,18 @@ export class ActionExecutor {
   }
 
   /**
-   * Mint or remove the OpenFGA relationship tuple for a created/deleted link,
-   * per the configured linkTupleMap. Tuple is `(toType:toId, relation,
-   * fromType:fromId)` — the `fromType` object holds the relation referencing
-   * the `toType` object (e.g. patient `admitted_to` ward). Best-effort:
-   * post-commit, so a tuple failure never fails the already-committed action.
+   * Tells OpenFGA of the relations that a link stands for, or that they are gone. It
+   * runs after the commit, so a failure does not fail the action.
    */
-  private async syncLinkTuple(
-    linkType: string,
-    changeType: 'created' | 'updated' | 'deleted',
-    fromId: string,
-    toId: string,
-  ): Promise<void> {
+  private async syncLinkTuple(type: string, changeType: ChangeType, fromId: string, toId: string): Promise<void> {
     const writer = this.config.relationshipWriter;
-    const mapping = this.config.linkTupleMap?.get(linkType);
-    if (!writer || !mapping || !fromId || !toId) return;
-    if (changeType !== 'created' && changeType !== 'deleted') return;
-
-    const user = `${mapping.toType}:${toId}`;
-    const resource = `${mapping.fromType}:${fromId}`;
-    try {
-      if (changeType === 'created') {
-        await writer.writeRelationship(user, mapping.relation, resource);
-      } else {
-        await writer.deleteRelationship(user, mapping.relation, resource);
+    if (!writer || !fromId || !toId || changeType === 'updated') return;
+    for (const tuple of linkTuples(this.config.linkTupleMap, { type, fromId, toId })) {
+      try {
+        await (changeType === 'created' ? writer.writeRelationship(...tuple) : writer.deleteRelationship(...tuple));
+      } catch (err) {
+        logger.warn({ err: loggable(err), linkType: type, relation: tuple[1] }, 'Failed to sync ReBAC tuple for link');
       }
-    } catch (err) {
-      logger.warn({ err: loggable(err), linkType, relation: mapping.relation }, 'Failed to sync ReBAC tuple for link');
     }
   }
 

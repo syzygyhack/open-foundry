@@ -9,7 +9,7 @@ export type {
   Precondition, SideEffect, Value,
 } from './manifest.js';
 
-export { ActionExecutor, createdName, namesOfAction, packRules } from './executor/index.js';
+export { ActionExecutor, createdName, linkTuples, namesOfAction, packRules } from './executor/index.js';
 
 export type {
   ActionActor,

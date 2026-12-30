@@ -463,13 +463,12 @@ effects → audit). These bite a production single-trust pilot specifically.
 
 - **Link-derived ReBAC tuples are now emitted by the pipeline.** On a `createLink`
   / `deleteLink` effect, the action executor writes/deletes the matching OpenFGA
-  tuple `(toType:toId, <relation>, fromType:fromId)`, where `<relation> =
-  snake_case(linkType)` — so `AdmittedTo` → `(ward:W, admitted_to, patient:P)` and
-  `BedInWard` → `(ward:W, bed_in_ward, bed:B)`. This makes `... from <link>` rules
-  (e.g. `patient.viewer = viewer from admitted_to`, `bed.can_clean = editor or
-  porter from bed_in_ward`) resolve without out-of-band provisioning. The sync set
-  is derived at boot from the permission rules (only link types whose
-  `snake(linkType)` relation exists are synced), and emission is post-commit +
+  tuple for each field that follows this type of link and has `@relation`:
+  `Patient.currentWard` follows `AdmittedTo` and names `admitted_to`, so admitting
+  P to W gives `(ward:W, admitted_to, patient:P)`. This makes `... from <relation>`
+  rules (e.g. `patient.viewer = viewer from admitted_to`, `bed.can_clean = editor or
+  porter from bed_in_ward`) resolve without out-of-band provisioning. A relation whose
+  field holds an ID, as in the supply chain pack, gives no access yet. Emission is post-commit +
   best-effort (a tuple failure never fails the committed action).
   - **Seeded links too:** boot-seed links bypass the action executor, so their
     tuples are backfilled at startup (after the model loads) using the same

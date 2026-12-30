@@ -8,10 +8,12 @@
 import type { PostgresStorageConfig } from '@openfoundry/storage-postgres';
 import type { OpenFgaClientInterface, OidcAuthenticator } from '@openfoundry/security';
 import { AuthenticationError, AuthorizationService } from '@openfoundry/security';
-import type { SecurityLayer } from '@openfoundry/actions';
+import type { LinkTupleMap, SecurityLayer } from '@openfoundry/actions';
+import type { ParsedSchema } from '@openfoundry/odl';
 import type { CompiledPacks } from '@openfoundry/packs';
 import type { Request } from 'express';
 import type { AuthenticatedUserInfo } from './graphql/types.js';
+import { toSnakeCase } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Postgres URL parsing
@@ -88,6 +90,22 @@ export async function writeAccessModel(
     if (final || attempt >= attempts) throw new Error(`The permission rules could not be written to OpenFGA: ${reason}`);
     await new Promise((resolve) => { setTimeout(resolve, waitMs); });
   }
+}
+
+/**
+ * What OpenFGA has to be told of each link: the relations whose field follows links of
+ * that type. Those of a field that holds an ID give no access until the gateway
+ * answers from the database.
+ */
+export function linkTupleMapOf(schema: ParsedSchema, relations: CompiledPacks['relations']): LinkTupleMap {
+  const map = new Map<string, { relation: string; objectIs: 'from' | 'to'; fromType: string; toType: string }[]>();
+  for (const [key, source] of Object.entries(relations)) {
+    if (source.kind !== 'link') continue;
+    const { from, to } = schema.linkTypes.find((t) => t.name === source.link)!;
+    const tuple = { relation: key.split('.')[1]!, objectIs: source.objectIs, fromType: toSnakeCase(from), toType: toSnakeCase(to) };
+    map.set(source.link, [...map.get(source.link) ?? [], tuple]);
+  }
+  return map;
 }
 
 // ---------------------------------------------------------------------------

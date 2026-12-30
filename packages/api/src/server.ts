@@ -41,7 +41,7 @@ import {
   InMemoryObjectSetStore,
   ObjectSetManager,
 } from '@openfoundry/engine';
-import { ActionExecutor, SideEffectExecutor } from '@openfoundry/actions';
+import { ActionExecutor, SideEffectExecutor, linkTuples } from '@openfoundry/actions';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import type { ActionEventPublisher, EventBus as SideEffectEventBus, HttpClient as SideEffectHttpClient, LinkTupleMap } from '@openfoundry/actions';
 import { AuthorizationService, OidcAuthenticator, AuditWriter, MemoryAuditStore, ConsentService, MemoryConsentStore } from '@openfoundry/security';
@@ -66,6 +66,7 @@ import {
   createFgaClient,
   createSecurityLayer,
   extractUser,
+  linkTupleMapOf,
   writeAccessModel,
   REQUIRED_PROD_VARS,
 } from './config.js';
@@ -180,7 +181,7 @@ async function main(): Promise<void> {
   // ([{"name":"nhs-acute","version":"0.2.0"}]). Handle both formats.
   const packNames = parseDomainPacksEnv(process.env['DOMAIN_PACKS']);
   const {
-    schema, packs, manifests: manifestRegistry, access, rules: allRules,
+    schema, packs, manifests: manifestRegistry, access, relations, rules: allRules,
     fieldPermissions, permissionRules, connectors: connectorManifests, seeds: seedManifests,
   } = loadPacks(packNames);
   logger.info(
@@ -410,49 +411,43 @@ async function main(): Promise<void> {
   let linkTupleMap: LinkTupleMap | undefined;
   if (!isDev && process.env['OPENFGA_URL'] && process.env['OPENFGA_STORE_ID']) {
     // Which links the action pipeline has to tell OpenFGA of.
-    linkTupleMap = buildLinkTupleMap(schema, fgaModelJson);
-    if (linkTupleMap.size > 0) {
-      logger.info(`Authorization: ${linkTupleMap.size} link type(s) sync ReBAC tuples (${[...linkTupleMap.keys()].join(', ')})`);
-    }
+    linkTupleMap = linkTupleMapOf(schema, relations);
+    logger.info(`Authorization: links that give access: ${[...linkTupleMap.keys()].join(', ') || 'none'}`);
   }
 
   const authorizationService = new AuthorizationService(fgaClient, fieldPermissions);
 
   // ── Backfill ReBAC tuples for seeded links ──
   // Seeded links bypass the action executor (which mints tuples at runtime), so
-  // mint their tuples here now that the model + authz layer are ready. Mirrors
-  // the executor's syncLinkTuple. Prod-only (linkTupleMap is built from the
-  // merged FGA model); idempotent; best-effort.
-  if (linkTupleMap && linkTupleMap.size > 0 && seededLinks.length > 0) {
-    let minted = 0;
-    for (const l of seededLinks) {
-      const m = linkTupleMap.get(l.type);
-      if (!m) continue;
+  // mint their tuples here now that the model + authz layer are ready. In production
+  // only, where there is a linkTupleMap; idempotent; best-effort.
+  let minted = 0;
+  for (const l of seededLinks) {
+    for (const tuple of linkTuples(linkTupleMap, l)) {
       try {
-        await authorizationService.writeRelationship(`${m.toType}:${l.toId}`, m.relation, `${m.fromType}:${l.fromId}`);
+        await authorizationService.writeRelationship(...tuple);
         minted++;
       } catch (err) {
         logger.warn({ err: err instanceof Error ? err.message : 'unknown', linkType: l.type }, 'Seed: failed to mint ReBAC tuple');
       }
     }
-    if (minted > 0) logger.info(`Seed: minted ${minted} ReBAC tuple(s) for seeded links`);
   }
+  if (minted > 0) logger.info(`Seed: minted ${minted} ReBAC tuple(s) for seeded links`);
   // Gateways up to 0.4.5 minted them for seeded links that were refused or removed too.
   for (const l of goneLinks) {
-    const m = linkTupleMap?.get(l.type);
-    if (!m) continue;
-    const tuple = [`${m.toType}:${l.toId}`, m.relation, `${m.fromType}:${l.fromId}`] as const;
-    try {
-      // Another gateway, or a later seed, may have made it meanwhile.
-      if (await findLink(storage, seedCtx, l) === 'there') continue;
-      await authorizationService.deleteRelationship(...tuple);
-      logger.warn(`Seed: removed the ReBAC tuple of a seeded link that does not exist (${l.type} ${l.fromId}→${l.toId})`);
-      // An action on another gateway may have made the link, and its tuple, just before
-      // that. One that makes it from now on writes the tuple after this.
-      if (await findLink(storage, seedCtx, l) === 'there') await authorizationService.writeRelationship(...tuple);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'unknown';
-      if (!message.includes('does not exist')) logger.warn({ err: message, linkType: l.type }, 'Seed: failed to remove ReBAC tuple');
+    for (const tuple of linkTuples(linkTupleMap, l)) {
+      try {
+        // Another gateway, or a later seed, may have made it meanwhile.
+        if (await findLink(storage, seedCtx, l) === 'there') continue;
+        await authorizationService.deleteRelationship(...tuple);
+        logger.warn(`Seed: removed the ReBAC tuple of a seeded link that does not exist (${l.type} ${l.fromId}→${l.toId})`);
+        // An action on another gateway may have made the link, and its tuple, just before
+        // that. One that makes it from now on writes the tuple after this.
+        if (await findLink(storage, seedCtx, l) === 'there') await authorizationService.writeRelationship(...tuple);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'unknown';
+        if (!message.includes('does not exist')) logger.warn({ err: message, linkType: l.type }, 'Seed: failed to remove ReBAC tuple');
+      }
     }
   }
 
@@ -1101,33 +1096,6 @@ async function main(): Promise<void> {
   logger.info(`  REST:     http://localhost:${PORT}/api/v1/`);
   logger.info(`  FHIR:     http://localhost:${PORT}/fhir/`);
   logger.info(`  Metrics:  http://localhost:${PORT}/metrics`);
-}
-
-/**
- * Build the link → ReBAC-tuple sync map. For each link type whose
- * `snake(linkType)` relation exists on its from-type in the permission rules
- * of the packs, map it so the action pipeline mints `(toType:toId, relation,
- * fromType:fromId)` tuples on link create/delete. Links without a matching
- * relation are skipped.
- */
-function buildLinkTupleMap(
-  schema: import('@openfoundry/odl').ParsedSchema,
-  model: FgaAuthorizationModel,
-): LinkTupleMap {
-  const relationsByType = new Map<string, Set<string>>();
-  for (const td of model.type_definitions) {
-    relationsByType.set(td.type, new Set(Object.keys(td.relations ?? {})));
-  }
-  const map: LinkTupleMap = new Map();
-  for (const lt of schema.linkTypes) {
-    const fromType = toSnakeCase(lt.from);
-    const toType = toSnakeCase(lt.to);
-    const relation = toSnakeCase(lt.name);
-    if (relationsByType.get(fromType)?.has(relation)) {
-      map.set(lt.name, { relation, fromType, toType });
-    }
-  }
-  return map;
 }
 
 /** OpenFGA relation body — one of direct, computed, tuple-to-userset, or union. */
