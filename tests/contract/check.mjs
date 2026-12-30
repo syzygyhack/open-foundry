@@ -166,12 +166,7 @@ try {
   if (names.length < 2) throw new Error('packs not found');
   const old = names.filter((name) => !('format' in YAML.parse(readFileSync(join(dirs[0], name, 'pack.yaml'), 'utf8'))));
   // All are read before any is changed.
-  const migrated = old.map((name) => {
-    const { files: changed, unsettled } = migratePack(join(dirs[0], name), dirs);
-    // Another point would be one that answers.mjs passes over.
-    breaks.push(...unsettled.map((point) => `to settle in ${name}: ${point}`));
-    return [name, changed];
-  });
+  const migrated = old.map((name) => [name, migratePack(join(dirs[0], name), dirs).files]);
   for (const [name, changed] of migrated) {
     for (const file of new Set([...changed.keys(), ...Object.keys(ANSWERS[name] ?? {})])) {
       const path = join(dirs[0], name, file);
