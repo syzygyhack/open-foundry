@@ -378,6 +378,7 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **The chart takes `emptyDir: {}` as a volume for packs,** as its documentation said. It refused it.
 - **Numbers in packs are kept as written.** `9007199254740993` became
   `9007199254740992`. A number that cannot be kept is refused.
 - **Rules see a `Date` as a day,** such as `2026-01-31`, and a `Duration` as `PT2H`. With

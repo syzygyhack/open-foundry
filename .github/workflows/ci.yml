@@ -312,6 +312,19 @@ jobs:
           helm lint --strict deploy/helm/openfoundry
           --set auth.oidc.clientId=ci
           --set authz.openfga.storeId=ci
+      - name: Render the chart with packs from each kind of volume
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'domainPacksExtra: { sources: [' \
+            '{ name: a, mountPath: /external-packs/a, configMap: small-pack },' \
+            '{ name: b, mountPath: /external-packs/b, persistentVolumeClaim: { claimName: pack } },' \
+            '{ name: c, mountPath: /external-packs/c, emptyDir: {} }] }' > packs.yaml
+          helm template ci deploy/helm/openfoundry -f packs.yaml \
+            --set auth.oidc.clientId=ci --set authz.openfga.storeId=ci > rendered.yaml
+          for volume in 'name: small-pack' 'claimName: pack' 'DOMAIN_PACKS_EXTRA_DIRS: "/external-packs/a:/external-packs/b:/external-packs/c"'; do
+            grep -qF "$volume" rendered.yaml || { echo "::error::Not rendered: $volume"; exit 1; }
+          done
+          grep -A1 -F 'name: pack-c' rendered.yaml | grep -qF 'emptyDir: {}' || { echo '::error::Not rendered: emptyDir'; exit 1; }
 
   image-scan:
     name: Trivy image scan (HIGH/CRITICAL)

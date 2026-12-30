@@ -113,7 +113,7 @@ spec:
           persistentVolumeClaim:
             claimName: {{ .persistentVolumeClaim.claimName }}
             readOnly: true
-          {{- else if .emptyDir }}
+          {{- else if hasKey . "emptyDir" }}
           emptyDir: {}
           {{- else }}
           {{- fail (printf "domainPacksExtra.sources[%s]: must specify configMap, persistentVolumeClaim, or emptyDir" .name) }}

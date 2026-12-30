@@ -62,7 +62,8 @@ authz:
     url: http://openfga:8080
     storeId: ""
 
-# -- Domain packs to load at startup
+# -- Domain packs to load at startup, those of domainPacksExtra too. An empty list loads
+# all that are found.
 domainPacks:
   - name: nhs-acute
     version: "0.2.0"
@@ -72,10 +73,10 @@ domainPacks:
 # The gateway looks for packs in each mountPath, and does not start if there are none.
 #
 # Supported volume types: configMap, persistentVolumeClaim, emptyDir
-# emptyDir requires a git-sync init container to populate it — see docs/external-domain-packs.md.
+# emptyDir needs an init container that fills it, which you add to the deployment yourself.
 # Each source MUST specify exactly one of: configMap, persistentVolumeClaim, or emptyDir.
 #
-# Example:
+# Example, with "- name: rce" added to domainPacks:
 #   domainPacksExtra:
 #     sources:
 #       - name: rce
