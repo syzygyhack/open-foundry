@@ -37,13 +37,13 @@ import type {
   SearchQuery,
   SearchResult,
 } from '@openfoundry/spi';
-import { SchemaGuardError, assertAggregate, assertFields, assertObjectType, assertLinkType, assertFilterFields } from '@openfoundry/spi';
+import { SchemaGuardError, assertAggregate, decimalFields, assertFields, assertObjectType, assertLinkType, assertFilterFields } from '@openfoundry/spi';
 
 // ─── Module imports ───
 import { createLogger } from '@openfoundry/observability';
 import { generateAuditDDL, generateConsentDDL, generateLineageDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
-import { moveOwnTables, typesUnderV04 } from './schema/own-tables.js';
+import { moveOwnTables, settleSavedSets, typesUnderV04 } from './schema/own-tables.js';
 import { columnTypes } from './column-value.js';
 import { columnOf, declarationOf, isOlder, noLongerAllowed, planChanges } from './schema/pack-changes.js';
 import type { Declared } from './schema/pack-changes.js';
@@ -256,7 +256,7 @@ export class PostgresStorageProvider implements StorageProvider {
       statement_timeout: 30_000,         // kill queries running longer than 30s
       types: columnTypes,
       // The only forms that the driver reads, whatever the database or the role is set to.
-      options: '-c datestyle=ISO -c intervalstyle=postgres',
+      options: '-c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=1',
     } satisfies PoolConfig);
     this._dataSchema = config.dataSchema ?? 'public';
     this._defaultIsolationLevel = config.defaultIsolationLevel ?? 'READ COMMITTED';
@@ -338,6 +338,7 @@ export class PostgresStorageProvider implements StorageProvider {
           old = outdated;
           await moveOwnTables(q);
           for (const stmt of [...generateAuditDDL(), ...generateConsentDDL(), ...generateLineageDDL(), ...statements]) await q.query(stmt);
+          if (!outdated) await settleSavedSets(q, schema);
           if (record) await this._record(q, schema, now);
         });
         break;
@@ -434,7 +435,7 @@ export class PostgresStorageProvider implements StorageProvider {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
     assertAggregate(this._guardSchema(), type, query);
-    return withRetry(() => pgAggregateObjects(this._pool, ctx, type, query, this._dataSchema));
+    return withRetry(() => pgAggregateObjects(this._pool, ctx, type, query, this._dataSchema, undefined, decimalFields(this._guardSchema(), 'object', type)));
   }
 
   async searchObjects(ctx: RequestContext, type: string, query: SearchQuery): Promise<SearchResult> {

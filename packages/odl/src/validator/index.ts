@@ -16,7 +16,7 @@ import type { ValidationResult, ValidationIssue } from './types.js';
 
 // Built-in GraphQL and ODL scalar types that don't need enum definitions.
 const BUILTIN_SCALARS = new Set([
-  'ID', 'String', 'Int', 'Float', 'Boolean',
+  'ID', 'String', 'Int', 'Float', 'Decimal', 'Boolean',
   // ODL spec scalars
   'Date', 'DateTime', 'Duration', 'GeoPoint', 'JSON', 'URI',
 ]);

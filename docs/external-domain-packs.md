@@ -485,11 +485,30 @@ the pack says, if no data gets lost by it. `odl diff old/schema new/schema` tell
 | Type or field removed | It is gone from the API. The data stays in the database, and is there again if you put it back |
 | Field made required; `@unique`; fewer links allowed; enum value removed; `String` to an enum | Made if all objects fit. Deleted ones need not |
 | New required field | Needs a `@default`, which the objects that are there get |
-| `Int` to `Float`; an enum, or a field that refers to an object, to `String` | Made |
+| `Int` to `Float` or `Decimal`; an enum, or a field that refers to an object, to `String` | Made |
+| `Float` to `Decimal` | Made if every number fits, with at most 9 digits after the point and below 2^53, in deleted objects and the history too. [Nothing is rounded](#money) |
 | Any other change of a type, or of the ends of a link | Only if there is no value, or no link. Otherwise add a new field or link type |
 
 If something does not fit, the gateway does not start and nothing is changed: correct the objects
 with the old pack, and start again. Removing personal data from the API does not erase it.
+
+### Money
+
+Use `Decimal` for amounts. A `Float` cannot hold most of them exactly: 0.1 + 0.2 is stored as
+0.30000000000000004. A client sends and gets a `Decimal` as text, `"10.50"`; seeds and defaults write it
+in quotes as well.
+
+If numbers of a `Float` do not fit into a `Decimal`, the gateway names their objects. Whether they may be rounded is for you to say.
+If so, stop the gateway and round them, here the field `amount` of the type `Transaction`:
+
+```sql
+BEGIN;
+UPDATE public.transaction         SET amount = round(amount::text::numeric, 9)::float8 WHERE amount::text::numeric <> round(amount::text::numeric, 9);
+UPDATE public.transaction_history SET amount = round(amount::text::numeric, 9)::float8 WHERE amount::text::numeric <> round(amount::text::numeric, 9);
+COMMIT;
+```
+
+From 2^53 (9,007,199,254,740,992) on a `Float` does not hold every whole number. Write what such an amount should be yourself.
 
 **Versions matter.** A gateway whose pack has a lower version than the last one, or the types of an earlier
 one without a higher version, counts as one that is out of date: it changes no table, and starts only if it can

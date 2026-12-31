@@ -56,7 +56,8 @@ async function samePermissions() {
 /**
  * What v0.4.5 showed, with what v0.5 shows otherwise on purpose: clinicians and nurses in
  * charge see the presenting complaint, and fields that follow links are not in the answers
- * of REST, where they were always null and called redacted. A `Date` is a day, not a time.
+ * of REST, where they were always null and called redacted. A `Date` is a day, not a time,
+ * and money is an exact text.
  */
 function expected() {
   const seen = read('seen');
@@ -74,7 +75,11 @@ function expected() {
     }
   }
   const DAYS = ['dateOfBirth', 'openDate', 'kycExpiryDate'];
-  return JSON.parse(JSON.stringify(seen), (key, value) => (DAYS.includes(key) && typeof value === 'string' ? value.replace(/T00:00:00\.000Z$/, '') : value));
+  const MONEY = ['amount', 'unitCost'];
+  return JSON.parse(JSON.stringify(seen), (key, value) => {
+    if (DAYS.includes(key) && typeof value === 'string') return value.replace(/T00:00:00\.000Z$/, '');
+    return MONEY.includes(key) && typeof value === 'number' ? String(value) : value;
+  });
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'of-upgrade-'));

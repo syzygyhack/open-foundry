@@ -3,12 +3,12 @@
  */
 
 /**
- * What is known about a value beforehand. Only whole numbers need it: JavaScript has
- * one kind of number, and CEL two that behave differently. Everything that is not
+ * What is known about a value beforehand. Whole numbers need it, since JavaScript has
+ * one kind of number, and CEL two that behave differently; and Decimals, which are text. Everything that is not
  * declared `Int` is a floating point number, as it is in the JSON of CEL itself.
  * Shapes may refer to each other in a circle, as object types do.
  */
-export type Shape = 'Int' | 'Any' | { list: Shape } | { fields: Readonly<Record<string, Shape>> };
+export type Shape = 'Int' | 'Decimal' | 'Any' | { list: Shape } | { fields: Readonly<Record<string, Shape>> };
 
 /** More levels than any object needs; without a limit a circle would never end. */
 const MAX_DEPTH = 100;
@@ -57,12 +57,13 @@ function write(value: unknown, shape: Shape, path: string, depth: number, budget
     case 'boolean':
       return String(value);
     case 'string':
-      return text(value, path, budget);
+      return shape === 'Decimal' ? decimal(value, path, budget) : text(value, path, budget);
     case 'bigint':
       if (shape !== 'Int') throw new FactsError(`${path} is not declared as a whole number`);
       if (BigInt.asIntN(64, value) !== value) throw new FactsError(`${path} is outside 64 bits`);
       return String(value);
     case 'number':
+      if (shape === 'Decimal') throw new FactsError(`${path} is a Decimal, and was not given as text`);
       return shape === 'Int' ? whole(value, path) : floating(value, path);
     case 'object':
       break;
@@ -106,4 +107,11 @@ function floating(value: number, path: string): string {
   if (!Number.isFinite(value)) throw new FactsError(`${path} is not a finite number`);
   const written = Object.is(value, -0) ? '-0' : String(value);
   return /[.e]/.test(written) ? written : `${written}.0`;
+}
+
+/** With this ending the Go side knows it from other numbers. */
+function decimal(value: string, path: string, budget: Budget): string {
+  if (!/^-?\d+(\.\d+)?$/.test(value)) throw new FactsError(`${path} is not a Decimal`);
+  spend(budget, value.length + 2);
+  return `${value}E0`;
 }

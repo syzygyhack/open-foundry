@@ -14,14 +14,14 @@ describe.skipIf(!PG_TEST_URL)('values in PostgreSQL', () => {
   const zone = process.env['TZ'];
   const properties = [
     { name: 'name', type: 'String' }, { name: 'born', type: 'Date' }, { name: 'seenAt', type: 'DateTime' },
-    { name: 'stay', type: 'Duration' }, { name: 'place', type: 'GeoPoint' }, { name: 'more', type: 'JSON' },
+    { name: 'stay', type: 'Duration' }, { name: 'place', type: 'GeoPoint' }, { name: 'more', type: 'JSON' }, { name: 'owes', type: 'Decimal' },
   ];
   const schema: OntologySchema = {
     version: 1, objectTypes: [{ name: 'VPerson', properties, indexes: [{ field: 'name', indexType: 'FULLTEXT' }] }],
     linkTypes: [{ name: 'VKnows', fromType: 'VPerson', toType: 'VPerson', cardinality: 'MANY_TO_MANY', properties: [{ name: 'id', type: 'ID' }, ...properties] }],
   };
   // In July, British clocks are an hour ahead of UTC: midnight there is the day before.
-  const values = { name: 'Ada', born: '1990-07-02', seenAt: '2026-07-01T09:30:00.000Z', stay: 'P1DT2H30M', place: { lat: 51.5, lon: -0.1 }, more: { at: '2026-07-01', list: [1, 'a'] } };
+  const values = { name: 'Ada', born: '1990-07-02', seenAt: '2026-07-01T09:30:00.000Z', stay: 'P1DT2H30M', place: { lat: 51.5, lon: -0.1 }, more: { at: '2026-07-01', list: [1, 'a'] }, owes: '1234567890123456789.01' };
   let provider: PostgresStorageProvider;
   let ada: OntologyObject;
 
@@ -67,8 +67,8 @@ describe.skipIf(!PG_TEST_URL)('values in PostgreSQL', () => {
   });
 
   it('come back when they are written as they were read', async () => {
-    const { name, born, seenAt, stay, place, more } = (await provider.getObject(ctx, 'VPerson', ada._id))!;
-    const copy = await provider.createObject(ctx, 'VPerson', { name, born, seenAt, stay, place, more });
+    const { name, born, seenAt, stay, place, more, owes } = (await provider.getObject(ctx, 'VPerson', ada._id))!;
+    const copy = await provider.createObject(ctx, 'VPerson', { name, born, seenAt, stay, place, more, owes });
     expect(copy).toMatchObject(values);
     await provider.deleteObject(ctx, 'VPerson', copy._id, 'hard');
   });

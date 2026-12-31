@@ -21,6 +21,7 @@ const SCALAR_MAP: Record<string, string> = {
   String: 'String',
   Int: 'Int',
   Float: 'Float',
+  Decimal: 'Decimal',
   Boolean: 'Boolean',
   Date: 'Date',
   DateTime: 'DateTime',
@@ -33,7 +34,7 @@ const SCALAR_MAP: Record<string, string> = {
 const BUILTIN_SCALARS = new Set(Object.keys(SCALAR_MAP));
 
 // ODL custom scalars that need explicit declaration in GraphQL
-const CUSTOM_SCALARS = ['Date', 'DateTime', 'Duration', 'GeoPoint', 'JSON', 'URI'];
+const CUSTOM_SCALARS = ['Date', 'DateTime', 'Decimal', 'Duration', 'GeoPoint', 'JSON', 'URI'];
 
 // ─── Filter operator types by scalar category ───
 
@@ -44,8 +45,8 @@ const NUMERIC_FILTER_OPS = ['eq', 'ne', 'in', 'gt', 'gte', 'lt', 'lte'];
 const BOOLEAN_FILTER_OPS = ['eq', 'ne'];
 const ID_FILTER_OPS = ['eq', 'ne', 'in'];
 
-const NUMERIC_TYPES = new Set(['Int', 'Float']);
-const ORDERABLE_TYPES = new Set(['ID', 'String', 'Int', 'Float', 'Date', 'DateTime', 'Duration', 'URI']);
+const NUMERIC_TYPES = new Set(['Int', 'Float', 'Decimal']);
+const ORDERABLE_TYPES = new Set(['ID', 'String', 'Int', 'Float', 'Decimal', 'Date', 'DateTime', 'Duration', 'URI']);
 
 function getFilterOps(typeName: string): string[] {
   if (typeName === 'ID') return ID_FILTER_OPS;

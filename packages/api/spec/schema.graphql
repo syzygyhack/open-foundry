@@ -1,5 +1,6 @@
 scalar Date
 scalar DateTime
+scalar Decimal
 scalar Duration
 scalar GeoPoint
 scalar JSON
@@ -368,6 +369,16 @@ input DateTimeFilter {
   lte: DateTime
 }
 
+input DecimalFilter {
+  eq: Decimal
+  ne: Decimal
+  in: [Decimal!]
+  gt: Decimal
+  gte: Decimal
+  lt: Decimal
+  lte: Decimal
+}
+
 input FloatFilter {
   eq: Float
   ne: Float
@@ -657,7 +668,7 @@ type Transaction {
   referenceId: String
   type: TransactionType
   status: TransactionStatus
-  amount: Float
+  amount: Decimal
   currency: String
   sourceAccount: String
   destinationAccount: String
@@ -684,7 +695,7 @@ input TransactionFilter {
   referenceId: StringFilter
   type: TransactionTypeFilter
   status: TransactionStatusFilter
-  amount: FloatFilter
+  amount: DecimalFilter
   currency: StringFilter
   sourceAccount: StringFilter
   destinationAccount: StringFilter
@@ -849,7 +860,7 @@ type SuspiciousActivityReport {
   status: SarStatus
   filingDate: DateTime
   narrative: String
-  amount: Float
+  amount: Decimal
   reportingEntity: String
   caseRef: String
   _redactedFields: [String!]
@@ -873,7 +884,7 @@ input SuspiciousActivityReportFilter {
   status: SarStatusFilter
   filingDate: DateTimeFilter
   narrative: StringFilter
-  amount: FloatFilter
+  amount: DecimalFilter
   reportingEntity: StringFilter
   caseRef: StringFilter
   AND: [SuspiciousActivityReportFilter!]
@@ -1436,7 +1447,7 @@ type PurchaseOrder {
   supplier: Supplier
   product: Product
   quantity: Int
-  unitCost: Float
+  unitCost: Decimal
   currency: String
   requestedDeliveryDate: DateTime
   notes: String
@@ -1462,7 +1473,7 @@ input PurchaseOrderFilter {
   supplier: IDFilter
   product: IDFilter
   quantity: IntFilter
-  unitCost: FloatFilter
+  unitCost: DecimalFilter
   currency: StringFilter
   requestedDeliveryDate: DateTimeFilter
   notes: StringFilter
@@ -1675,7 +1686,7 @@ type DischargedFromWard {
 type SuppliesProduct {
   id: ID!
   leadTimeDays: Int
-  unitCost: Float
+  unitCost: Decimal
   minOrderQuantity: Int
   preferredSupplier: Boolean
 }
@@ -1765,7 +1776,7 @@ input FileReportInput {
   investigationCase: ID!
   sarNumber: String!
   narrative: String!
-  amount: Float!
+  amount: Decimal!
   reportingEntity: String!
 }
 
@@ -1864,7 +1875,7 @@ input CreateOrderInput {
   product: ID!
   orderNumber: String!
   quantity: Int!
-  unitCost: Float!
+  unitCost: Decimal!
   currency: String!
   requestedDeliveryDate: DateTime!
   notes: String

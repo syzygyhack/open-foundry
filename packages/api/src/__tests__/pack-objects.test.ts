@@ -36,7 +36,7 @@ describe('the objects given to an action', () => {
   it('AML: a report closes its own case only', async () => {
     const newCase = (caseNumber: string) => create('Case', { caseNumber, status: 'UNDER_REVIEW', priority: 'HIGH', assignedAnalyst: 'a', openDate: '2026-01-01T00:00:00Z' });
     const [own, other] = [await newCase('1'), await newCase('2')];
-    const sar = await create('SuspiciousActivityReport', { sarNumber: '1', status: 'DRAFT', filingDate: '2026-01-01T00:00:00Z', narrative: 'n', amount: 1, reportingEntity: 'e', caseRef: own });
+    const sar = await create('SuspiciousActivityReport', { sarNumber: '1', status: 'DRAFT', filingDate: '2026-01-01T00:00:00Z', narrative: 'n', amount: '1', reportingEntity: 'e', caseRef: own });
     expect(await run('SubmitReport', { sar, investigationCase: other })).toBe('The report belongs to another case');
     expect([await statusOf('Case', other), await statusOf('SuspiciousActivityReport', sar)]).toEqual(['UNDER_REVIEW', 'DRAFT']);
     expect(await run('SubmitReport', { sar, investigationCase: own })).toBe('done');
@@ -72,7 +72,7 @@ describe('the objects given to an action', () => {
     const supplier = await create('Supplier', { name: 's', code: 's', tier: 'PREFERRED', country: 'GB' });
     const [here, there] = [await facility('here'), await facility('there')];
     const [bolts, nuts] = [await product('bolts'), await product('nuts')];
-    const newOrder = (orderNumber: string) => create('PurchaseOrder', { orderNumber, status: 'SHIPPED', supplier, product: bolts, quantity: 1, unitCost: 1, currency: 'GBP', requestedDeliveryDate: '2026-01-01T00:00:00Z' });
+    const newOrder = (orderNumber: string) => create('PurchaseOrder', { orderNumber, status: 'SHIPPED', supplier, product: bolts, quantity: 1, unitCost: '1', currency: 'GBP', requestedDeliveryDate: '2026-01-01T00:00:00Z' });
     const stock = (p: string, f: string) => create('InventoryRecord', { product: p, facility: f, quantity: 0, reservedQuantity: 0, stockLevel: 'LOW' });
     const [order, otherOrder] = [await newOrder('1'), await newOrder('2')];
     const shipment = await create('Shipment', { trackingNumber: '1', status: 'IN_TRANSIT', transportMode: 'ROAD', quantity: 1, departureDate: '2026-01-01T00:00:00Z', estimatedArrival: '2026-01-01T00:00:00Z', order, origin: there, destination: here });

@@ -13,7 +13,7 @@
 type SuppliesProduct @linkType(from: "Supplier", to: "Product", cardinality: MANY_TO_MANY) {
   id: ID! @primary
   leadTimeDays: Int!
-  unitCost: Float!
+  unitCost: Decimal!
   minOrderQuantity: Int
   preferredSupplier: Boolean
 }

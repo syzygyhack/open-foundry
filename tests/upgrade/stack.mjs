@@ -143,8 +143,9 @@ const eachTable = (columns) => {
 };
 /** The number of rows in every table. */
 export const rowCounts = () => Object.fromEntries(Object.entries(eachTable('count(*)')).map(([t, n]) => [t, Number(n)]));
-/** A digest of everything in every table. */
-export const contents = () => eachTable(`md5(coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), ''))`);
+/** A digest of everything in every table. Zeros at the end of a number do not count: 1.50 is 1.5. */
+const row = String.raw`regexp_replace(regexp_replace(t::text, '(\.\d*[1-9])0+(?=[,)])', '\1', 'g'), '\.0+(?=[,)])', '', 'g')`;
+export const contents = () => eachTable(`md5(coalesce(string_agg(${row}, E'\\n' ORDER BY ${row}), ''))`);
 
 /** The permissions OpenFGA holds, and the model it checks them with. */
 export async function permissions(store) {

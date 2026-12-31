@@ -9,7 +9,7 @@ type Transaction @objectType {
   referenceId: String! @unique @indexed @immutable
   type: TransactionType!
   status: TransactionStatus!
-  amount: Float! @constraint(expr: "value > 0")
+  amount: Decimal! @constraint(expr: "value > 0")
   currency: String!
   sourceAccount: String! @indexed
   destinationAccount: String @indexed

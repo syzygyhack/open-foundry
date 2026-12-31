@@ -1,7 +1,7 @@
 # pack.yaml
 format: 1
 name: supply-chain
-version: 0.1.0
+version: 0.2.0
 description: "Supply chain control tower domain pack — visibility, disruption management, and inventory optimization"
 namespace: supply.chain
 

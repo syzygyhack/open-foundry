@@ -10,10 +10,14 @@ export function columnValue(value: unknown): unknown {
   return JSON.stringify(value);
 }
 
-const DATE = 1082;
-/** A day stays a text. The driver makes midnight of it where the server is, which can be the day before in UTC. */
+const AS_TEXT = new Map<number, (text: string) => string>([
+  // A day. The driver makes midnight of it where the server is, which can be the day before in UTC.
+  [1082, (text) => text],
+  // An exact number, which the database gives with all the zeros that its column has room for.
+  [1700, (text) => (text.includes('.') ? text.replace(/\.?0+$/, '') : text)],
+]);
 export const columnTypes: CustomTypesConfig = {
-  getTypeParser: ((oid: number, format?: 'text' | 'binary') => (oid === DATE ? (text: string) => text : types.getTypeParser(oid, format as 'text'))) as CustomTypesConfig['getTypeParser'],
+  getTypeParser: ((oid: number, format?: 'text' | 'binary') => AS_TEXT.get(oid) ?? types.getTypeParser(oid, format as 'text')) as CustomTypesConfig['getTypeParser'],
 };
 
 /** Of the driver, which leaves out what is zero. */

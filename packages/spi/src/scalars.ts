@@ -40,3 +40,22 @@ export function isPlace(value: unknown): value is { lat: number; lon: number } {
 export function isUri(value: unknown): value is string {
   return typeof value === 'string' && URL.canParse(value);
 }
+
+/** An exact number, for money, as text: `10.50`. At most 29 digits, and 9 after the point. It never goes through a number of JavaScript. */
+export function isDecimal(value: unknown): value is string {
+  return typeof value === 'string' && /^-?(0|[1-9]\d{0,28})(\.\d{1,9})?$/.test(value);
+}
+
+/** A Decimal as a whole number of billionths, to compare it and to calculate with it. */
+export function billionths(decimal: string): bigint {
+  const [whole = '', part = ''] = decimal.replace('-', '').split('.');
+  const size = BigInt(whole + part.padEnd(9, '0'));
+  return decimal.startsWith('-') ? -size : size;
+}
+
+/** The shortest way to write it, in which storage gives every Decimal back: `10.5` for `10.50`. */
+export function decimalFrom(size: bigint): string {
+  const digits = String(size < 0n ? -size : size).padStart(10, '0');
+  const part = digits.slice(-9).replace(/0+$/, '');
+  return `${size < 0n ? '-' : ''}${digits.slice(0, -9)}${part && `.${part}`}`;
+}

@@ -3,7 +3,7 @@
 import type { FieldDirective, ParsedSchema, SchemaChange } from '@openfoundry/odl';
 
 /** Types with a column of their own kind. All others, enums and references among them, are texts. */
-const NOT_TEXT = new Set(['Int', 'Float', 'Boolean', 'DateTime', 'Date', 'Time', 'Duration', 'JSON']);
+const NOT_TEXT = new Set(['Int', 'Float', 'Decimal', 'Boolean', 'DateTime', 'Date', 'Time', 'Duration', 'JSON']);
 /** Any text can be one of these. All others that are stored as a text mean something of their own. */
 const ANY_TEXT = new Set(['String', 'ID', 'Markdown']);
 const MANY = { from: ['MANY_TO_MANY', 'ONE_TO_MANY'], to: ['MANY_TO_MANY', 'MANY_TO_ONE'] };
@@ -34,7 +34,8 @@ export function atStart(change: SchemaChange, { objectTypes, linkTypes, enums }:
       const [from, to] = [change.oldType, change.newType];
       if (from && to) {
         const column = (type: string): string => (NOT_TEXT.has(type) ? type : 'text');
-        if (column(from.name) !== column(to.name) && !(from.name === 'Int' && to.name === 'Float')) refused.push('any object has a value');
+        if (from.name === 'Float' && to.name === 'Decimal') refused.push('an object has a number with more than 9 digits after the point, or one from 2^53 on');
+        else if (column(from.name) !== column(to.name) && !(from.name === 'Int' && ['Float', 'Decimal'].includes(to.name))) refused.push('any object has a value');
         else if (from.name !== to.name && isEnum(to.name)) refused.push(`an object has a value that ${to.name} does not have`);
         else if (from.name !== to.name && !NOT_TEXT.has(to.name) && !ANY_TEXT.has(to.name)) refused.push('any object has a value');
         if (!from.nonNull && to.nonNull) refused.push('an object has no value');

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { atStart } from '../at-start.js';
 
 const base = {
-  fields: ['a: String', 'n: Int', 'k: Kind', 'r: String!'], kinds: 'A B', link: 'from: "Item", to: "Box", cardinality: MANY_TO_MANY',
+  fields: ['a: String', 'n: Int', 'f: Float', 'k: Kind', 'r: String!'], kinds: 'A B', link: 'from: "Item", to: "Box", cardinality: MANY_TO_MANY',
 };
 const pack = ({ fields, kinds, link }: typeof base): string => `
 type Item @objectType { id: ID! @primary ${fields.map((f) => `\n  ${f}`).join('')}
@@ -33,6 +33,8 @@ describe('what odl diff says of a start', () => {
     ['a field made optional', fields('r: String'), /^made$/],
     ['a unique field', fields('a: String @unique'), /^refused if two objects have the same value$/],
     ['a whole number made a fraction', fields('n: Float'), /^made$/],
+    ['a whole number made a Decimal', fields('n: Decimal'), /^made$/],
+    ['a fraction made a Decimal', fields('f: Decimal'), /^refused if an object has a number with more than 9 digits after the point, or one from 2\^53 on$/],
     ['a number made a text', fields('n: String'), /^refused if any object has a value$/],
     ['a text made an enum', fields('a: Kind'), /^refused if an object has a value that Kind does not have$/],
     ['a text made a reference', fields('a: Box'), /^refused if any object has a value$/],

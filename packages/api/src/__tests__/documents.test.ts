@@ -32,6 +32,7 @@ type Ward @objectType {
   turnover: Duration
   place: GeoPoint
   page: URI
+  budget: Decimal
   lead: Nurse
 }
 type Nurse @objectType { id: ID! @primary  name: String! }
@@ -121,7 +122,7 @@ beforeAll(async () => {
     actionExecutor: { execute: async () => ({ success: true, actionId: 'a', errors: [], affectedObjects: [{ type: 'Ward', id: ward, changeType: 'updated' }] }) },
   } as unknown as ApiDependencies;
   nurse = (await objectManager.create('Nurse', { name: 'Ada' }, requestContext))._id;
-  ward = (await objectManager.create('Ward', { name: 'North', kind: 'GENERAL', beds: 3, tags: ['a', 1], opened: '2020-01-01', cleaned: '2026-07-01T10:30:00+01:00', turnover: 'PT45M', place: { lat: 51.5, lon: -0.1 }, page: 'https://example.org', lead: nurse }, requestContext))._id;
+  ward = (await objectManager.create('Ward', { name: 'North', kind: 'GENERAL', beds: 3, tags: ['a', 1], opened: '2020-01-01', cleaned: '2026-07-01T10:30:00+01:00', turnover: 'PT45M', place: { lat: 51.5, lon: -0.1 }, page: 'https://example.org', budget: '12345678901234567890.10', lead: nurse }, requestContext))._id;
   await objectManager.create('Ward', { name: 'South', kind: 'SPECIAL' }, requestContext);
   await linkManager.createLink('WorksIn', nurse, ward, { since: '2021-01-01' }, requestContext);
 });
@@ -147,7 +148,7 @@ describe('the OpenAPI document', () => {
 
   it('has the parameters that are read, with their limits', async () => {
     const parameters = (path: string) => Object.fromEntries(document.paths[path].get.parameters.map(({ name, schema: form }: any) => [name, form]));
-    expect(Object.keys(parameters('/api/v1/wards'))).toEqual(['limit', 'offset', ...['id', 'name', 'kind', 'other', 'beds', 'opened', 'cleaned', 'turnover', 'page', 'lead'].map((f) => `filter[${f}]`)]);
+    expect(Object.keys(parameters('/api/v1/wards'))).toEqual(['limit', 'offset', ...['id', 'name', 'kind', 'other', 'beds', 'opened', 'cleaned', 'turnover', 'page', 'budget', 'lead'].map((f) => `filter[${f}]`)]);
     for (const path of ['/api/v1/wards', '/api/v1/wards/search', '/api/v1/wards/{id}/links/{linkType}', '/api/v1/object-sets/{id}/execute']) {
       expect(parameters(path)['limit'], path).toMatchObject({ default: 20, maximum: 100 });
     }
@@ -202,6 +203,10 @@ describe('the OpenAPI document', () => {
     const { data: { id } } = await ask('POST', '/api/v1/object-sets', 201, { body: { name: 'all', objectType: 'Ward', aggregation } });
     await ask('POST', '/api/v1/object-sets', 400, { body: { name: 'all' } });
     // What would be refused when it is run.
+    const budget = async (fn: string) => (await ask('POST', '/api/v1/wards/aggregate', 200, { body: { fields: [{ field: 'budget', fn, alias: 'it' }] } })).data.groups[0].values.it;
+    expect([await budget('SUM'), await budget('COUNT')]).toEqual(['12345678901234567890.1', 1]);
+    expect((await ask('GET', '/api/v1/wards', 200, { query: { 'filter[budget]': '12345678901234567890.100' } })).data).toHaveLength(1);
+    await ask('GET', '/api/v1/wards', 400, { query: { 'filter[budget]': '1e5' } });
     for (const field of ['opened', 'name', '*']) await ask('POST', '/api/v1/object-sets', 400, { body: { name: 'all', objectType: 'Ward', aggregation: { fields: [{ field, fn: 'max' }] } } });
     const params = { id };
     await ask('GET', '/api/v1/object-sets', 200);

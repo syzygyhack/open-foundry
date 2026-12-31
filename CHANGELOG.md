@@ -12,6 +12,11 @@ are called out under **Breaking changes**.
 
 ### Breaking changes
 
+- **Money is a `Decimal` in the shipped packs:** `amount` of `Transaction`, `SuspiciousActivityReport` and `FileReport`, and `unitCost` of
+  `PurchaseOrder`, `SuppliesProduct` and `CreateOrder`. Clients send and get it as text, `"10.50"`, and a number without quotes is refused. The first start
+  converts what is stored. It does not start if a number has more than 9 digits after the point, such as 0.30000000000000004, or is 2^53 or more; see
+  "Money" in `docs/external-domain-packs.md`. Both packs have the version 0.2.0. Saved sets that
+  compare an amount are changed with it.
 - **A `Date` comes back as `1990-07-02`,** as the OpenAPI document says. It was `1990-07-02T00:00:00.000Z`, and the day before if the gateway
   ran in a time zone ahead of UTC, such as British summer time. A `Duration` comes back as `PT1H30M` and a `GeoPoint` as
   `{ "lat": 51.5, "lon": -0.13 }`; they were an object with `hours` and `minutes`, and a text. What is stored has not changed.
@@ -327,6 +332,8 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **The type `Decimal`,** for numbers that must be exact, with up to 29 digits before the point and 9 after it. It is exact in storage, filters, sorting,
+  `sum`, `min`, `max` and rules, which compare it with numbers and with `decimal('10.50')`.
 - **A pack can change its types.** The gateway makes the tables what the pack says when it starts, if no data gets lost, and otherwise
   changes nothing and says what is in the way. Until now any new field or type kept it from starting for good. See "Changing a Pack" in
   `docs/external-domain-packs.md`. `odl diff` tells you beforehand.

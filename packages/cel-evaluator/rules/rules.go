@@ -90,6 +90,9 @@ func (c *Compiler) Compile(source Source) (*Rule, error) {
 	if err := wrongConstant(checked.NativeRep().Expr()); err != nil {
 		return nil, err
 	}
+	if err := roundedConstant(checked.NativeRep(), source.Expression); err != nil {
+		return nil, err
+	}
 	program, err := env.Program(checked, cel.CostLimit(MaxSteps), cel.CostTracking(costs{}), cel.CustomDecoratorV2(orderMaps))
 	if err != nil {
 		return nil, err
@@ -119,8 +122,10 @@ func (r *Rule) Evaluate(facts *Facts) (answer bool, err error) {
 	}
 	value, _, err := r.program.Eval(facts.variables)
 	if err != nil {
-		if strings.Contains(err.Error(), inexact) {
-			return false, errors.New(inexact)
+		for _, reason := range refusals {
+			if strings.Contains(err.Error(), reason) {
+				return false, errors.New(reason)
+			}
 		}
 		if strings.Contains(err.Error(), "cost limit exceeded") {
 			return false, fmt.Errorf("the rule takes too many steps")

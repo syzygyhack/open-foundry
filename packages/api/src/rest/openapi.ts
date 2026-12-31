@@ -259,7 +259,7 @@ function sharedSchemas(): Json {
     },
     Aggregation: aggregation,
     AggregateResult: object({
-      groups: list(object({ keys: { type: 'object', additionalProperties: true }, values: { type: 'object', additionalProperties: { type: 'number', nullable: true } } })),
+      groups: list(object({ keys: { type: 'object', additionalProperties: true }, values: { type: 'object', additionalProperties: { anyOf: [{ type: 'number', nullable: true }, { type: 'string', description: 'Calculated from a Decimal' }] } } })),
       totalGroups: { type: 'integer' },
     }),
     SavedSetInput: object(set, []),

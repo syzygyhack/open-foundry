@@ -278,7 +278,8 @@ export interface AggregateQuery {
 
 export interface AggregateGroup {
   keys: Record<string, unknown>;
-  values: Record<string, number | null>;
+  /** Text where a Decimal was calculated with. */
+  values: Record<string, number | string | null>;
 }
 
 export interface AggregateResult {

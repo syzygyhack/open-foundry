@@ -38,6 +38,7 @@ export async function aggregateObjects(
   query: AggregateQuery,
   schema = 'public',
   tx?: PgTransaction,
+  decimals: ReadonlySet<string> = new Set(),
 ): Promise<AggregateResult> {
   const q = resolveQueryable(pool, tx);
   const table = tableName(type, schema);
@@ -90,7 +91,9 @@ export async function aggregateObjects(
     } else {
       const col = fieldCol(aggField.field);
       const fnUpper = fnLower.toUpperCase();
-      selectParts.push(`${fnUpper}(${col}) AS ${aliasIdent}`);
+      // AVG rounds, and rounding that again can go the wrong way. DIV gives whole billionths, half of one away from zero.
+      const average = `DIV(SUM(${col}) * 2000000000 + SIGN(SUM(${col})) * COUNT(${col}), 2 * COUNT(${col})) * 0.000000001`;
+      selectParts.push(`${fnLower === 'avg' && decimals.has(aggField.field) ? average : `${fnUpper}(${col})`} AS ${aliasIdent}`);
     }
   });
 
@@ -172,10 +175,11 @@ export async function aggregateObjects(
       keys[field] = fromColumn(row[`g${i}`] ?? null);
     });
 
-    const values: Record<string, number | null> = {};
+    const values: AggregateGroup['values'] = {};
     query.fields.forEach((aggField, i) => {
       const rawVal = row[`a${i}`];
-      values[aggregateOutputName(aggField)] = rawVal === null || rawVal === undefined ? null : Number(rawVal);
+      values[aggregateOutputName(aggField)] = rawVal === null || rawVal === undefined ? null
+        : decimals.has(aggField.field) && aggField.fn.toLowerCase() !== 'count' ? String(rawVal) : Number(rawVal);
     });
 
     return { keys, values };

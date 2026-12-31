@@ -16,7 +16,7 @@
  */
 
 import type { AggregateQuery, FieldPredicate, FilterExpression, OntologySchema } from './ontology.js';
-import { isDay, isDuration, isTime, isUri } from './scalars.js';
+import { isDay, isDecimal, isDuration, isTime, isUri } from './scalars.js';
 import type { ErrorCategory, ErrorCode } from './errors.js';
 
 /** An Error carrying a platform error code, as the API's error mapping reads it. */
@@ -164,9 +164,16 @@ const FORMS: Readonly<Record<string, { is: (value: unknown) => boolean; what: st
   Date: { is: isDay, what: 'a day such as 2026-01-31' },
   DateTime: { is: isTime, what: 'a time such as 2026-01-31T10:00:00Z' },
   Duration: { is: isDuration, what: 'a duration such as P1DT2H' },
+  Decimal: { is: isDecimal, what: 'a Decimal in quotes, such as "10.50"' },
   URI: { is: isUri, what: 'a URI such as https://example.org' },
   GeoPoint: { is: () => false, what: 'null only, as a place cannot be looked up yet' },
 };
+
+/** The fields of a type that are Decimals. */
+export function decimalFields(schema: OntologySchema | undefined, kind: 'object' | 'link', type: string): ReadonlySet<string> {
+  const def = (kind === 'object' ? schema?.objectTypes : schema?.linkTypes)?.find((t) => t.name === type);
+  return new Set((def?.properties ?? []).filter((p) => p.type === 'Decimal').map((p) => p.name));
+}
 
 /** What is wrong with a comparison with a value of these types. The value is not repeated. */
 function wrongValue({ field, operator, value }: FieldPredicate, type: string | undefined): string | undefined {
@@ -197,7 +204,7 @@ export function assertAggregate(schema: OntologySchema | undefined, type: string
   if (place !== undefined) throw new SchemaGuardError('VALIDATION_ERROR', `${type}.${place} is a place, by which nothing can be grouped yet`);
   for (const { fn, field } of calculated) {
     const of = types.get(field);
-    if (of !== undefined && of !== 'Int' && of !== 'Float') {
+    if (of !== undefined && !['Int', 'Float', 'Decimal'].includes(of)) {
       throw new SchemaGuardError('VALIDATION_ERROR', `"${fn}" needs a number, and ${type}.${field} is of type ${of}`);
     }
   }

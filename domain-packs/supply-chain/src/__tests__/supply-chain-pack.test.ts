@@ -511,7 +511,7 @@ describe('Supply Chain Domain Pack — pack.yaml manifest', () => {
     const pack = parseYaml(content) as Record<string, unknown>;
 
     expect(pack['name']).toBe('supply-chain');
-    expect(pack['version']).toBe('0.1.0');
+    expect(pack['version']).toBe('0.2.0');
     expect(pack['namespace']).toBe('supply.chain');
   });
 

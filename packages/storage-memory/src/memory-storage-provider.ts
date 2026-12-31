@@ -42,7 +42,11 @@ import {
   assertFilterFields,
   assertFields,
   assertAggregate,
+  billionths,
+  decimalFields,
+  decimalFrom,
   isDay,
+  isDecimal,
   isTime,
   systemFilterKey,
   SchemaGuardError,
@@ -85,23 +89,41 @@ function clone<T>(obj: T): T {
 // Filter evaluation
 // ---------------------------------------------------------------------------
 
-function evaluateFilter(obj: Record<string, unknown>, filter: FilterExpression): boolean {
+/** A Decimal as a number that is exact, and everything else as it is. */
+const exact = (value: unknown): unknown => (isDecimal(value) ? billionths(value) : value);
+
+function evaluateFilter(obj: Record<string, unknown>, filter: FilterExpression, decimals: ReadonlySet<string>): boolean {
   if (isFieldPredicate(filter)) {
-    return evaluateFieldPredicate(obj, filter);
+    return evaluateFieldPredicate(obj, filter, decimals);
   }
   if (isLogicalPredicate(filter)) {
-    return evaluateLogicalPredicate(obj, filter);
+    return evaluateLogicalPredicate(obj, filter, decimals);
   }
   return true;
 }
 
 /** A number, a day or a time, as something that has an order. All else has none here: any comparison with NaN is false. */
-function inOrder(value: unknown): number {
-  if (typeof value === 'number') return value;
+function inOrder(value: unknown): number | bigint {
+  if (typeof value === 'number' || typeof value === 'bigint') return value;
   return isDay(value) || isTime(value) ? Date.parse(value) : NaN;
 }
 
-function evaluateFieldPredicate(obj: Record<string, unknown>, pred: FieldPredicate): boolean {
+/** What PostgreSQL calculates of exact numbers. An average is rounded to billionths, half of one away from zero. */
+function ofDecimals(fn: string, values: readonly bigint[]): string | null {
+  if (values.length === 0) return null;
+  const sum = values.reduce((a, b) => a + b, 0n);
+  if (fn === 'sum') return decimalFrom(sum);
+  if (fn === 'avg') {
+    const count = BigInt(values.length);
+    const half = sum < 0n ? -count : count;
+    return decimalFrom((2n * sum + half) / (2n * count));
+  }
+  return decimalFrom(values.reduce((a, b) => ((fn === 'min') === (b < a) ? b : a)));
+}
+
+function evaluateFieldPredicate(obj: Record<string, unknown>, given: FieldPredicate, decimals: ReadonlySet<string>): boolean {
+  const isExact = decimals.has(given.field);
+  const pred = isExact ? { ...given, value: Array.isArray(given.value) ? given.value.map(exact) : exact(given.value) } : given;
   // System fields may be named either way (_deleted_at, _deletedAt), as on
   // Postgres, where both reach the same column.
   // An absent field is null, as an unset or NULL column is on Postgres: a live
@@ -109,7 +131,7 @@ function evaluateFieldPredicate(obj: Record<string, unknown>, pred: FieldPredica
   // Own keys only: an inherited name (constructor, __proto__) is unset.
   const key = systemFilterKey(pred.field);
   const raw = Object.hasOwn(obj, key) ? obj[key] : undefined;
-  const val = raw === undefined ? null : raw;
+  const val = raw === undefined ? null : isExact ? exact(raw) : raw;
   const want = pred.value === undefined ? null : pred.value;
   switch (pred.operator) {
     case 'eq':
@@ -137,15 +159,15 @@ function evaluateFieldPredicate(obj: Record<string, unknown>, pred: FieldPredica
   }
 }
 
-function evaluateLogicalPredicate(obj: Record<string, unknown>, pred: LogicalPredicate): boolean {
+function evaluateLogicalPredicate(obj: Record<string, unknown>, pred: LogicalPredicate, decimals: ReadonlySet<string>): boolean {
   if (pred.and) {
-    return pred.and.every((f) => evaluateFilter(obj, f));
+    return pred.and.every((f) => evaluateFilter(obj, f, decimals));
   }
   if (pred.or) {
-    return pred.or.some((f) => evaluateFilter(obj, f));
+    return pred.or.some((f) => evaluateFilter(obj, f, decimals));
   }
   if (pred.not) {
-    return !evaluateFilter(obj, pred.not);
+    return !evaluateFilter(obj, pred.not, decimals);
   }
   return true;
 }
@@ -437,12 +459,19 @@ export class MemoryStorageProvider implements StorageProvider {
     return nulls;
   }
 
+  /** Decimals in the form in which PostgreSQL gives them back: `10.5` for `10.50`. */
+  private _shortest(kind: 'object' | 'link', type: string, properties: Record<string, unknown>): Record<string, unknown> {
+    const decimals = decimalFields(this._guardSchema(), kind, type);
+    if (decimals.size === 0) return properties;
+    return Object.fromEntries(Object.entries(properties).map(([name, value]) => [name, decimals.has(name) && isDecimal(value) ? decimalFrom(billionths(value)) : value]));
+  }
+
   /** @internal */ _doCreateObject(ctx: RequestContext, type: string, properties: Record<string, unknown>): OntologyObject {
     const id = genId();
     const timestamp = now();
     const obj: OntologyObject = {
       ...this._declaredNulls('object', type),
-      ...properties,
+      ...this._shortest('object', type, properties),
       _tenantId: ctx.tenantId,
       _type: type,
       _id: id,
@@ -470,7 +499,7 @@ export class MemoryStorageProvider implements StorageProvider {
     }
     const updated: OntologyObject = {
       ...existing,
-      ...properties,
+      ...this._shortest('object', type, properties),
       _tenantId: existing._tenantId,
       _type: existing._type,
       _id: existing._id,
@@ -562,7 +591,7 @@ export class MemoryStorageProvider implements StorageProvider {
     const def = this._getLinkTypeDef(type);
     if (def) this._enforceEndpoints(ctx, def.fromType, fromId, def.toType, toId);
     // Strip _engineLinkId from user-facing properties
-    const { _engineLinkId: _, ...userProps } = properties ?? {};
+    const { _engineLinkId: _, ...userProps } = this._shortest('link', type, properties ?? {});
     const declared = this._declaredNulls('link', type);
     // ODL rule 11: a link type's `id: ID! @primary` property is the link's ID
     // unless given, as on Postgres.
@@ -614,7 +643,7 @@ export class MemoryStorageProvider implements StorageProvider {
     }
     const updated: OntologyLink = {
       ...existing,
-      ...properties,
+      ...this._shortest('link', type, properties),
       _tenantId: existing._tenantId,
       _type: existing._type,
       _id: existing._id,
@@ -718,11 +747,12 @@ export class MemoryStorageProvider implements StorageProvider {
     this._guardObject(type);
     this._guardFilter('object', type, filter);
     this._guardFields('object', type, (options?.orderBy ?? []).map((o) => o.field));
+    const decimals = decimalFields(this._guardSchema(), 'object', type);
     let items = Array.from(this._objects.values()).filter((obj) => {
       if (obj._tenantId !== ctx.tenantId) return false;
       if (obj._type !== type) return false;
       if (!options?.includeDeleted && obj._deletedAt) return false;
-      return evaluateFilter(obj as Record<string, unknown>, filter);
+      return evaluateFilter(obj as Record<string, unknown>, filter, decimals);
     });
 
     const totalCount = items.length;
@@ -731,8 +761,9 @@ export class MemoryStorageProvider implements StorageProvider {
     if (options?.orderBy) {
       for (const sort of [...options.orderBy].reverse()) {
         items.sort((a, b) => {
-          const aVal = (a as Record<string, unknown>)[sort.field];
-          const bVal = (b as Record<string, unknown>)[sort.field];
+          const read = (o: OntologyObject): unknown => (decimals.has(sort.field) ? exact(o[sort.field]) : o[sort.field]);
+          const aVal = read(a) as string;
+          const bVal = read(b) as string;
           if (aVal === bVal) return 0;
           if (aVal === undefined || aVal === null) return 1;
           if (bVal === undefined || bVal === null) return -1;
@@ -783,11 +814,12 @@ export class MemoryStorageProvider implements StorageProvider {
       }
     }
     // 1. Collect matching objects (tenant-scoped, non-deleted)
+    const decimals = decimalFields(this._guardSchema(), 'object', type);
     let items = Array.from(this._objects.values()).filter((obj) => {
       if (obj._tenantId !== ctx.tenantId) return false;
       if (obj._type !== type) return false;
       if (obj._deletedAt) return false;
-      if (query.filter) return evaluateFilter(obj as Record<string, unknown>, query.filter);
+      if (query.filter) return evaluateFilter(obj as Record<string, unknown>, query.filter, decimals);
       return true;
     });
 
@@ -826,7 +858,7 @@ export class MemoryStorageProvider implements StorageProvider {
 
     for (const [groupKey, groupItems] of groupMap) {
       const keys = groupKeyMap.get(groupKey)!;
-      const values: Record<string, number | null> = {};
+      const values: AggregateGroup['values'] = {};
 
       for (const aggField of query.fields) {
         const fnLower = aggField.fn.toLowerCase();
@@ -840,6 +872,8 @@ export class MemoryStorageProvider implements StorageProvider {
               (item) => item[aggField.field] !== undefined && item[aggField.field] !== null,
             ).length;
           }
+        } else if (decimals.has(aggField.field)) {
+          values[alias] = ofDecimals(fnLower, groupItems.map((item) => exact(item[aggField.field])).filter((v): v is bigint => typeof v === 'bigint'));
         } else {
           // sum, avg, min, max — only on numeric fields
           const numericValues = groupItems
@@ -888,9 +922,12 @@ export class MemoryStorageProvider implements StorageProvider {
       }
       for (const sort of [...query.orderBy].reverse()) {
         const fromKeys = keyFields.has(sort.field);
+        const of = fromKeys ? undefined : query.fields.find((f) => (f.alias ?? `${f.fn}_${f.field}`) === sort.field);
+        const isExact = decimals.has(of?.field ?? sort.field);
         groups.sort((a, b) => {
-          const aVal = (fromKeys ? a.keys[sort.field] : a.values[sort.field]) as unknown;
-          const bVal = (fromKeys ? b.keys[sort.field] : b.values[sort.field]) as unknown;
+          const read = ({ keys, values }: AggregateGroup): unknown => { const v = (fromKeys ? keys : values)[sort.field]; return isExact ? exact(v) : v; };
+          const aVal = read(a) as string;
+          const bVal = read(b) as string;
           if (aVal === bVal) return 0;
           if (aVal === undefined || aVal === null) return 1;
           if (bVal === undefined || bVal === null) return -1;
@@ -965,7 +1002,7 @@ export class MemoryStorageProvider implements StorageProvider {
       if (score === 0) continue;
 
       // Apply additional filter if present
-      if (query.filter && !evaluateFilter(obj as Record<string, unknown>, query.filter)) {
+      if (query.filter && !evaluateFilter(obj as Record<string, unknown>, query.filter, decimalFields(this._guardSchema(), 'object', type))) {
         continue;
       }
 
@@ -1193,7 +1230,7 @@ export class MemoryStorageProvider implements StorageProvider {
           const tgtId = outbound ? link._toId : link._fromId;
           const target = this._visibleObject(ctx, tgtType, tgtId, includeDeleted);
           if (!target) continue;
-          if (step.filter && !evaluateFilter(target as Record<string, unknown>, step.filter)) continue;
+          if (step.filter && !evaluateFilter(target as Record<string, unknown>, step.filter, decimalFields(this._guardSchema(), 'object', target._type))) continue;
           collectedEdges.set(`${link._type}:${link._id}`, link);
           const nodeKey = `${tgtType}:${tgtId}`;
           if (!nextNodes.has(nodeKey)) {

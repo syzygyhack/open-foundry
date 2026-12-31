@@ -267,6 +267,7 @@ ODL extends GraphQL's built-in scalars with types commonly needed in operational
 | `String` | UTF-8 text | `"John Smith"` |
 | `Int` | 32-bit signed integer | `42` |
 | `Float` | IEEE 754 double | `98.6` |
+| `Decimal` | Exact number, for money, as text. At most 29 digits before the point and 9 after it | `"10.50"` |
 | `Boolean` | True/false | `true` |
 | `Date` | ISO 8601 date | `"2026-02-06"` |
 | `DateTime` | ISO 8601 datetime with timezone | `"2026-02-06T14:30:00Z"` |
@@ -276,6 +277,8 @@ ODL extends GraphQL's built-in scalars with types commonly needed in operational
 | `URI` | RFC 3986 URI | `"https://fhir.nhs.uk/Patient/123"` |
 
 A value in another form is refused, in parameters, in what is stored, and in filters. A `DateTime` needs its zone, `Z` or such as `+01:00`. It comes back in UTC to the millisecond, `2026-02-06T14:30:00.000Z`. A `Duration` comes back as the same length, but not always in the same words: `PT90M` as `PT1H30M`, and `P2W` as `P14D`.
+
+A `Decimal` is text wherever it goes, as a JSON number would be rounded by many clients. It is never rounded: a value with more digits is refused, and so is a number without quotes. It comes back without zeros at the end, `"10.5"` for `"10.50"`. It is compared and sorted as a number. `sum`, `min` and `max` are exact and `avg` has 9 digits after the point; they give text too.
 
 These need no declaration. A Domain Pack cannot define more. A stored field cannot be a list: use `JSON` for a list of values, and a link type for objects. A `JSON` field takes an object, a list, a number or a boolean, but not a bare text.
 
@@ -1409,23 +1412,23 @@ The compiler does not warn about such paths yet.
 
 #### 5.2.3 Type System
 
-> **Partly built.** `Int` is `int` and every other number a `double`, by the declared type. Dates, times and durations are text.
+> **Partly built.** `Int` is `int` and every other number a `double`, by the declared type. Dates, times and durations are text. A `Decimal` is exact, and has no type in CEL.
 
 When a pack loads, the types in every precondition, condition and constraint are checked. The gateway does not start with a rule that:
 
 1. names a field that the type does not have, or a parameter that the action does not have;
 2. reads a list of links, a computed field or a part of a `GeoPoint`, or a link where none is followed: in a constraint, or of an object in a list or one that the action creates;
 3. reads anything but `id` of a reference;
-4. compares two values with `==`, `!=` or `in` that can never be equal: of different types, or an enum with a text that is not one of its values. `null` can be compared with anything, `JSON` with anything but an object, and a text with `ID`, `URI` and, if it is a day such as `2026-01-31`, with `Date`;
+4. compares two values with `==`, `!=` or `in` that can never be equal: of different types, or an enum with a text that is not one of its values. `null` can be compared with anything, `JSON` with anything but an object, and a text with `ID`, `URI` and, if it is a day such as `2026-01-31`, with `Date`. A `Decimal` can be compared with another and with a number, and stands first: `order.total > 100`;
 5. compares objects; their `id` can be compared;
 6. compares a `DateTime` or `Duration` without `timestamp()` or `duration()` around both sides, as the same time can be written in several ways, or asks for the order of enum values;
-7. gives a function or operator what it cannot take: a whole number and a `Float` are not added or multiplied without `double()`, and numbers in `JSON` are Floats;
+7. gives a function or operator what it cannot take: a whole number and a `Float` are not added or multiplied without `double()`, and numbers in `JSON` are Floats. Rules cannot calculate with a `Decimal`;
 8. reads a place that depends on a value, such as `ward[params.which]`, or has a condition whose two results are of different types;
 9. is not yes or no, or uses something else where yes or no is needed.
 
-A rule can use the operators of CEL, its macros, `size`, `contains`, `startsWith`, `endsWith`, `matches`, `int`, `double`, `string`, `timestamp`, `duration`, the `get` functions of times, and `actor.hasRole`. Texts, numbers, `true`, `false`, `null` and lists can be written in it.
+A rule can use the operators of CEL, its macros, `size`, `contains`, `startsWith`, `endsWith`, `matches`, `int`, `double`, `string`, `decimal`, `timestamp`, `duration`, the `get` functions of times, and `actor.hasRole`. Texts, numbers, `true`, `false`, `null` and lists can be written in it.
 
-Rules see a `Date`, a `DateTime` and a `Duration` as ISO 8601 text, a `Date` as `2026-01-31`. `timestamp()` reads times to the millisecond. `duration()` reads days, hours, minutes and whole seconds, such as `P1DT2H`. Years and months have no fixed length, so a rule that is given one is refused when it runs.
+Rules see a `Date`, a `DateTime` and a `Duration` as ISO 8601 text, a `Date` as `2026-01-31`. `timestamp()` reads times to the millisecond. `duration()` reads days, hours, minutes and whole seconds, such as `P1DT2H`. Years and months have no fixed length, so a rule that is given one is refused when it runs. `decimal('10.50')` makes a `Decimal` of a text. A number written in a rule with more digits than a `Float` keeps is refused, as the rule would see another one.
 
 CEL expressions are type-checked against the ODL schema. The compiler maps ODL types to CEL types:
 
@@ -1434,6 +1437,7 @@ CEL expressions are type-checked against the ODL schema. The compiler maps ODL t
 | `String` | `string` |
 | `Int` | `int` |
 | `Float` | `double` |
+| `Decimal` | none (compared only) |
 | `Boolean` | `bool` |
 | `DateTime` | `google.protobuf.Timestamp` |
 | `Duration` | `google.protobuf.Duration` |

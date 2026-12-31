@@ -1,4 +1,4 @@
-export { isDay, isDuration, isTime } from '@openfoundry/spi';
+export { isDay, isDecimal, isDuration, isTime } from '@openfoundry/spi';
 // Objects
 export {
   ObjectManager,

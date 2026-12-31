@@ -55,6 +55,7 @@ const FUNCTIONS = new Map<string, Function>([
   ['size', { takes: [[...TEXT, 'list']], gives: 'Int' }],
   ['contains', onText], ['startsWith', onText], ['endsWith', onText], ['matches', onText],
   ['int', { takes: [[...NUMBERS, ...PLAIN, 'text', 'timestamp']], gives: 'Int' }],
+  ['decimal', { takes: [['String', 'text']], gives: 'Decimal' }],
   ['double', { takes: [[...NUMBERS, ...PLAIN, 'text']], gives: 'Float' }],
   ['string', { takes: [[...NUMBERS, ...TEXT, 'Boolean', 'enum', 'timestamp', 'duration']], gives: 'String' }],
   ['timestamp', { takes: [['DateTime', 'String', 'text', 'timestamp']], gives: 'timestamp' }],
@@ -255,6 +256,7 @@ class Checker {
     if (name === '_+_' && fits(a, TEXT) && fits(b, TEXT)) return scalar('String');
     const found = SUMS[name]!.find(([x, y]) => isScalar(a, x) && isScalar(b, y));
     if (found) return scalar(found[2]);
+    if (isScalar(a, 'Decimal') || isScalar(b, 'Decimal')) return this.refuse(`${write(left)} and ${write(right)}: rules cannot calculate with a Decimal, only compare it.`);
     const numbers = isScalar(a, ...NUMBERS) && isScalar(b, ...NUMBERS);
     const times = [a, b].some((k) => isScalar(k, 'DateTime', 'Duration'));
     const hint = numbers && name === '_%_' ? 'only whole numbers have a remainder'
@@ -306,7 +308,7 @@ class Checker {
       const typed = a.is === 'JSON' ? b : b.is === 'JSON' ? a : undefined;
       if (typed?.is === 'list') return { is: 'list', of: [...typed.of, JSON_VALUE] };
       if (typed && isScalar(typed, 'Int', 'number')) return scalar('number');
-      if (typed && !isScalar(typed, 'timestamp', 'duration')) return typed.is === 'text' ? JSON_VALUE : typed;
+      if (typed && !isScalar(typed, 'timestamp', 'duration', 'Decimal')) return typed.is === 'text' ? JSON_VALUE : typed;
       for (const [text, other] of [[a, b], [b, a]] as const) {
         if (text.is !== 'text') continue;
         const wrong = text.values.find((value) => !this.takes(other, value));
@@ -337,7 +339,7 @@ class Checker {
       return;
     }
     if (a.is === 'JSON' && b.is === 'list') return this.compare(b, a, right, left);
-    if (a.is === 'anything' || b.is === 'anything' || this.isTime(a, b, left, right) || a.is === 'JSON' || b.is === 'JSON') return;
+    if (a.is === 'anything' || b.is === 'anything' || this.isTime(a, b, left, right) || this.isDecimal(a, b, left, right) || a.is === 'JSON' || b.is === 'JSON') return;
     for (const [text, other, at] of [[a, b, right], [b, a, left]] as const) {
       if (text.is !== 'text') continue;
       const wrong = text.values.find((value) => !this.takes(other, value));
@@ -353,7 +355,7 @@ class Checker {
   private order(a: Known, b: Known, left: Tree, right: Tree): void {
     if ([a, b].some((k) => k.is === 'enum')) this.report(`The values of an enum have no order, so ${write(left)} and ${write(right)} can only be compared with ==, != and in.`);
     else if (isObject(a) || isObject(b) || [a, b].some((k) => ['list', 'null', 'point'].includes(k.is) || isScalar(k, 'Boolean'))) this.notOrdered(a, b, left, right);
-    else if (a.is !== 'anything' && b.is !== 'anything' && !this.isTime(a, b, left, right)) {
+    else if (a.is !== 'anything' && b.is !== 'anything' && !this.isTime(a, b, left, right) && !this.isDecimal(a, b, left, right)) {
       const wrong = isScalar(a, 'Date') || isScalar(b, 'Date') ? [a, b].flatMap((k) => (k.is === 'text' ? k.values : [])).find((value) => !isDay(value)) : undefined;
       if (wrong !== undefined) this.report(`"${wrong}" is not a Date: write it as 2026-01-31.`);
       else if (a.is !== 'JSON' && b.is !== 'JSON' && !sameKind(a, b)) this.notOrdered(a, b, left, right);
@@ -381,6 +383,20 @@ class Checker {
       return true;
     }
     return false;
+  }
+
+  /** CEL asks the value on the left, and a number of its own knows no Decimal. Reports it, if it is in the way. */
+  private isDecimal(a: Known, b: Known, left: Tree, right: Tree): boolean {
+    const [first, second] = [isScalar(a, 'Decimal'), isScalar(b, 'Decimal')];
+    if (!first && !second) return false;
+    const [other, at] = first ? [b, right] : [a, left];
+    if (isScalar(other, ...NUMBERS)) {
+      if (second) this.report(`${write(left)} and ${write(right)}: write the Decimal first, such as amount > 10.`);
+      return true;
+    }
+    if (other.is !== 'JSON' && !fits(other, ['Decimal', 'String', 'text'])) return false;
+    if (!isScalar(other, 'Decimal')) this.report(`${write(left)} and ${write(right)}: a Decimal is compared with a number or another Decimal. Write decimal(${write(at)}).`);
+    return true;
   }
 
   private notOf(name: string, wrong: string, at: string): string {

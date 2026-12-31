@@ -33,7 +33,7 @@ const PLATFORM_CLAIMS = {
 };
 
 /** Scalars, which the platform defines. */
-export const SCALARS = new Set(['ID', 'String', 'Int', 'Float', 'Boolean', 'Date', 'DateTime', 'Duration', 'GeoPoint', 'JSON', 'URI']);
+export const SCALARS = new Set(['ID', 'String', 'Int', 'Float', 'Boolean', 'Date', 'DateTime', 'Duration', 'GeoPoint', 'JSON', 'URI', 'Decimal']);
 
 /** What generated types end in. The platform may add any such name. */
 const ENDINGS = ['Connection', 'Edge', 'Filter', 'OrderBy', 'ChangeEvent', 'Input'];

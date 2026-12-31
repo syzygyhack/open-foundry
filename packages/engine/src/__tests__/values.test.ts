@@ -4,7 +4,7 @@ import { validateLinkProperties, validateParameterValues } from '../objects/vali
 
 const schema = parseOdl(`
 type Stay @objectType { id: ID! @primary }
-type Next @linkType(from: "Stay", to: "Stay", cardinality: MANY_TO_MANY) { id: ID! @primary  day: Date  at: DateTime  length: Duration  place: GeoPoint  page: URI }
+type Next @linkType(from: "Stay", to: "Stay", cardinality: MANY_TO_MANY) { id: ID! @primary  day: Date  at: DateTime  length: Duration  place: GeoPoint  page: URI  price: Decimal }
 `);
 const { fields } = schema.linkTypes[0]!;
 
@@ -14,6 +14,7 @@ const right: Record<string, unknown[]> = {
   length: ['P1DT2H', 'P18W', 'PT0S', 'PT1.5S'],
   place: [{ lat: 51.5, lon: -0.13 }, { lat: -90, lon: 180 }],
   page: ['https://example.org/a', 'urn:oid:1.2.3'],
+  price: ['10.50', '0', '-0.1', '12345678901234567890123456789.123456789'],
 };
 // PostgreSQL would take most of the times: the first day as the 3rd of February.
 const wrong: Record<string, unknown[]> = {
@@ -22,6 +23,8 @@ const wrong: Record<string, unknown[]> = {
   length: ['P', 'PT', '2 hours', '7200s', 'PT2H1', 'P-1D', 7200, {}],
   place: [[51.5, -0.13], { lat: 91, lon: 0 }, { lat: 1 }, { lat: '1', lon: '2' }, { lat: 1, lon: 2, name: 'x' }, { lat: NaN, lon: 0 }, '51.5,-0.13'],
   page: ['example', '', 1],
+  // Never rounded, and never through a number that is not exact.
+  price: [10.5, '1.1234567891', '123456789012345678901234567890', '1e5', '10,50', '+1', '.5', '1.', '01', ' 1', '', 'NaN'],
 };
 
 it.each(Object.keys(right))('a %s is what the specification says, for parameters and for what is stored', async (field) => {

@@ -8,7 +8,7 @@ type CreateOrder @actionType(roles: ["procurement_manager", "supply_chain_admin"
   product: Product! @param(permission: "viewer")
   orderNumber: String! @param
   quantity: Int! @param
-  unitCost: Float! @param
+  unitCost: Decimal! @param
   currency: String! @param
   requestedDeliveryDate: DateTime! @param
   notes: String @param

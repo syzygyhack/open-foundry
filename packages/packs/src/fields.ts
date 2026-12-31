@@ -3,7 +3,7 @@
  * that would do nothing where it stands is a problem, as one that is not known.
  */
 
-import { isDay, isDuration, isTime } from '@openfoundry/engine';
+import { isDay, isDecimal, isDuration, isTime } from '@openfoundry/engine';
 import { Kind } from 'graphql';
 import type { ASTNode, ConstDirectiveNode, FieldDefinitionNode, TypeNode, ValueNode } from 'graphql';
 
@@ -97,6 +97,7 @@ function wrongDefault(value: ValueNode, type: string): string | undefined {
     // 32 bits, as PostgreSQL stores it.
     case 'Int': return value.kind === Kind.INT && Math.abs(Number(value.value) + 0.5) < 2 ** 31 ? undefined : 'must be a whole number of at most 32 bits';
     case 'Float': return (value.kind === Kind.INT || value.kind === Kind.FLOAT) && isKept(value.value) ? undefined : 'must be a number that is stored as written';
+    case 'Decimal': return isDecimal(text) ? undefined : 'must be a Decimal in quotes, such as "10.50", with at most 9 digits after the point';
     case 'Boolean': return value.kind === Kind.BOOLEAN ? undefined : 'must be true or false';
     case 'Date': return text !== undefined && isDay(text) ? undefined : 'must be a day such as "2026-01-31"';
     case 'DateTime': return text !== undefined && isTime(text) ? undefined : 'must be a time such as "2026-01-31T10:00:00Z"';

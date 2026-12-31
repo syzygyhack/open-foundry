@@ -1,7 +1,7 @@
 # pack.yaml
 format: 1
 name: aml
-version: 0.1.0
+version: 0.2.0
 description: "Anti-money laundering and financial compliance domain pack — transaction monitoring, alert triage, and SAR filing"
 namespace: aml
 

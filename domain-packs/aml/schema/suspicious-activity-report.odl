@@ -9,7 +9,7 @@ type SuspiciousActivityReport @objectType {
   status: SarStatus!
   filingDate: DateTime!
   narrative: String!
-  amount: Float! @constraint(expr: "value > 0")
+  amount: Decimal! @constraint(expr: "value > 0")
   reportingEntity: String!
   caseRef: String! @indexed
 }

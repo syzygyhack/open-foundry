@@ -167,3 +167,35 @@ packs of the last release: BulkActionJob was removed.
 packs of the last release: Field Query.facilitys was removed.
 packs of the last release: Field Query.searchFacilitys was removed.
 packs of the last release: Field Subscription.facilitysChanged was removed.
+# Money is exact, and text:
+graphql: Field Transaction.amount changed type from Float to Decimal.
+graphql: Field TransactionFilter.amount changed type from FloatFilter to DecimalFilter.
+graphql: Field SuspiciousActivityReport.amount changed type from Float to Decimal.
+graphql: Field SuspiciousActivityReportFilter.amount changed type from FloatFilter to DecimalFilter.
+graphql: Field PurchaseOrder.unitCost changed type from Float to Decimal.
+graphql: Field PurchaseOrderFilter.unitCost changed type from FloatFilter to DecimalFilter.
+graphql: Field SuppliesProduct.unitCost changed type from Float to Decimal.
+graphql: Field FileReportInput.amount changed type from Float! to Decimal!.
+graphql: Field CreateOrderInput.unitCost changed type from Float! to Decimal!.
+openapi.paths./api/v1/transactions.get.parameters[filter[amount]].schema.type: "number" is now "string"
+openapi.paths./api/v1/transactions.get.parameters[filter[amount]].schema: pattern added: "^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$"
+openapi.paths./api/v1/suspiciousActivityReports.get.parameters[filter[amount]].schema.type: "number" is now "string"
+openapi.paths./api/v1/suspiciousActivityReports.get.parameters[filter[amount]].schema: pattern added: "^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$"
+openapi.paths./api/v1/purchaseOrders.get.parameters[filter[unitCost]].schema.type: "number" is now "string"
+openapi.paths./api/v1/purchaseOrders.get.parameters[filter[unitCost]].schema: pattern added: "^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$"
+openapi.paths./api/v1/actions/FileReport.post.requestBody.content.application/json.schema.properties.amount.type: "number" is now "string"
+openapi.paths./api/v1/actions/FileReport.post.requestBody.content.application/json.schema.properties.amount: pattern added: "^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$"
+openapi.paths./api/v1/actions/CreateOrder.post.requestBody.content.application/json.schema.properties.unitCost.type: "number" is now "string"
+openapi.paths./api/v1/actions/CreateOrder.post.requestBody.content.application/json.schema.properties.unitCost: pattern added: "^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$"
+openapi.components.schemas.Transaction.properties.amount.type: "number" is now "string"
+openapi.components.schemas.Transaction.properties.amount: pattern added: "^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$"
+openapi.components.schemas.SuspiciousActivityReport.properties.amount.type: "number" is now "string"
+openapi.components.schemas.SuspiciousActivityReport.properties.amount: pattern added: "^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$"
+openapi.components.schemas.PurchaseOrder.properties.unitCost.type: "number" is now "string"
+openapi.components.schemas.PurchaseOrder.properties.unitCost: pattern added: "^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$"
+meaning.types.Transaction.fields.amount.type: "Float!", and ours "Decimal!"
+meaning.types.SuspiciousActivityReport.fields.amount.type: "Float!", and ours "Decimal!"
+meaning.types.PurchaseOrder.fields.unitCost.type: "Float!", and ours "Decimal!"
+meaning.types.SuppliesProduct.fields.unitCost.type: "Float!", and ours "Decimal!"
+meaning.types.FileReport.fields.amount.type: "Float!", and ours "Decimal!"
+meaning.types.CreateOrder.fields.unitCost.type: "Float!", and ours "Decimal!"

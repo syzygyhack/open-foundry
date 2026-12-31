@@ -577,7 +577,7 @@ describe('AML Domain Pack — pack.yaml manifest', () => {
     const pack = parseYaml(content) as Record<string, unknown>;
 
     expect(pack['name']).toBe('aml');
-    expect(pack['version']).toBe('0.1.0');
+    expect(pack['version']).toBe('0.2.0');
     expect(pack['namespace']).toBe('aml');
   });
 

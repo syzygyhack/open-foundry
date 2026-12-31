@@ -10,6 +10,7 @@ const SCALARS: Readonly<Record<string, JsonSchema>> = {
   String: { type: 'string' },
   Int: { type: 'integer' },
   Float: { type: 'number' },
+  Decimal: { type: 'string', pattern: '^-?(0|[1-9][0-9]{0,28})(\\.[0-9]{1,9})?$', description: 'An exact number, such as "10.50"' },
   Boolean: { type: 'boolean' },
   Date: { type: 'string', format: 'date' },
   DateTime: { type: 'string', format: 'date-time' },

@@ -144,6 +144,49 @@ export function registerQueryTests(name: string, factory: ProviderFactory): void
         }
       });
 
+      it('keeps a Decimal exactly, compares it as a number, and calculates with it', async () => {
+        const large = '12345678901234567890123456789.123456789';
+        const given = ['10.50', '9.9', '-3', '0.000000001', large, '-0.0'];
+        const made = [];
+        for (const price of given) made.push(await provider.createObject(tenantA, 'Appointment', { status: 'decimal', price }));
+        expect(made.map((o) => o['price'])).toEqual(['10.5', '9.9', '-3', '0.000000001', large, '0']);
+        expect((await provider.updateObject(tenantA, 'Appointment', made[1]!._id, { price: '100.10' }))['price']).toBe('100.1');
+        await provider.createObject(tenantA, 'Appointment', { status: 'decimal' });
+
+        const mine = { field: 'status', operator: 'eq' as const, value: 'decimal' };
+        const find = async (operator: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in', value: unknown) => (
+          await provider.queryObjects(tenantA, 'Appointment', { and: [mine, { field: 'price', operator, value }] })).items.map((o) => o['price']).sort();
+        expect(await find('eq', '10.500')).toEqual(['10.5']);
+        expect(await find('in', ['10.50', '-3.0'])).toEqual(['-3', '10.5']);
+        // As texts, 100.1 would come before 9.
+        expect(await find('gt', '9')).toEqual(['10.5', '100.1', large].sort());
+        expect(await find('gte', '10.50')).toEqual(['10.5', '100.1', large].sort());
+        expect(await find('lt', '0.0')).toEqual(['-3']);
+        expect(await find('gt', '12345678901234567890123456789.123456788')).toEqual([large]);
+        for (const wrong of [10.5, '1e5', '1.1234567891', '123456789012345678901234567890', '10,50', 'NaN', '']) {
+          await expect(find('eq', wrong), String(wrong)).rejects.toMatchObject({ code: 'INVALID_FILTER' });
+        }
+        const sorted = await provider.queryObjects(tenantA, 'Appointment', { and: [mine, { field: 'price', operator: 'exists', value: true }] }, { orderBy: [{ field: 'price', direction: 'desc' }] });
+        expect(sorted.items.map((o) => o['price'])).toEqual([large, '100.1', '10.5', '0.000000001', '0', '-3']);
+
+        const { groups } = await provider.aggregateObjects(tenantA, 'Appointment', { filter: mine, fields: (['sum', 'avg', 'min', 'max', 'count'] as const).map((fn) => ({ field: 'price', fn, alias: fn })) });
+        expect(groups).toEqual([{ keys: {}, values: { sum: '12345678901234567890123456896.72345679', avg: '2057613150205761315020576149.453909465', min: '-3', max: large, count: 6 } }]);
+        // Half a billionth goes away from zero, on both sides.
+        for (const [kind, prices, avg] of [['up', ['0.000000001', '0.000000002'], '0.000000002'], ['down', ['-0.000000001', '-0.000000002'], '-0.000000002']] as const) {
+          for (const price of prices) await provider.createObject(tenantA, 'Appointment', { status: kind, price });
+          const half = await provider.aggregateObjects(tenantA, 'Appointment', { filter: { field: 'status', operator: 'eq', value: kind }, fields: [{ field: 'price', fn: 'avg', alias: 'avg' }] });
+          expect(half.groups[0]!.values['avg'], kind).toBe(avg);
+        }
+        // Rounded once: 500 of 1001 is less than half, and more only to somebody who has rounded it before.
+        for (let n = 0; n < 1001; n += 1) await provider.createObject(tenantA, 'Appointment', { status: 'many', price: n < 500 ? '20000.000000001' : '20000' });
+        const many = await provider.aggregateObjects(tenantA, 'Appointment', { filter: { field: 'status', operator: 'eq', value: 'many' }, fields: [{ field: 'price', fn: 'avg', alias: 'avg' }] });
+        expect(many.groups[0]!.values['avg']).toBe('20000');
+        const none = await provider.aggregateObjects(tenantA, 'Appointment', { filter: { field: 'status', operator: 'eq', value: 'nobody' }, fields: [{ field: 'price', fn: 'sum' }] });
+        expect(none.groups).toEqual([{ keys: {}, values: { sum_price: null } }]);
+        const keys = await provider.aggregateObjects(tenantA, 'Appointment', { filter: { and: [mine, { field: 'price', operator: 'lt', value: '0' }] }, fields: [{ field: '*', fn: 'count' }], groupBy: ['price'] });
+        expect(keys.groups).toEqual([{ keys: { price: '-3' }, values: { 'count_*': 1 } }]);
+      }, 60_000);
+
       it('compares a URI with a URI, and a place only with null', async () => {
         const made = await provider.createObject(tenantA, 'Appointment', { place: { lat: 51.5, lon: -0.1 }, page: 'https://example.org/a' });
         const find = async (field: string, operator: 'eq' | 'neq' | 'contains' | 'exists', value: unknown) => (

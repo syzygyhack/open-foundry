@@ -19,20 +19,22 @@ import (
 	"github.com/google/cel-go/interpreter"
 )
 
-// The standard library of CEL with four things of our own: `has(x)`, which is also
+// The standard library of CEL with five things of our own: `has(x)`, which is also
 // false for null, `duration`, which reads ISO 8601, `timestamp`, which has milliseconds,
-// and `actor.hasRole`.
+// `decimal`, and `actor.hasRole`.
 func newEnvironment() (*cel.Env, error) {
 	return cel.NewCustomEnv(
 		cel.StdLib(cel.StdLibSubset(&env.LibrarySubset{
 			ExcludeMacros:    []string{"has"},
 			ExcludeFunctions: []*env.Function{env.NewFunction("duration"), env.NewFunction("timestamp")},
 		})),
-		// `unitCost > 0`: a Float and a whole number.
+		// `weight > 0`: a Float and a whole number.
 		cel.CrossTypeNumericComparisons(true),
 		cel.ASTValidators(cel.ValidateRegexLiterals(), cel.ValidateTimestampLiterals()),
 		cel.Macros(cel.GlobalMacro("has", 1, expandHas)),
 		cel.Function("duration", cel.Overload("string_to_duration", []*cel.Type{cel.StringType}, cel.DurationType, cel.UnaryBinding(durationOf))),
+		// Without a type, since CEL knows of no comparison with a type that is not its own.
+		cel.Function("decimal", cel.Overload("string_to_decimal", []*cel.Type{cel.StringType}, cel.DynType, cel.UnaryBinding(decimalOf))),
 		cel.Function("timestamp",
 			cel.Overload("string_to_timestamp", []*cel.Type{cel.StringType}, cel.TimestampType, cel.UnaryBinding(timestampOf)),
 			cel.Overload("timestamp_to_timestamp", []*cel.Type{cel.TimestampType}, cel.TimestampType, cel.UnaryBinding(func(t ref.Val) ref.Val { return t }))),
@@ -246,6 +248,9 @@ func (c *comparison) pair(a, b ref.Val) {
 	if c.count++; c.count > MaxSteps {
 		return
 	}
+	if problem := mixed(a, b); problem != "" {
+		panic(problem)
+	}
 	switch a := a.(type) {
 	case traits.Mapper:
 		if b, ok := b.(traits.Mapper); ok {
@@ -267,6 +272,9 @@ func (c *comparison) pair(a, b ref.Val) {
 		}
 	}
 }
+
+// refusals are the reasons for which a comparison is stopped before CEL makes it.
+var refusals = []string{inexact, decimalFirst, onlyNumbers}
 
 func (c *comparison) maps(a, b traits.Mapper) {
 	if sizeOf(a) != sizeOf(b) {

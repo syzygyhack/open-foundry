@@ -5,7 +5,7 @@
 import type { FieldDefinition, ParsedSchema } from '@openfoundry/odl';
 
 /** What is known of a value beforehand: whole numbers, and where to find them. */
-export type RuleShape = 'Int' | 'Any' | { list: RuleShape } | { fields: Readonly<Record<string, RuleShape>> };
+export type RuleShape = 'Int' | 'Decimal' | 'Any' | { list: RuleShape } | { fields: Readonly<Record<string, RuleShape>> };
 
 export interface Rule {
   /** Where the rule stands, such as `AdmitPatient, precondition 2`. */
@@ -56,7 +56,7 @@ const shapesOf = once((schema) => {
 });
 
 function fieldShape(field: FieldDefinition, shapes: ReadonlyMap<string, RuleShape>): RuleShape {
-  const one = field.type.name === 'Int' ? 'Int' : shapes.get(field.type.name) ?? 'Any';
+  const one = field.type.name === 'Int' || field.type.name === 'Decimal' ? field.type.name : shapes.get(field.type.name) ?? 'Any';
   return field.type.isList ? { list: one } : one;
 }
 

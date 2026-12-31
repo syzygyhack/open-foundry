@@ -59,6 +59,7 @@ export const baseSchema: OntologySchema = {
         { name: 'length', type: 'Duration' },
         { name: 'place', type: 'GeoPoint' },
         { name: 'page', type: 'URI' },
+        { name: 'price', type: 'Decimal' },
         { name: 'duration', type: 'Int' },
         { name: 'status', type: 'String' },
         { name: 'notes', type: 'String' },

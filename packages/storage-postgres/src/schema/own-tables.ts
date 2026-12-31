@@ -1,5 +1,7 @@
 /** The tables of the platform itself that were made without the name of a schema up to v0.4.5. */
 
+import { assertFilterFields, isDecimal } from '@openfoundry/spi';
+import type { AggregateQuery, FilterExpression, OntologySchema } from '@openfoundry/spi';
 import type { Queryable } from '../transactions/index.js';
 
 /**
@@ -25,4 +27,53 @@ export async function typesUnderV04(q: Queryable): Promise<string[]> {
   const { rows } = await q.query<{ schema: Record<'objectTypes' | 'linkTypes', Type[] | undefined> }>(`SELECT schema FROM ${found.here} ORDER BY version`);
   const of = (types: Type[] = []) => types.map(({ name, fields = [] }) => ({ name, properties: fields.map((f) => ({ name: f.name, type: f.type.name })) }));
   return rows.map(({ schema }) => JSON.stringify({ objectTypes: of(schema.objectTypes), linkTypes: of(schema.linkTypes) }));
+}
+
+/**
+ * Writes what saved sets compare with in the form that a field takes now: money, which was a
+ * number, as text, and a day, which v0.4 gave as a time, as a day. What cannot be written so stays,
+ * and is refused when the set is run.
+ */
+export async function settleSavedSets(q: Queryable, { objectTypes }: OntologySchema): Promise<void> {
+  if (!(await q.query<{ there: boolean }>("SELECT to_regclass('public._object_sets') IS NOT NULL there")).rows[0]!.there) return;
+  const forms = new Map(objectTypes.map(({ name, properties }) => [name, new Map(properties.map((p) => [p.name, p.type]))]));
+  const { rows } = await q.query<{ id: string; type: string; filter: FilterExpression | null; aggregation: AggregateQuery | null }>(
+    'SELECT id, object_type AS type, filter, aggregation FROM public._object_sets WHERE filter IS NOT NULL OR aggregation IS NOT NULL');
+  for (const { id, type, filter, aggregation } of rows) {
+    const fields = forms.get(type);
+    if (!fields) continue;
+    const now = JSON.stringify([filter && settled(filter, fields), aggregation && { ...aggregation, ...(aggregation.filter ? { filter: settled(aggregation.filter, fields) } : {}) }]);
+    if (now !== JSON.stringify([filter, aggregation])) {
+      await q.query('UPDATE public._object_sets SET filter = $2::jsonb -> 0, aggregation = $2::jsonb -> 1 WHERE id = $1', [id, now]);
+    }
+  }
+}
+
+/** v0.4 saved anything as a filter. What is none stays as it is: in part it could match everything. */
+function settled(filter: FilterExpression, fields: ReadonlyMap<string, string>): FilterExpression {
+  try {
+    assertFilterFields(undefined, 'object', '', filter);
+  } catch {
+    return filter;
+  }
+  return withForms(filter, fields);
+}
+
+/** 1e-8 is 0.00000001. A large number with an exponent is no Decimal that a Float could hold. */
+function plain(value: number): string {
+  const [, sign, digits, zeros] = /^(-?)([\d.]+)e-(\d+)$/.exec(String(value)) ?? [];
+  return digits ? `${sign}0.${'0'.repeat(Number(zeros) - 1)}${digits.replace('.', '')}` : String(value);
+}
+
+function withForms(node: FilterExpression, fields: ReadonlyMap<string, string>): FilterExpression {
+  if ('field' in node) {
+    const type = fields.get(node.field);
+    const one = (value: unknown): unknown => {
+      if (type === 'Decimal' && typeof value === 'number' && isDecimal(plain(value))) return plain(value);
+      return type === 'Date' && typeof value === 'string' ? value.replace(/T00:00:00(\.0+)?Z$/, '') : value;
+    };
+    return { ...node, value: Array.isArray(node.value) ? node.value.map(one) : one(node.value) };
+  }
+  const { and, or, not } = node;
+  return { ...(and ? { and: and.map((n) => withForms(n, fields)) } : {}), ...(or ? { or: or.map((n) => withForms(n, fields)) } : {}), ...(not ? { not: withForms(not, fields) } : {}) };
 }

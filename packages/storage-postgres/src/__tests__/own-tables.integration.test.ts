@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
-import type { RequestContext } from '@openfoundry/spi';
+import type { FilterExpression, OntologySchema, RequestContext } from '@openfoundry/spi';
 import { PostgresObjectSetStore } from '../object-sets/postgres-object-set-store.js';
 import { PostgresStorageProvider } from '../postgres-storage-provider.js';
 import { PostgresSchemaRegistry } from '../schema-registry/postgres-schema-registry.js';
@@ -32,6 +32,44 @@ describe.skipIf(!PG_TEST_URL)('the tables of the platform itself', () => {
     if (made) await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
     await admin.end();
   }, 200_000);
+
+  it('compare money and days in saved sets as they are written now', async () => {
+    const schema: OntologySchema = {
+      version: 1, linkTypes: [],
+      objectTypes: [{ name: 'Payment', properties: [{ name: 'amount', type: 'Decimal' }, { name: 'day', type: 'Date' }, { name: 'rate', type: 'Float' }, { name: 'paidAt', type: 'DateTime' }] }],
+    };
+    await provider.applySchema(ctx, { ...schema, objectTypes: [] });
+    // Saved by v0.4.5.
+    const old = {
+      and: [
+        { field: 'amount', operator: 'gt', value: 10000.5 }, { or: [{ not: { field: 'amount', operator: 'in', value: [0.1, 7, 0.00000001, -0.00000012, null] } }] }, { field: 'amount', operator: 'eq', value: 1e-12 },
+        { field: 'day', operator: 'gte', value: '2026-01-31T00:00:00.000Z' }, { field: 'day', operator: 'lt', value: '2026-02-28' },
+        { field: 'rate', operator: 'gt', value: 10.5 }, { field: 'paidAt', operator: 'gt', value: '2026-01-31T00:00:00.000Z' },
+      ],
+    };
+    const sets = new PostgresObjectSetStore(provider.pool);
+    const { id } = await sets.create(ctx, { name: 'large', objectType: 'Payment', isPublic: false, createdBy: 'a', tenantId: 't', filter: old as FilterExpression, aggregation: { fields: [{ field: 'amount', fn: 'sum' }], filter: { field: 'amount', operator: 'lt', value: 5 } } });
+    await sets.create(ctx, { name: 'other', objectType: 'Gone', isPublic: false, createdBy: 'a', tenantId: 't', filter: old as FilterExpression });
+    // v0.4.5 took anything for a filter. It must not become one that matches everything.
+    const broken = [{ amount: { gt: 21000 } }, { and: { field: 'amount', operator: 'gt', value: 5 } }, { or: ['x'] }, 'amount > 5', { field: 'amount', value: 5 }];
+    for (const [n, filter] of broken.entries()) await sets.create(ctx, { name: `broken ${n}`, objectType: 'Payment', isPublic: false, createdBy: 'a', tenantId: 't', filter: filter as never });
+    await provider.applySchema(ctx, schema);
+    for (const [n, filter] of broken.entries()) expect((await sets.getByName(ctx, `broken ${n}`))!.filter).toEqual(filter);
+
+    const now = await sets.get(ctx, id);
+    expect(now!.filter).toEqual({
+      and: [
+        { field: 'amount', operator: 'gt', value: '10000.5' }, { or: [{ not: { field: 'amount', operator: 'in', value: ['0.1', '7', '0.00000001', '-0.00000012', null] } }] },
+        // No Decimal: it is refused when the set is run.
+        { field: 'amount', operator: 'eq', value: 1e-12 },
+        { field: 'day', operator: 'gte', value: '2026-01-31' }, { field: 'day', operator: 'lt', value: '2026-02-28' },
+        { field: 'rate', operator: 'gt', value: 10.5 }, { field: 'paidAt', operator: 'gt', value: '2026-01-31T00:00:00.000Z' },
+      ],
+    });
+    expect(now!.aggregation).toEqual({ fields: [{ field: 'amount', fn: 'sum' }], filter: { field: 'amount', operator: 'lt', value: '5' } });
+    expect((await sets.getByName(ctx, 'other'))!.filter).toEqual(old);
+    await provider.pool.query('DROP TABLE public._object_sets, public._declared_types, public._domain_packs');
+  });
 
   it('move out of the schema of the role, with what is in them', async () => {
     // As v0.4.5 left them.

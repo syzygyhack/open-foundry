@@ -20,6 +20,7 @@ type Patient @objectType {
   site: URI
   age: Int
   weight: Float
+  owes: Decimal
   alone: Boolean
   data: JSON
   kin: Patient
@@ -47,6 +48,7 @@ type Act @actionType {
   times: [DateTime!] @param
   yes: Boolean @param
   count: Int @param
+  limit: Decimal @param
   data: JSON @param
 }`;
 
@@ -65,6 +67,8 @@ const check = (expression: string, odl = ODL): string[] => {
 };
 
 const ALLOWED = [
+  'patient.owes > 0', 'patient.owes <= params.limit', "patient.owes == decimal('10.50')", 'patient.owes >= patient.age', 'patient.owes < 10.5', 'patient.owes in [10, 10.5, params.limit]', 'patient.owes != null', 'has(patient.owes) && patient.owes > 0',
+  "(has(patient.owes) ? patient.owes : decimal('0')) < 30", 'patient.owes > decimal(params.text)', 'others.exists(p, p.owes > params.limit)',
   "patient.status == 'ACTIVE'", "'GONE' != patient.status", "patient.status in ['ACTIVE', 'GONE']", 'patient.status == params.status',
   'patient.ward.id == ward.id', 'patient.ward != null && patient.ward.parent.name != null', 'patient["ward"]["id"] == ward.id', 'patient.ward == null',
   'patient.kin.id != patient.id', 'patient.doctor == null', 'patient.ward.lead.id == patient.doctor.id', "patient.id == params.text",
@@ -93,6 +97,20 @@ describe('a rule', () => {
 
   it.each([
     ['patient.nmae == null', /Patient has no field "nmae"/],
+    ['0 < patient.owes', /write the Decimal first/],
+    ['10.5 == patient.owes', /write the Decimal first/],
+    ['patient.age in [patient.owes]', /write the Decimal first/],
+    ["patient.owes == '10.50'", /decimal\('10\.50'\)/],
+    ['patient.owes > params.text', /decimal\(params\.text\)/],
+    ['patient.owes == params.data.n', /decimal\(params\.data\.n\)/],
+    ['params.data.n < patient.owes', /decimal\(params\.data\.n\)/],
+    ['patient.owes == patient.alone', /a Decimal, .* a Boolean/],
+    ['patient.owes + params.limit > 0', /rules cannot calculate with a Decimal/],
+    ['patient.owes * 2.0 > 0', /rules cannot calculate with a Decimal/],
+    ['-patient.owes < 0', /no negative/],
+    ['double(patient.owes) > 0.5', /double cannot take patient\.owes/],
+    ['(has(patient.owes) ? patient.owes : 0) < 30', /different types/],
+    ["decimal('1e5') < patient.owes", /not a Decimal/],
     ['patient["nmae"] == null', /Patient has no field "nmae"/],
     ['patient.ward.nmae == null', /Ward has no field "nmae"/],
     ["others.exists(p, p.nmae == 'x')", /Patient has no field "nmae"/],
@@ -222,10 +240,10 @@ describe('a rule', () => {
     const evaluator = await RuleEvaluator.start(rules, { limits: { threads: 1 } });
     const patient = {
       id: 'p1', name: 'Ada', status: 'ACTIVE', born: '1990-01-31', seen: '2026-01-31T10:00:00.000Z', stay: 'P1DT2H',
-      site: 'https://example.org', age: 41, weight: 60, alone: true, data: { a: { b: { x: 1 } } }, kin: 'p2', doctor: 'd1',
+      site: 'https://example.org', age: 41, weight: 60, owes: '10.500000000', alone: true, data: { a: { b: { 11: 1 } } }, kin: 'p2', doctor: 'd1',
     };
     const ward = { id: 'w1', name: 'A', lead: 'd1', parent: { id: 'w2', name: 'B', lead: null } };
-    const params = { text: 'x', kind: 'OTHER', status: 'GONE', tags: ['x'], place: { lat: 51.5, lon: -0.1 }, day: '2026-01-31', days: ['2026-01-31'], time: '2026-01-31T11:00:00+01:00', times: ['2026-01-31T10:00:00Z'], yes: true, count: 3, data: { list: [{ y: 'z' }], seen: '2026-01-31T10:00:00Z', exact: '2026-01-31T10:00:00.123999Z', n: 4, s: 'y', no: false } };
+    const params = { text: '11', kind: 'OTHER', status: 'GONE', tags: ['x'], place: { lat: 51.5, lon: -0.1 }, day: '2026-01-31', days: ['2026-01-31'], time: '2026-01-31T11:00:00+01:00', times: ['2026-01-31T10:00:00Z'], yes: true, count: 3, limit: '10.50', data: { list: [{ y: 'z' }], seen: '2026-01-31T10:00:00Z', exact: '2026-01-31T10:00:00.123999Z', n: 4, s: 'y', no: false } };
     const values = {
       ...params, patient: { ...patient, ward }, ward, others: [{ ...patient, ward: null }], params,
       actor: { id: 'u', type: 'user', roles: ['admin'] }, now: '2026-02-01T00:00:00.000Z',
@@ -236,8 +254,9 @@ describe('a rule', () => {
         const facts = ruleFacts(schema, rule.types, values);
         answers.set(rule.expression, await evaluator.evaluate(rule.id, facts.values, { unknown: facts.unknown }).catch((err: unknown) => { throw new Error(`${rule.expression}: ${String(err)}`); }));
       }
-      for (const yes of ["patient.born == '1990-01-31'", 'timestamp(patient.seen) == timestamp(params.time)', 'timestamp(patient.seen).getFullYear() == 2026', 'params.days == [params.day]', 'timestamp(params.times[0]) == timestamp(params.time)',
+      for (const yes of ["patient.owes == decimal('10.50')", 'patient.owes <= params.limit', 'patient.owes in [10, 10.5, params.limit]', "patient.born == '1990-01-31'", 'timestamp(patient.seen) == timestamp(params.time)', 'timestamp(patient.seen).getFullYear() == 2026', 'params.days == [params.day]', 'timestamp(params.times[0]) == timestamp(params.time)',
         ...ALLOWED.filter((rule) => rule.includes('.123456Z'))]) expect(answers.get(yes), yes).toBe(true);
+      expect(answers.get('patient.owes < 10.5')).toBe(false);
       expect(answers.get("duration(patient.stay) < duration('P1DT2H')")).toBe(false);
     } finally {
       await evaluator.close();

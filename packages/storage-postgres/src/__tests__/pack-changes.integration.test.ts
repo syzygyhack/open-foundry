@@ -189,6 +189,32 @@ describe.skipIf(!PG_TEST_URL)('a changed pack, on filled tables', () => {
     expect(await now.getObject(ctx, 'PcItem', ids[1]!)).toMatchObject({ size: 2 });
   });
 
+  it('turns numbers into Decimals as they were written, and refuses what does not fit', async () => {
+    const as = (type: string, name = 'size') => schemaOf([text('name'), text('note'), { name, type }]);
+    const old = await start(as('Float', 'price'));
+    const written = [9.99, 0.1, 12345678901234.56, 9e15, -3];
+    const made = [];
+    for (const price of written) made.push((await old.createObject(ctx, 'PcItem', { price }))._id);
+    const before = await everything();
+    // Nothing is rounded, also not what a computer makes of 0.1 + 0.2.
+    for (const price of [0.00000000012, 0.1 + 0.2, 1e23]) {
+      const wrong = (await old.createObject(ctx, 'PcItem', { price }))._id;
+      await expect(start(as('Decimal', 'price')), String(price)).rejects.toThrow(new RegExp(`PcItem\\.price.*\\(${wrong}\\)`));
+      await old.deleteObject(ctx, 'PcItem', wrong, 'hard');
+    }
+    expect(await everything()).toEqual(before);
+
+    const now = await start(as('Decimal', 'price'));
+    const prices = [];
+    for (const id of made) prices.push((await now.getObject(ctx, 'PcItem', id))!['price']);
+    expect(prices).toEqual(['9.99', '0.1', '12345678901234.56', '9000000000000000', '-3']);
+    expect((await now.getObjectAtVersion(ctx, 'PcItem', made[0]!, 1))!['price']).toBe('9.99');
+    await expect(start(as('Float', 'price'))).rejects.toThrow(/PcItem\.price/);
+
+    // Whole numbers.
+    expect(await (await start(as('Decimal'))).getObject(ctx, 'PcItem', ids[0]!)).toMatchObject({ size: '1' });
+  });
+
   it('does not lose a value that is written while a type changes', async () => {
     await admin.pool.query(`UPDATE ${dataSchema}.pc_item SET size = NULL; UPDATE ${dataSchema}.pc_item_history SET size = NULL`);
     const writer = await admin.pool.connect();

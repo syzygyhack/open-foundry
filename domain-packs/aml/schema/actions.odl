@@ -34,7 +34,7 @@ type FileReport @actionType(roles: ["compliance_officer", "bsa_officer"]) {
   investigationCase: Case! @param(permission: "can_file_report")
   sarNumber: String! @param
   narrative: String! @param
-  amount: Float! @param
+  amount: Decimal! @param
   reportingEntity: String! @param
 }
 

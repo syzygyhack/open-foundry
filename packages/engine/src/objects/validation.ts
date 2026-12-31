@@ -14,7 +14,7 @@ import type {
   RequestContext,
   StorageProvider,
 } from '@openfoundry/spi';
-import { isDay, isDuration, isPlace, isPlatformError, isTime, isUri } from '@openfoundry/spi';
+import { isDay, isDecimal, isDuration, isPlace, isPlatformError, isTime, isUri } from '@openfoundry/spi';
 import type {
   ParsedSchema,
   ObjectType,
@@ -55,6 +55,7 @@ const SCALAR_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   Date: isDay,
   DateTime: isTime,
   Duration: isDuration,
+  Decimal: isDecimal,
   GeoPoint: isPlace,
   // PostgreSQL reads a text as JSON, so "5" would be stored as the number and "a" not at
   // all. A Date and NaN are no JSON either.
@@ -63,7 +64,7 @@ const SCALAR_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
 };
 
 /** How a value of the type is written, for a message. */
-const EXAMPLES: Record<string, string> = { Date: ', such as 2026-01-31', DateTime: ', such as 2026-01-31T10:00:00Z', Duration: ', such as P1DT2H', GeoPoint: ', such as { "lat": 51.5, "lon": -0.13 }', URI: ', such as https://example.org' };
+const EXAMPLES: Record<string, string> = { Date: ', such as 2026-01-31', DateTime: ', such as 2026-01-31T10:00:00Z', Duration: ', such as P1DT2H', Decimal: ', in quotes, such as "10.50"', GeoPoint: ', such as { "lat": 51.5, "lon": -0.13 }', URI: ', such as https://example.org' };
 
 /**
  * Validates properties for an object create or update. No failure repeats a value: an

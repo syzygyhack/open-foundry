@@ -1016,7 +1016,9 @@ paths:
         - name: filter[amount]
           in: query
           schema:
-            type: number
+            type: string
+            pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+            description: An exact number, such as "10.50"
           description: Only those whose amount is this
         - name: filter[currency]
           in: query
@@ -1380,7 +1382,9 @@ paths:
                             - null
                           nullable: true
                         amount:
-                          type: number
+                          type: string
+                          pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+                          description: An exact number, such as "10.50"
                           nullable: true
                         currency:
                           type: string
@@ -2457,7 +2461,9 @@ paths:
         - name: filter[amount]
           in: query
           schema:
-            type: number
+            type: string
+            pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+            description: An exact number, such as "10.50"
           description: Only those whose amount is this
         - name: filter[reportingEntity]
           in: query
@@ -2795,7 +2801,9 @@ paths:
                           type: string
                           nullable: true
                         amount:
-                          type: number
+                          type: string
+                          pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+                          description: An exact number, such as "10.50"
                           nullable: true
                         reportingEntity:
                           type: string
@@ -7225,7 +7233,9 @@ paths:
         - name: filter[unitCost]
           in: query
           schema:
-            type: number
+            type: string
+            pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+            description: An exact number, such as "10.50"
           description: Only those whose unitCost is this
         - name: filter[currency]
           in: query
@@ -7576,7 +7586,9 @@ paths:
                           type: integer
                           nullable: true
                         unitCost:
-                          type: number
+                          type: string
+                          pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+                          description: An exact number, such as "10.50"
                           nullable: true
                         currency:
                           type: string
@@ -8933,7 +8945,9 @@ paths:
                 narrative:
                   type: string
                 amount:
-                  type: number
+                  type: string
+                  pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+                  description: An exact number, such as "10.50"
                 reportingEntity:
                   type: string
               required:
@@ -9514,7 +9528,9 @@ paths:
                 quantity:
                   type: integer
                 unitCost:
-                  type: number
+                  type: string
+                  pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+                  description: An exact number, such as "10.50"
                 currency:
                   type: string
                 requestedDeliveryDate:
@@ -10567,7 +10583,9 @@ components:
             - null
           nullable: true
         amount:
-          type: number
+          type: string
+          pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+          description: An exact number, such as "10.50"
           nullable: true
         currency:
           type: string
@@ -10769,7 +10787,9 @@ components:
           type: string
           nullable: true
         amount:
-          type: number
+          type: string
+          pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+          description: An exact number, such as "10.50"
           nullable: true
         reportingEntity:
           type: string
@@ -11283,7 +11303,9 @@ components:
           type: integer
           nullable: true
         unitCost:
-          type: number
+          type: string
+          pattern: ^-?(0|[1-9][0-9]{0,28})(\.[0-9]{1,9})?$
+          description: An exact number, such as "10.50"
           nullable: true
         currency:
           type: string
@@ -11752,8 +11774,11 @@ components:
               values:
                 type: object
                 additionalProperties:
-                  type: number
-                  nullable: true
+                  anyOf:
+                    - type: number
+                      nullable: true
+                    - type: string
+                      description: Calculated from a Decimal
             required:
               - keys
               - values

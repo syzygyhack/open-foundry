@@ -24,7 +24,8 @@ type Facts struct {
 }
 
 // ReadFacts reads {"values": {...}, "unknown": [["patient", "wards"], ...]}. A number
-// with a point or an exponent is a floating point number, every other a whole one.
+// that ends in E0, with a capital letter, is a Decimal. Any other with a point or an
+// exponent is a floating point number, and what is left a whole one.
 func ReadFacts(input []byte) (*Facts, error) {
 	decoder := json.NewDecoder(bytes.NewReader(input))
 	decoder.UseNumber()
@@ -119,6 +120,9 @@ func (f *Facts) value(v any) (ref.Val, error) {
 	case string:
 		return types.String(v), nil
 	case json.Number:
+		if text, ok := strings.CutSuffix(string(v), "E0"); ok {
+			return readDecimal(text)
+		}
 		if strings.ContainsAny(string(v), ".eE") {
 			number, err := v.Float64()
 			return types.Double(number), err

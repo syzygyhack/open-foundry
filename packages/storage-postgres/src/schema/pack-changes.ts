@@ -30,7 +30,10 @@ interface Table { columns: Map<string, Column>; indexes: Index[]; checks: Set<st
 const STORED_AS: Readonly<Record<string, string>> = { TIMESTAMPTZ: 'timestamp with time zone', TIME: 'time without time zone' };
 const storedType = (type: string): string => STORED_AS[pgType(type)] ?? pgType(type).toLowerCase();
 /** Conversions in which no value changes. */
-const WIDER = new Set(['integer > double precision']);
+const WIDER = new Set(['integer > double precision', 'integer > numeric(38,9)']);
+const FLOAT_TO_DECIMAL = 'double precision > numeric(38,9)';
+/** From here on a Float does not have every whole number, and there are two ways to write some. */
+const EXACT_FLOAT = 2 ** 53;
 
 const quoted = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 export const columnOf = (field: string): string => physicalName(snakeCase(field));
@@ -150,14 +153,19 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
         if (!there) {
           toHold(`ALTER TABLE ${at(t)} ADD COLUMN ${quoted(column)} ${pgType(type)}${fill && t === table ? ` DEFAULT ${pgLiteral(defaultValue)}` : ''}`);
         } else if (there.type !== storedType(type)) {
-          const wider = WIDER.has(`${there.type} > ${storedType(type)}`);
-          if (!wider && await hasValues(t, column)) {
+          const change = `${there.type} > ${storedType(type)}`;
+          const wider = WIDER.has(change);
+          // Through text, as a cast would keep 15 digits.
+          const exact = `${quoted(column)}::text::numeric`;
+          if (change === FLOAT_TO_DECIMAL) {
+            if (await inTheWay(t, `NOT (abs(${exact}) < ${EXACT_FLOAT} AND ${exact} = round(${exact}, 9))`, `${what} has a number that a Decimal cannot hold without rounding it, in${t === table ? '' : ' the history of'}`, [], true)) break;
+          } else if (!wider && await hasValues(t, column)) {
             plan.problems.push({ holds: true, text: `${what} was stored as ${there.type}, has values, and cannot become ${type}. Add a new field instead` });
             break;
           }
           toHold(
             `ALTER TABLE ${at(t)} ALTER COLUMN ${quoted(column)} DROP DEFAULT`,
-            `ALTER TABLE ${at(t)} ALTER COLUMN ${quoted(column)} TYPE ${pgType(type)} USING ${wider ? `${quoted(column)}::${pgType(type)}` : 'NULL'}`,
+            `ALTER TABLE ${at(t)} ALTER COLUMN ${quoted(column)} TYPE ${pgType(type)} USING ${change === FLOAT_TO_DECIMAL ? exact : wider ? `${quoted(column)}::${pgType(type)}` : 'NULL'}`,
           );
         }
       }

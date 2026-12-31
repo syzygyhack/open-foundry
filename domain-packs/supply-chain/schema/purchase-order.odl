@@ -12,7 +12,7 @@ type PurchaseOrder @objectType {
   supplier: Supplier! @relation(name: "ordered_from")
   product: Product!
   quantity: Int! @constraint(expr: "value > 0")
-  unitCost: Float! @constraint(expr: "value > 0")
+  unitCost: Decimal! @constraint(expr: "value > 0")
   currency: String!
   requestedDeliveryDate: DateTime!
   notes: String

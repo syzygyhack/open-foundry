@@ -167,7 +167,7 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       const at = '2026-01-01T00:00:00Z';
       const customer = await aml.create('Customer', { externalId: 'X1', name: 'n', type: 'INDIVIDUAL', riskLevel: 'LOW', kycStatus: 'VERIFIED', country: 'GB' });
       const account = await aml.create('Account', { accountNumber: 'A1', type: 'CHECKING', status: 'ACTIVE', currency: 'GBP', customer, openDate: '2026-01-01' });
-      const transaction = await aml.create('Transaction', { referenceId: 'T1', type: 'WIRE', status: 'CLEARED', amount: 5, currency: 'GBP', sourceAccount: account, transactionDate: at });
+      const transaction = await aml.create('Transaction', { referenceId: 'T1', type: 'WIRE', status: 'CLEARED', amount: '5.00', currency: 'GBP', sourceAccount: account, transactionDate: at });
       const made = async (name: string, params: Record<string, unknown>, type: string) => {
         const result = await aml.run(name, params);
         expect(result.errors, name).toEqual([]);
@@ -176,7 +176,7 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       const investigationCase = await made('OpenCase', { caseNumber: 'C-all', priority: 'HIGH', assignedAnalyst: 'x' }, 'Case');
       const alert = await made('FlagTransaction', { transaction, customer, alertNumber: 'AL1', severity: 'HIGH', ruleName: 'r' }, 'Alert');
       await runAll(aml, [['AssignAlertToCase', { alert, investigationCase }], ['FreezeAccount', { account, reason: 'r' }]]);
-      const sar = await made('FileReport', { investigationCase, sarNumber: 'S1', narrative: 'n', amount: 5, reportingEntity: 'e' }, 'SuspiciousActivityReport');
+      const sar = await made('FileReport', { investigationCase, sarNumber: 'S1', narrative: 'n', amount: '5.00', reportingEntity: 'e' }, 'SuspiciousActivityReport');
       await runAll(aml, [['SubmitReport', { sar, investigationCase }]]);
       expect(aml.notRun()).toEqual([]);
     }, 60_000);
@@ -189,7 +189,7 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       const product = await supply.create('Product', { sku: 'P1', name: 'p', category: 'c', unitOfMeasure: 'each', reorderPoint: 1, reorderQuantity: 1 });
       const inventoryRecord = await supply.create('InventoryRecord', { quantity: 1, reservedQuantity: 0, stockLevel: 'LOW', product, facility: destination });
       const order = async (orderNumber: string) => {
-        const result = await supply.run('CreateOrder', { supplier, product, orderNumber, quantity: 2, unitCost: 1.5, currency: 'GBP', requestedDeliveryDate: at });
+        const result = await supply.run('CreateOrder', { supplier, product, orderNumber, quantity: 2, unitCost: '1.50', currency: 'GBP', requestedDeliveryDate: at });
         expect(result.errors).toEqual([]);
         return result.affectedObjects[0]!.id;
       };
@@ -230,7 +230,7 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
         preconditions: ["patient.dateOfBirth == '1950-01-01'", "patient.dateOfBirth < '1950-01-02'", 'patient.currentWard == null'].map((expr) => ({ expr, error: expr })),
       };
       expect((await nhs.check(manifest, { patient, destination: 'HOME' })).errors).toEqual([]);
-      const order = await supply.create('PurchaseOrder', { orderNumber: 'R1', status: 'DRAFT', supplier: 'S1', product: 'P1', quantity: 1, unitCost: 1, currency: 'GBP', requestedDeliveryDate: '2026-05-01T01:00:00+01:00' });
+      const order = await supply.create('PurchaseOrder', { orderNumber: 'R1', status: 'DRAFT', supplier: 'S1', product: 'P1', quantity: 1, unitCost: '1', currency: 'GBP', requestedDeliveryDate: '2026-05-01T01:00:00+01:00' });
       const rules = { ...supply.manifest('CancelOrder'), effects: [], preconditions: ["order.supplier.id == 'S1'", 'order.product != null', "timestamp(order.requestedDeliveryDate) == timestamp('2026-05-01T00:00:00Z')"].map((expr) => ({ expr, error: expr })) };
       expect((await supply.check(rules, { order, reason: 'r' })).errors).toEqual([]);
     }, 60_000);

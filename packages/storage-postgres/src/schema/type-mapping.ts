@@ -10,6 +10,7 @@ const ODL_TO_PG: Record<string, string> = {
   String: 'TEXT',
   Int: 'INTEGER',
   Float: 'DOUBLE PRECISION',
+  Decimal: 'NUMERIC(38,9)',
   Boolean: 'BOOLEAN',
   ID: 'TEXT',
 
