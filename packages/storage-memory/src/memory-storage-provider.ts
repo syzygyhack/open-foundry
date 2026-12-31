@@ -41,7 +41,9 @@ import {
   assertLinkType,
   assertFilterFields,
   assertFields,
-  aggregateFields,
+  assertAggregate,
+  isDay,
+  isTime,
   systemFilterKey,
   SchemaGuardError,
   encodeLinkCursor,
@@ -93,6 +95,12 @@ function evaluateFilter(obj: Record<string, unknown>, filter: FilterExpression):
   return true;
 }
 
+/** A number, a day or a time, as something that has an order. All else has none here: any comparison with NaN is false. */
+function inOrder(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return isDay(value) || isTime(value) ? Date.parse(value) : NaN;
+}
+
 function evaluateFieldPredicate(obj: Record<string, unknown>, pred: FieldPredicate): boolean {
   // System fields may be named either way (_deleted_at, _deletedAt), as on
   // Postgres, where both reach the same column.
@@ -109,13 +117,13 @@ function evaluateFieldPredicate(obj: Record<string, unknown>, pred: FieldPredica
     case 'neq':
       return val !== want;
     case 'gt':
-      return typeof val === 'number' && typeof pred.value === 'number' && val > pred.value;
+      return inOrder(val) > inOrder(pred.value);
     case 'gte':
-      return typeof val === 'number' && typeof pred.value === 'number' && val >= pred.value;
+      return inOrder(val) >= inOrder(pred.value);
     case 'lt':
-      return typeof val === 'number' && typeof pred.value === 'number' && val < pred.value;
+      return inOrder(val) < inOrder(pred.value);
     case 'lte':
-      return typeof val === 'number' && typeof pred.value === 'number' && val <= pred.value;
+      return inOrder(val) <= inOrder(pred.value);
     case 'in':
       return Array.isArray(pred.value) && (pred.value as unknown[]).some((v) => (v === undefined ? null : v) === val);
     case 'contains':
@@ -750,7 +758,7 @@ export class MemoryStorageProvider implements StorageProvider {
   async aggregateObjects(ctx: RequestContext, type: string, query: AggregateQuery): Promise<AggregateResult> {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
-    this._guardFields('object', type, aggregateFields(query));
+    assertAggregate(this._guardSchema(), type, query);
     if (!query.fields || query.fields.length === 0) {
       throw new Error('Aggregate query must specify at least one field');
     }

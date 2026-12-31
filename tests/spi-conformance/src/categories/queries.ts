@@ -117,6 +117,54 @@ export function registerQueryTests(name: string, factory: ProviderFactory): void
         await expect(provider.aggregateObjects(tenantA, 'Patient', { fields: [{ field: 'nonexistent', fn: 'max' }] })).rejects.toMatchObject(refused);
       });
 
+      it('finds by days, times and durations, and rejects what is none with INVALID_FILTER', async () => {
+        const made = await provider.createObject(tenantA, 'Appointment', { day: '1990-07-02', startsAt: '2026-07-01T09:30:00.000Z', length: 'PT45M' });
+        expect(made).toMatchObject({ day: '1990-07-02', startsAt: '2026-07-01T09:30:00.000Z', length: 'PT45M' });
+        const find = (field: string, value: unknown, operator: 'eq' | 'in' | 'contains' = 'eq') => provider.queryObjects(tenantA, 'Appointment', { not: { not: { field, operator, value } } });
+        for (const [field, value] of [['day', '1990-07-02'], ['startsAt', '2026-07-01T09:30:00.000Z'], ['length', 'PT45M']] as const) {
+          expect((await find(field, value)).items.map((o) => o._id), field).toEqual([made._id]);
+          expect((await find(field, [value], 'in')).items, field).toHaveLength(1);
+        }
+        const range = async (field: string, operator: 'gt' | 'gte' | 'lt' | 'lte', value: string) => (await provider.queryObjects(tenantA, 'Appointment', { field, operator, value })).items.length;
+        for (const [field, before, same, after] of [['day', '1990-07-01', '1990-07-02', '1990-07-03'], ['startsAt', '2026-07-01T10:29:59+01:00', '2026-07-01T10:30:00+01:00', '2026-07-01T09:30:01Z']] as const) {
+          expect([await range(field, 'gt', before), await range(field, 'gt', same), await range(field, 'gte', same), await range(field, 'gte', after)], field).toEqual([1, 0, 1, 0]);
+          expect([await range(field, 'lt', after), await range(field, 'lt', same), await range(field, 'lte', same), await range(field, 'lte', before)], field).toEqual([1, 0, 1, 0]);
+        }
+        const wrong: Array<[string, unknown]> = [
+          ['day', '02/07/1990'], ['day', '1990-02-30'], ['day', 'tomorrow'], ['day', '1990-07-02T00:00:00Z'], ['day', 19900702],
+          ['startsAt', '2026-07-01'], ['startsAt', '2026-07-01T09:30:00'], ['startsAt', 'now'], ['_createdAt', 'yesterday'], ['length', '45 minutes'], ['length', 'P'],
+        ];
+        for (const [field, value] of wrong) {
+          await expect(find(field, value), `${field} ${String(value)}`).rejects.toMatchObject({ code: 'INVALID_FILTER' });
+          await expect(find(field, [value], 'in'), `${field} ${String(value)}`).rejects.toMatchObject({ code: 'INVALID_FILTER' });
+        }
+        await expect(find('day', '1990', 'contains')).rejects.toMatchObject({ code: 'INVALID_FILTER' });
+        for (const [field, value] of [['day', '9999-12-31'], ['day', '0001-01-01'], ['startsAt', '9999-12-31T23:59:59.999999999-15:59'], ['length', 'P9999Y999999M'], ['length', 'PT99999999H99999999M999999999.999999S']] as const) {
+          expect((await find(field, value)).items, value).toEqual([]);
+        }
+      });
+
+      it('compares a URI with a URI, and a place only with null', async () => {
+        const made = await provider.createObject(tenantA, 'Appointment', { place: { lat: 51.5, lon: -0.1 }, page: 'https://example.org/a' });
+        const find = async (field: string, operator: 'eq' | 'neq' | 'contains' | 'exists', value: unknown) => (
+          await provider.queryObjects(tenantA, 'Appointment', { and: [{ field: '_id', operator: 'eq', value: made._id }, { field, operator, value }] })).items.length;
+        expect(await find('page', 'eq', 'https://example.org/a')).toBe(1);
+        expect(await find('page', 'contains', 'example')).toBe(1);
+        expect(await find('place', 'neq', null)).toBe(1);
+        expect(await find('place', 'exists', true)).toBe(1);
+        await expect(find('page', 'eq', 'example')).rejects.toMatchObject({ code: 'INVALID_FILTER' });
+        await expect(provider.aggregateObjects(tenantA, 'Appointment', { fields: [{ field: '*', fn: 'count' }], groupBy: ['place'] })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+        for (const value of [{ lat: 51.5, lon: -0.1 }, '{"lat":51.5,"lon":-0.1}']) await expect(find('place', 'eq', value)).rejects.toMatchObject({ code: 'INVALID_FILTER' });
+      });
+
+      it('calculates with numbers only', async () => {
+        await expect(provider.aggregateObjects(tenantA, 'Appointment', { fields: [{ field: '*', fn: 'max' }] })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+        for (const field of ['day', 'startsAt', 'length', 'status']) {
+          await expect(provider.aggregateObjects(tenantA, 'Appointment', { fields: [{ field, fn: 'max' }] }), field).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+          await expect(provider.aggregateObjects(tenantA, 'Appointment', { fields: [{ field, fn: 'count' }] }), field).resolves.toBeDefined();
+        }
+      });
+
       it('rejects inherited JavaScript names as undeclared fields', async () => {
         for (const field of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
           await expect(

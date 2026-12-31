@@ -8,6 +8,7 @@
 
 // Scalar types
 export type { DateTime, Duration } from './scalars.js';
+export { isDay, isDuration, isPlace, isTime, isUri } from './scalars.js';
 
 // Error model (Section 8.8)
 export type { ErrorCategory, ErrorCode, PlatformError } from './errors.js';
@@ -116,6 +117,6 @@ export {
   assertLinkType,
   assertFilterFields,
   assertFields,
-  aggregateFields,
+  assertAggregate,
   filterFields,
 } from './schema-guards.js';

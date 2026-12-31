@@ -365,9 +365,9 @@ describe('CDM dataset export (v0.2.0 B3)', () => {
     expect(lines[1]).toContain('given');
   });
 
-  it('serialises Date-valued columns as clean ISO in CSV (no double-quoting)', async () => {
+  it('writes days as they are in CSV (no double-quoting)', async () => {
     const dateRows = [
-      { _id: 'p-9', _version: 1, nhsNumber: '999', name: 'Date Pat', status: 'ACTIVE', dateOfBirth: new Date('1992-07-20T00:00:00.000Z') },
+      { _id: 'p-9', _version: 1, nhsNumber: '999', name: 'Date Pat', status: 'ACTIVE', dateOfBirth: '1992-07-20' },
     ];
     const { deps } = makeDeps({ listResult: ['*'], queryItems: dateRows });
     const router = createCdmRouter({ deps });
@@ -375,7 +375,7 @@ describe('CDM dataset export (v0.2.0 B3)', () => {
 
     const lines = (res.body as string).split('\n');
     // birthDate column carries a bare ISO date — not wrapped in extra quotes.
-    expect(lines[1]).toContain('1992-07-20T00:00:00.000Z');
+    expect(lines[1]).toMatch(/(^|,)1992-07-20(,|$)/);
     expect(lines[1]).not.toContain('"""');
   });
 

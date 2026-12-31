@@ -37,13 +37,14 @@ import type {
   SearchQuery,
   SearchResult,
 } from '@openfoundry/spi';
-import { SchemaGuardError, aggregateFields, assertFields, assertObjectType, assertLinkType, assertFilterFields } from '@openfoundry/spi';
+import { SchemaGuardError, assertAggregate, assertFields, assertObjectType, assertLinkType, assertFilterFields } from '@openfoundry/spi';
 
 // ─── Module imports ───
 import { createLogger } from '@openfoundry/observability';
 import { generateAuditDDL, generateConsentDDL, generateLineageDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
 import { moveOwnTables, typesUnderV04 } from './schema/own-tables.js';
+import { columnTypes } from './column-value.js';
 import { columnOf, declarationOf, isOlder, noLongerAllowed, planChanges } from './schema/pack-changes.js';
 import type { Declared } from './schema/pack-changes.js';
 import {
@@ -231,8 +232,8 @@ export class PostgresStorageProvider implements StorageProvider {
   private _dataSchema: string;
   private _schemas = new Map<number, OntologySchema>();
   private _currentSchemaVersion = 0;
-  /** The names under which the declared fields of each type come out of a row. */
-  private _shown = new Map<string, Set<string>>();
+  /** The declared fields of each type, by the names under which they come out of a row, with their types. */
+  private _shown = new Map<string, Map<string, string>>();
   private _idempotencyCache = new Map<string, { result: BulkMutationResult; expiresAt: number }>();
   private _idempotencyCacheTimer: ReturnType<typeof setInterval> | null = null;
   /** Idempotency cache TTL in milliseconds. Entries older than this are evicted. */
@@ -253,6 +254,9 @@ export class PostgresStorageProvider implements StorageProvider {
       connectionTimeoutMillis: 5_000,    // fail fast if Postgres unreachable
       idleTimeoutMillis: 30_000,         // release idle connections after 30s
       statement_timeout: 30_000,         // kill queries running longer than 30s
+      types: columnTypes,
+      // The only forms that the driver reads, whatever the database or the role is set to.
+      options: '-c datestyle=ISO -c intervalstyle=postgres',
     } satisfies PoolConfig);
     this._dataSchema = config.dataSchema ?? 'public';
     this._defaultIsolationLevel = config.defaultIsolationLevel ?? 'READ COMMITTED';
@@ -351,7 +355,7 @@ export class PostgresStorageProvider implements StorageProvider {
     this._currentSchemaVersion = schema.version;
     this._schemas.set(schema.version, schema);
     this._shown = new Map([...schema.objectTypes, ...schema.linkTypes].map(({ name, properties = [] }) => (
-      [name, new Set(properties.map((p) => columnOf(p.name).replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())))])));
+      [name, new Map(properties.map((p) => [columnOf(p.name).replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()), p.type]))])));
     return { success: true, fromVersion, toVersion: schema.version, appliedAt: new Date().toISOString() as DateTime, ...(outdated ? { outdated } : {}) };
   }
 
@@ -368,7 +372,13 @@ export class PostgresStorageProvider implements StorageProvider {
   _only<T extends OntologyObject | OntologyLink>(row: T): T {
     const shown = this._shown.get(row._type);
     if (!shown) return row;
-    for (const field of Object.keys(row)) if (!field.startsWith('_') && !shown.has(field)) delete (row as Record<string, unknown>)[field];
+    const fields = row as Record<string, unknown>;
+    for (const [field, value] of Object.entries(row)) {
+      if (field.startsWith('_')) continue;
+      if (!shown.has(field)) delete fields[field];
+      // A place is stored as a text.
+      else if (shown.get(field) === 'GeoPoint' && typeof value === 'string') fields[field] = JSON.parse(value);
+    }
     return row;
   }
 
@@ -423,7 +433,7 @@ export class PostgresStorageProvider implements StorageProvider {
   async aggregateObjects(ctx: RequestContext, type: string, query: AggregateQuery): Promise<AggregateResult> {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
-    this._guardFields('object', type, aggregateFields(query));
+    assertAggregate(this._guardSchema(), type, query);
     return withRetry(() => pgAggregateObjects(this._pool, ctx, type, query, this._dataSchema));
   }
 

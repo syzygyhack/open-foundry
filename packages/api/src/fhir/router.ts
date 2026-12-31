@@ -17,6 +17,7 @@
  * (auth, authz, consent) as the GraphQL layer.
  */
 
+import { isDay } from '@openfoundry/spi';
 import type { OntologyObject, FilterExpression, FieldPredicate } from '@openfoundry/spi';
 import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
@@ -174,6 +175,9 @@ async function handlePatientSearch(
     const searchFilter = buildPatientFilter(req.query);
     if (!searchFilter) {
       return operationOutcome(400, 'invalid', 'At least one search parameter is required (identifier, name, birthdate)');
+    }
+    if (req.query['birthdate'] && !isDay(req.query['birthdate'])) {
+      return operationOutcome(400, 'invalid', '"birthdate" takes a day such as 1990-05-15');
     }
 
     // SEC-14: Validate search parameters against visible fields

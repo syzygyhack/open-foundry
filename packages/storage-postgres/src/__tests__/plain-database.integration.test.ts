@@ -17,7 +17,7 @@ describe.skipIf(!PG_TEST_URL)('a database without extensions, for a role that is
   const ctx: RequestContext = { tenantId: "st-mary's", actorId: 'a' };
   const schema: OntologySchema = {
     version: 1,
-    objectTypes: [{ name: 'Ward', properties: [{ name: 'name', type: 'String', required: true }] }, { name: 'Bed', properties: [{ name: 'label', type: 'String' }] }],
+    objectTypes: [{ name: 'Ward', properties: [{ name: 'name', type: 'String', required: true }] }, { name: 'Bed', properties: [{ name: 'label', type: 'String' }, { name: 'since', type: 'Date' }, { name: 'madeAt', type: 'DateTime' }, { name: 'lasts', type: 'Duration' }] }],
     linkTypes: [{ name: 'BedInWard', fromType: 'Bed', toType: 'Ward', cardinality: 'MANY_TO_ONE', properties: [{ name: 'id', type: 'ID' }] }],
   };
   const made: string[] = [];
@@ -29,6 +29,9 @@ describe.skipIf(!PG_TEST_URL)('a database without extensions, for a role that is
     await admin.connect();
     await admin.query(`CREATE ROLE ${name} LOGIN NOSUPERUSER PASSWORD '${password}'`);
     made.unshift(`ROLE ${name}`);
+    // Whatever form somebody has chosen for psql: the driver reads only the usual one.
+    await admin.query(`ALTER ROLE ${name} SET intervalstyle = 'iso_8601'`);
+    await admin.query(`ALTER ROLE ${name} SET datestyle = 'German'`);
     await admin.query(`CREATE DATABASE ${name} OWNER ${name} TEMPLATE template0`);
     made.unshift(`DATABASE ${name} WITH (FORCE)`);
     const url = new URL(PG_TEST_URL!);
@@ -49,7 +52,9 @@ describe.skipIf(!PG_TEST_URL)('a database without extensions, for a role that is
     expect(rows).toEqual([]);
 
     const ward = await provider.createObject(ctx, 'Ward', { name: 'North' });
-    const bed = await provider.createObject(ctx, 'Bed', { label: 'N1' });
+    const times = { since: '2026-02-03', madeAt: '2026-02-03T10:00:00.000Z', lasts: 'P1DT1H30M' };
+    const bed = await provider.createObject(ctx, 'Bed', { label: 'N1', ...times });
+    expect(bed).toMatchObject(times);
     const link = await provider.createLink(ctx, 'BedInWard', bed._id, ward._id);
     expect(await provider.updateObject(ctx, 'Ward', ward._id, { name: 'South' })).toMatchObject({ name: 'South', _version: 2 });
     expect((await provider.traverse(ctx, bed._id, { steps: [{ linkType: 'BedInWard', direction: 'outbound' }] })).nodes.map((n) => n._id)).toContain(ward._id);

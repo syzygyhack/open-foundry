@@ -16,6 +16,7 @@
  */
 
 import type { AggregateQuery, FieldPredicate, FilterExpression, OntologySchema } from './ontology.js';
+import { isDay, isDuration, isTime, isUri } from './scalars.js';
 import type { ErrorCategory, ErrorCode } from './errors.js';
 
 /** An Error carrying a platform error code, as the API's error mapping reads it. */
@@ -142,15 +143,38 @@ function filterProblem(filter: unknown): string | undefined {
   return undefined;
 }
 
+/** The types of the fields that can be named: the declared properties and the system fields. */
+function typesOf(schema: OntologySchema, kind: 'object' | 'link', type: string): Map<string, string> {
+  const def = (kind === 'object' ? schema.objectTypes : schema.linkTypes).find((t) => t.name === type);
+  const system = Object.entries(kind === 'object' ? SYSTEM_FILTER_FIELDS : LINK_SYSTEM_FILTER_FIELDS);
+  return new Map([
+    ...system.map(([name, key]) => [name, key.endsWith('At') ? 'DateTime' : key === '_version' ? 'Int' : 'String'] as const),
+    ...(def?.properties ?? []).map((p) => [p.name, p.type] as const),
+  ]);
+}
+
 /** Those that are neither declared properties of the type nor system fields. */
 function undeclared(schema: OntologySchema, kind: 'object' | 'link', type: string, fields: readonly string[]): string[] {
-  const def = (kind === 'object' ? schema.objectTypes : schema.linkTypes).find((t) => t.name === type);
-  if (!def) return [];
-  const declared = new Set((def.properties ?? []).map((p) => p.name));
-  const system = kind === 'object' ? SYSTEM_FILTER_FIELDS : LINK_SYSTEM_FILTER_FIELDS;
-  // Own keys only: `in` would accept inherited names such as constructor,
-  // toString or __proto__.
-  return [...new Set(fields)].filter((f) => !declared.has(f) && !Object.hasOwn(system, f));
+  if (!(kind === 'object' ? schema.objectTypes : schema.linkTypes).some((t) => t.name === type)) return [];
+  const types = typesOf(schema, kind, type);
+  return [...new Set(fields)].filter((f) => !types.has(f));
+}
+
+const FORMS: Readonly<Record<string, { is: (value: unknown) => boolean; what: string }>> = {
+  Date: { is: isDay, what: 'a day such as 2026-01-31' },
+  DateTime: { is: isTime, what: 'a time such as 2026-01-31T10:00:00Z' },
+  Duration: { is: isDuration, what: 'a duration such as P1DT2H' },
+  URI: { is: isUri, what: 'a URI such as https://example.org' },
+  GeoPoint: { is: () => false, what: 'null only, as a place cannot be looked up yet' },
+};
+
+/** What is wrong with a comparison with a value of these types. The value is not repeated. */
+function wrongValue({ field, operator, value }: FieldPredicate, type: string | undefined): string | undefined {
+  const form = type !== undefined && Object.hasOwn(FORMS, type) ? FORMS[type]! : undefined;
+  if (!form || operator === 'exists') return undefined;
+  if (operator === 'contains' || operator === 'startsWith') return type === 'URI' ? undefined : `"${operator}" is for text, and "${field}" is of type ${type}`;
+  const values = operator === 'in' ? value as unknown[] : [value];
+  return values.every((v) => v === null || v === undefined || form.is(v)) ? undefined : `"${field}" is compared with ${form.what}`;
 }
 
 /**
@@ -163,8 +187,21 @@ export function assertFields(schema: OntologySchema | undefined, kind: 'object' 
   if (unknown.length > 0) throw new SchemaGuardError('VALIDATION_ERROR', `${type} has no field ${unknown.join(', ')}`);
 }
 
-/** The fields that an aggregate reads, but for its filter. */
-export const aggregateFields = ({ fields, groupBy }: AggregateQuery): string[] => [...(groupBy ?? []), ...(fields ?? []).map((f) => f.field).filter((f) => f !== '*')];
+/** Throws VALIDATION_ERROR if an aggregate names a field that the type does not have, or calculates with one that is no number. */
+export function assertAggregate(schema: OntologySchema | undefined, type: string, { fields = [], groupBy = [] }: AggregateQuery): void {
+  if (!hasSchema(schema)) return;
+  const calculated = fields.filter(({ fn }) => ['sum', 'avg', 'min', 'max'].includes(fn.toLowerCase()));
+  assertFields(schema, 'object', type, [...groupBy, ...fields.filter((f) => f.field !== '*' || calculated.includes(f)).map((f) => f.field)]);
+  const types = typesOf(schema, 'object', type);
+  const place = groupBy.find((field) => types.get(field) === 'GeoPoint');
+  if (place !== undefined) throw new SchemaGuardError('VALIDATION_ERROR', `${type}.${place} is a place, by which nothing can be grouped yet`);
+  for (const { fn, field } of calculated) {
+    const of = types.get(field);
+    if (of !== undefined && of !== 'Int' && of !== 'Float') {
+      throw new SchemaGuardError('VALIDATION_ERROR', `"${fn}" needs a number, and ${type}.${field} is of type ${of}`);
+    }
+  }
+}
 
 /**
  * Throws INVALID_FILTER if a part of the filter cannot be understood, or names a field that is
@@ -187,4 +224,14 @@ export function assertFilterFields(
       `Filter on ${type} names undeclared field(s): ${unknown.join(', ')}`,
     );
   }
+  const types = typesOf(schema, kind, type);
+  const check = (node: FilterExpression): void => {
+    if ('field' in node) {
+      const wrong = wrongValue(node, types.get(node.field));
+      if (wrong) throw new SchemaGuardError('INVALID_FILTER', `Filter on ${type}: ${wrong}`);
+      return;
+    }
+    for (const inner of [...(node.and ?? []), ...(node.or ?? []), ...(node.not ? [node.not] : [])]) check(inner);
+  };
+  check(filter);
 }

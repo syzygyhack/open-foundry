@@ -175,18 +175,6 @@ describe('what a rule sees', () => {
     expect(patient).toEqual({ currentWard: 'w1' });
   });
 
-  it('has days, times and durations as text, however the storage gives them', () => {
-    const timed = parseOdl('type Stay @objectType { id: ID! @primary  day: Date  from: DateTime  length: Duration }');
-    const stay = { day: new Date(1990, 6, 31), from: new Date('2026-07-01T09:00:00Z'), length: { days: 1, hours: 2, toPostgres: () => '' } };
-    const given = (type: string, value: unknown) => ruleFacts(timed, { x: { name: type, isList: false } }, { x: value }).values['x'];
-    expect(given('Stay', stay)).toEqual({ day: '1990-07-31', from: '2026-07-01T09:00:00.000Z', length: 'P1DT2H' });
-    expect(given('Date', new Date(1990, 0, 1))).toBe('1990-01-01');
-    const params = { fields: { on: { name: 'Date', isList: false }, all: { name: 'Date', isList: true }, data: { name: 'JSON', isList: false } } };
-    const day = new Date(1990, 0, 1);
-    expect(ruleFacts(timed, { params }, { params: { on: day, all: [day], data: { day: 'x' } } }).values).toEqual({ params: { on: '1990-01-01', all: ['1990-01-01'], data: { day: 'x' } } });
-    expect(given('Stay', { day: '1990-07-31', from: null, length: 'PT2H' })).toEqual({ day: '1990-07-31', from: null, length: 'PT2H' });
-  });
-
   it('ends where objects refer to each other', () => {
     const patient: Record<string, unknown> = {};
     patient['currentWard'] = { patients: patient };

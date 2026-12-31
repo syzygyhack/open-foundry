@@ -2,8 +2,8 @@
 
 import type { ObjectSetManager } from '@openfoundry/engine';
 import type { ParsedSchema } from '@openfoundry/odl';
-import { assertFilterFields, OpenFoundryError, SYSTEM_FILTER_FIELDS } from '@openfoundry/spi';
-import type { FilterExpression, ObjectSetDefinition, RequestContext } from '@openfoundry/spi';
+import { assertAggregate, assertFilterFields, OpenFoundryError, SYSTEM_FILTER_FIELDS } from '@openfoundry/spi';
+import type { AggregateQuery, FilterExpression, ObjectSetDefinition, RequestContext } from '@openfoundry/spi';
 import { toOntologySchema } from './storage-schema.js';
 import { mapPrimaryField } from './utils.js';
 
@@ -61,6 +61,7 @@ export function checkSavedSet(schema: ParsedSchema, set: Readonly<Record<string,
     if (name !== '*' || (fn as string).toLowerCase() !== 'count') value(name, '"aggregation"');
     results.push(typeof alias === 'string' ? alias : `${fn as string}_${name as string}`);
   }
+  assertAggregate(toOntologySchema(schema), type.name, { fields: wanted, groupBy: groupBy ?? [] } as AggregateQuery);
   filter(narrower);
   order(orderBy, '"orderBy" of "aggregation"', (name) => {
     if (!results.includes(name as string)) refuse(`"orderBy" of "aggregation" names ${JSON.stringify(name ?? null)}, which it does not give. It gives ${results.join(', ')}.`);

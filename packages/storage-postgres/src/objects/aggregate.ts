@@ -13,6 +13,7 @@ import type {
   AggregateGroup,
 } from '@openfoundry/spi';
 import { SchemaGuardError } from '@openfoundry/spi';
+import { fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 import { filterToSql } from './filter-to-sql.js';
 import { PgTransaction, resolveQueryable } from '../transactions/index.js';
@@ -168,7 +169,7 @@ export async function aggregateObjects(
   const groups: AggregateGroup[] = (result.rows as Record<string, unknown>[]).map((row) => {
     const keys: Record<string, unknown> = {};
     groupByFields.forEach((field, i) => {
-      keys[field] = row[`g${i}`] ?? null;
+      keys[field] = fromColumn(row[`g${i}`] ?? null);
     });
 
     const values: Record<string, number | null> = {};

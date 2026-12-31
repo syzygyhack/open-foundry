@@ -107,13 +107,6 @@ function parseQueryFilter(
   const read = (field: string, text: string): unknown => {
     const type = fields.find(({ name }) => name === field)?.type.name;
     if (type === 'Boolean') return text === 'true' || (text === 'false' ? false : refuse(`filter[${field}] takes true or false.`));
-    if (type === 'Date' || type === 'DateTime') {
-      // Date.parse takes the 30th of February for the 1st of March, so the day is looked at by itself.
-      const [, day, rest] = /^(\d{4}-\d\d-\d\d)(T.+)?$/.exec(text) ?? [];
-      const isDay = day !== undefined && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
-      if (!isDay || Number.isNaN(Date.parse(text)) || (type === 'Date' && rest !== undefined)) refuse(`filter[${field}] takes a ${type === 'Date' ? 'date such as 2026-01-31' : 'time such as 2026-01-31T09:30:00Z'}.`);
-      return text;
-    }
     if (type !== 'Int' && type !== 'Float') return text;
     const number = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN;
     if (!(type === 'Int' ? number === (number | 0) : Number.isFinite(number))) refuse(`filter[${field}] takes a ${type === 'Int' ? 'whole ' : ''}number.`);

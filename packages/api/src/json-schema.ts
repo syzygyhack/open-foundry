@@ -15,7 +15,7 @@ const SCALARS: Readonly<Record<string, JsonSchema>> = {
   DateTime: { type: 'string', format: 'date-time' },
   Duration: { type: 'string' },
   URI: { type: 'string', format: 'uri' },
-  GeoPoint: { type: 'object' },
+  GeoPoint: { type: 'object', properties: { lat: { type: 'number' }, lon: { type: 'number' } }, required: ['lat', 'lon'] },
   JSON: {},
 };
 

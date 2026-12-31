@@ -3,10 +3,11 @@
  * parameter that is read and no other, and every answer has the form that it gives.
  */
 import { Ajv } from 'ajv';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
-import { EngineEventEmitter, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager } from '@openfoundry/engine';
+import { EngineEventEmitter, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager, isDay, isTime } from '@openfoundry/engine';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
+import { PostgresStorageProvider } from '@openfoundry/storage-postgres';
 import { generateConsentRoutes } from '../consent/router.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
@@ -28,6 +29,9 @@ type Ward @objectType {
   tags: JSON
   opened: Date
   cleaned: DateTime
+  turnover: Duration
+  place: GeoPoint
+  page: URI
   lead: Nurse
 }
 type Nurse @objectType { id: ID! @primary  name: String! }
@@ -63,7 +67,7 @@ const jsonSchema = (node: any): any => {
   if (form.type === 'object' && form.properties && form.additionalProperties === undefined) form.additionalProperties = false;
   return form;
 };
-const ajv = new Ajv({ strict: false, validateFormats: false });
+const ajv = new Ajv({ strict: false, formats: { date: isDay, 'date-time': isTime, uri: (text) => URL.canParse(text), int32: true } });
 ajv.addSchema({ $id: 'doc', components: jsonSchema(document.components) });
 
 const templated = (pattern: string): string => pattern.replace(/:(\w+)/g, '{$1}');
@@ -86,8 +90,19 @@ async function ask(method: string, pattern: string, status: number, request: Par
   return res.body;
 }
 
+/** With PG_TEST_URL set the answers are those on PostgreSQL. */
+const dataSchema = `documents_${process.pid}`;
+let postgres: PostgresStorageProvider | undefined;
+
 beforeAll(async () => {
-  const storage = new MemoryStorageProvider();
+  if (process.env['PG_TEST_URL']) {
+    const url = new URL(process.env['PG_TEST_URL']);
+    postgres = new PostgresStorageProvider({
+      host: url.hostname, port: Number(url.port || 5432), database: url.pathname.slice(1), user: decodeURIComponent(url.username), password: decodeURIComponent(url.password), dataSchema,
+    });
+    await postgres.pool.query(`CREATE SCHEMA ${dataSchema}`);
+  }
+  const storage = postgres ?? new MemoryStorageProvider();
   await storage.applySchema(requestContext, toOntologySchema(schema));
   const eventEmitter = new EngineEventEmitter({ publish: async () => undefined } as never);
   const objectManager = new ObjectManager({ storage, schema, eventEmitter });
@@ -106,9 +121,14 @@ beforeAll(async () => {
     actionExecutor: { execute: async () => ({ success: true, actionId: 'a', errors: [], affectedObjects: [{ type: 'Ward', id: ward, changeType: 'updated' }] }) },
   } as unknown as ApiDependencies;
   nurse = (await objectManager.create('Nurse', { name: 'Ada' }, requestContext))._id;
-  ward = (await objectManager.create('Ward', { name: 'North', kind: 'GENERAL', beds: 3, tags: ['a', 1], opened: '2020-01-01', lead: nurse }, requestContext))._id;
+  ward = (await objectManager.create('Ward', { name: 'North', kind: 'GENERAL', beds: 3, tags: ['a', 1], opened: '2020-01-01', cleaned: '2026-07-01T10:30:00+01:00', turnover: 'PT45M', place: { lat: 51.5, lon: -0.1 }, page: 'https://example.org', lead: nurse }, requestContext))._id;
   await objectManager.create('Ward', { name: 'South', kind: 'SPECIAL' }, requestContext);
   await linkManager.createLink('WorksIn', nurse, ward, { since: '2021-01-01' }, requestContext);
+});
+
+afterAll(async () => {
+  await postgres?.pool.query(`DROP SCHEMA ${dataSchema} CASCADE`);
+  await postgres?.close();
 });
 
 describe('the OpenAPI document', () => {
@@ -127,7 +147,7 @@ describe('the OpenAPI document', () => {
 
   it('has the parameters that are read, with their limits', async () => {
     const parameters = (path: string) => Object.fromEntries(document.paths[path].get.parameters.map(({ name, schema: form }: any) => [name, form]));
-    expect(Object.keys(parameters('/api/v1/wards'))).toEqual(['limit', 'offset', ...['id', 'name', 'kind', 'other', 'beds', 'opened', 'cleaned', 'lead'].map((f) => `filter[${f}]`)]);
+    expect(Object.keys(parameters('/api/v1/wards'))).toEqual(['limit', 'offset', ...['id', 'name', 'kind', 'other', 'beds', 'opened', 'cleaned', 'turnover', 'page', 'lead'].map((f) => `filter[${f}]`)]);
     for (const path of ['/api/v1/wards', '/api/v1/wards/search', '/api/v1/wards/{id}/links/{linkType}', '/api/v1/object-sets/{id}/execute']) {
       expect(parameters(path)['limit'], path).toMatchObject({ default: 20, maximum: 100 });
     }
@@ -157,13 +177,13 @@ describe('the OpenAPI document', () => {
   it('takes a date that there is, and no other', async () => {
     const opened = (text: string, status: number) => ask('GET', '/api/v1/wards', status, { query: { 'filter[opened]': text } });
     expect((await opened('2020-01-01', 200)).data).toHaveLength(1);
-    for (const text of ['nonsense', '2020-02-30', '2020-01-01T00:00:00Z', '1.1.2020']) expect((await opened(text, 400)).error, text).toMatchObject({ code: 'INVALID_FILTER', message: 'filter[opened] takes a date such as 2026-01-31.' });
+    for (const text of ['nonsense', '2020-02-30', '2020-01-01T00:00:00Z', '1.1.2020']) expect((await opened(text, 400)).error, text).toMatchObject({ code: 'INVALID_FILTER', message: 'Filter on Ward: "opened" is compared with a day such as 2026-01-31' });
   });
 
   it('takes a time that there is, and no other', async () => {
     const cleaned = (text: string, status: number) => ask('GET', '/api/v1/wards', status, { query: { 'filter[cleaned]': text } });
-    for (const text of ['2026-01-31T09:30:00Z', '2026-01-31T00:30:00+02:00', '2026-01-31T09:30:00.123Z', '2024-02-29']) await cleaned(text, 200);
-    for (const text of ['nonsense', '2026-02-30T09:30:00Z', '2026-02-29T00:30:00+02:00', '2026-01-31T25:00:00Z', '31 Jan 2026']) expect((await cleaned(text, 400)).error, text).toMatchObject({ code: 'INVALID_FILTER', message: 'filter[cleaned] takes a time such as 2026-01-31T09:30:00Z.' });
+    for (const text of ['2026-01-31T09:30:00Z', '2026-01-31T00:30:00+02:00', '2026-01-31T09:30:00.123Z']) await cleaned(text, 200);
+    for (const text of ['nonsense', '2026-02-30T09:30:00Z', '2026-02-29T00:30:00+02:00', '2026-01-31T25:00:00Z', '31 Jan 2026', '2024-02-29', '2026-01-31T09:30:00']) expect((await cleaned(text, 400)).error, text).toMatchObject({ code: 'INVALID_FILTER', message: 'Filter on Ward: "cleaned" is compared with a time such as 2026-01-31T10:00:00Z' });
   });
 
   it('gives the form of links, whose direction is one of two', async () => {
@@ -181,6 +201,8 @@ describe('the OpenAPI document', () => {
     await ask('POST', '/api/v1/wards/aggregate', 400, { body: { ...aggregation, filter: 'x' } });
     const { data: { id } } = await ask('POST', '/api/v1/object-sets', 201, { body: { name: 'all', objectType: 'Ward', aggregation } });
     await ask('POST', '/api/v1/object-sets', 400, { body: { name: 'all' } });
+    // What would be refused when it is run.
+    for (const field of ['opened', 'name', '*']) await ask('POST', '/api/v1/object-sets', 400, { body: { name: 'all', objectType: 'Ward', aggregation: { fields: [{ field, fn: 'max' }] } } });
     const params = { id };
     await ask('GET', '/api/v1/object-sets', 200);
     await ask('GET', '/api/v1/object-sets/:id', 200, { params });

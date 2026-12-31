@@ -9,7 +9,7 @@
 import type { Tree } from '@openfoundry/cel-evaluator';
 import type { Rule, RuleType } from '@openfoundry/engine';
 import type { FieldDefinition, ParsedSchema } from '@openfoundry/odl';
-import { isDay } from './fields.js';
+import { isDay } from '@openfoundry/engine';
 
 /** What is known of a value. */
 export type Known =

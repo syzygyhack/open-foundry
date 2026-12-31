@@ -347,9 +347,7 @@ function toCsv(cdmFields: string[], records: CdmRecord[]): string {
   const escape = (value: unknown): string => {
     if (value === undefined || value === null) return '';
     let str: string;
-    if (value instanceof Date) {
-      str = value.toISOString();
-    } else if (typeof value === 'object') {
+    if (typeof value === 'object') {
       str = JSON.stringify(value);
     } else {
       str = String(value);

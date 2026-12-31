@@ -84,6 +84,11 @@ function getScalarFields(fields: FieldDefinition[]): FieldDefinition[] {
   return fields.filter(f => !isLinkField(f) && !isComputedField(f));
 }
 
+/** Those of them that a filter can name. A place cannot be compared yet. */
+function getFilterFields(fields: FieldDefinition[]): FieldDefinition[] {
+  return getScalarFields(fields).filter((f) => f.type.name !== 'GeoPoint');
+}
+
 /**
  * Map an ODL field type to a GraphQL type string.
  * Per Section 7.1.3: non-primary fields are made nullable in the generated schema.
@@ -165,7 +170,7 @@ function generateFilter(obj: ObjectType, enums: ReadonlySet<string>): string {
   const lines: string[] = [];
   lines.push(`input ${obj.name}Filter {`);
 
-  const scalarFields = getScalarFields(obj.fields);
+  const scalarFields = getFilterFields(obj.fields);
   for (const field of scalarFields) {
     const typeName = field.type.name;
     if (BUILTIN_SCALARS.has(typeName)) {
@@ -497,7 +502,7 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   const filterEnums = collectFilterEnumNames(schema);
   const usedScalarFilters = new Set<string>();
   for (const obj of schema.objectTypes) {
-    const scalarFields = getScalarFields(obj.fields);
+    const scalarFields = getFilterFields(obj.fields);
     for (const field of scalarFields) {
       if (BUILTIN_SCALARS.has(field.type.name)) {
         usedScalarFilters.add(field.type.name);

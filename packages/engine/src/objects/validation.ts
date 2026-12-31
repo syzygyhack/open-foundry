@@ -14,7 +14,7 @@ import type {
   RequestContext,
   StorageProvider,
 } from '@openfoundry/spi';
-import { isPlatformError } from '@openfoundry/spi';
+import { isDay, isDuration, isPlace, isPlatformError, isTime, isUri } from '@openfoundry/spi';
 import type {
   ParsedSchema,
   ObjectType,
@@ -51,17 +51,19 @@ const SCALAR_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   Int: (v) => typeof v === 'number' && Number.isInteger(v),
   Float: (v) => typeof v === 'number',
   Boolean: (v) => typeof v === 'boolean',
-  // PostgreSQL returns DATE/TIMESTAMPTZ columns as Date and INTERVAL as an
-  // object, so a value copied from a stored object arrives in that form.
-  Date: (v) => typeof v === 'string' || v instanceof Date,
-  DateTime: (v) => typeof v === 'string' || v instanceof Date,
-  Duration: (v) => typeof v === 'string' || (typeof v === 'object' && v !== null),
-  GeoPoint: (v) => typeof v === 'object' && v !== null,
+  // PostgreSQL takes much more: "02/03/1990" for the 3rd of February, and "tomorrow".
+  Date: isDay,
+  DateTime: isTime,
+  Duration: isDuration,
+  GeoPoint: isPlace,
   // PostgreSQL reads a text as JSON, so "5" would be stored as the number and "a" not at
-  // all. Dates and intervals, copied from other fields, and NaN are no JSON either.
-  JSON: (v) => typeof v === 'object' && v !== null ? !(v instanceof Date) && typeof (v as { toPostgres?: unknown }).toPostgres !== 'function' : typeof v === 'boolean' || Number.isFinite(v),
-  URI: (v) => typeof v === 'string',
+  // all. A Date and NaN are no JSON either.
+  JSON: (v) => typeof v === 'object' && v !== null ? !(v instanceof Date) : typeof v === 'boolean' || Number.isFinite(v),
+  URI: isUri,
 };
+
+/** How a value of the type is written, for a message. */
+const EXAMPLES: Record<string, string> = { Date: ', such as 2026-01-31', DateTime: ', such as 2026-01-31T10:00:00Z', Duration: ', such as P1DT2H', GeoPoint: ', such as { "lat": 51.5, "lon": -0.13 }', URI: ', such as https://example.org' };
 
 /**
  * Validates properties for an object create or update. No failure repeats a value: an
@@ -185,8 +187,6 @@ const PARAMETER_TYPE_CHECKS: Record<string, (v: unknown) => boolean> = {
   // 32 bits, as ODL says and PostgreSQL stores.
   Int: (v) => Number.isInteger(v) && (v as number) >= -(2 ** 31) && (v as number) < 2 ** 31,
   Float: (v) => Number.isFinite(v),
-  Duration: (v) => typeof v === 'string',
-  GeoPoint: (v) => typeof v === 'object' && !Array.isArray(v),
   JSON: () => true,
 };
 
@@ -217,7 +217,7 @@ export function validateParameterValues(
       : matches(value);
     if (valid) continue;
 
-    const expected = enumValues ? `one of ${enumValues.join(', ')}` : isObject ? `the ID of a ${type.name}` : `of type ${type.name}`;
+    const expected = enumValues ? `one of ${enumValues.join(', ')}` : isObject ? `the ID of a ${type.name}` : `of type ${type.name}${EXAMPLES[type.name] ?? ''}`;
     failures.push({
       step: 'schema',
       field: name,
@@ -320,7 +320,7 @@ function validateSchema(
               failures.push({
                 step: 'schema',
                 field: field.name,
-                message: `Field '${field.name}[${i}]' has invalid type. Expected ${field.type.name}`,
+                message: `Field '${field.name}[${i}]' has invalid type. Expected ${field.type.name}${EXAMPLES[field.type.name] ?? ''}`,
               });
             }
           }
@@ -329,7 +329,7 @@ function validateSchema(
         failures.push({
           step: 'schema',
           field: field.name,
-          message: `Field '${field.name}' has invalid type. Expected ${field.type.name}, got ${typeof value}`,
+          message: `Field '${field.name}' has invalid type. Expected ${field.type.name}${EXAMPLES[field.type.name] ?? `, got ${typeof value}`}`,
         });
       }
     }

@@ -19,6 +19,7 @@ import type {
   DateTime,
   FilterExpression,
 } from '@openfoundry/spi';
+import { fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent } from '../schema/type-mapping.js';
 import { PgTransaction, resolveQueryable } from '../transactions/index.js';
 import type { Queryable } from '../transactions/index.js';
@@ -49,7 +50,7 @@ function rowToObject(row: Record<string, unknown>): OntologyObject {
   for (const [key, value] of Object.entries(row)) {
     if (!systemCols.has(key)) {
       const camelKey = key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-      obj[camelKey] = value;
+      obj[camelKey] = fromColumn(value);
     }
   }
 
@@ -81,7 +82,7 @@ function rowToLink(row: Record<string, unknown>): OntologyLink {
   for (const [key, value] of Object.entries(row)) {
     if (!systemCols.has(key)) {
       const camelKey = key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-      link[camelKey] = value;
+      link[camelKey] = fromColumn(value);
     }
   }
 

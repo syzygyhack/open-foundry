@@ -195,6 +195,12 @@ describe('GraphQL schema codegen', () => {
       expect(filterBlock).toContain('NOT: PatientFilter');
     });
 
+    it('has no filter for a place, which cannot be compared', () => {
+      const sdl = generateGraphQLSchema(parseOdl('type Stop @objectType { id: ID! @primary  name: String  at: GeoPoint }'));
+      expect(sdl).toContain('at: GeoPoint');
+      expect(sdl).not.toContain('GeoPointFilter');
+    });
+
     it('generates IDFilter with correct operators', () => {
       const sdl = getSchema();
       const filterBlock = extractTypeBlock(sdl, 'input IDFilter');

@@ -14,6 +14,7 @@ import type {
   OntologyObject,
 } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
+import { fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, pgIdentName, fieldCol, fieldColName, physicalName } from '../schema/type-mapping.js';
 import { filterToSql } from './filter-to-sql.js';
 import { PgTransaction, resolveQueryable } from '../transactions/index.js';
@@ -57,7 +58,7 @@ function rowToObject(row: Record<string, unknown>): OntologyObject {
   for (const [key, value] of Object.entries(row)) {
     if (!systemCols.has(key)) {
       const camelKey = key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-      obj[camelKey] = value;
+      obj[camelKey] = fromColumn(value);
     }
   }
 

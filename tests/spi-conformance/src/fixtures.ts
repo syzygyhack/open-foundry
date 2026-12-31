@@ -54,6 +54,11 @@ export const baseSchema: OntologySchema = {
       name: 'Appointment',
       properties: [
         { name: 'date', type: 'String' },
+        { name: 'day', type: 'Date' },
+        { name: 'startsAt', type: 'DateTime' },
+        { name: 'length', type: 'Duration' },
+        { name: 'place', type: 'GeoPoint' },
+        { name: 'page', type: 'URI' },
         { name: 'duration', type: 'Int' },
         { name: 'status', type: 'String' },
         { name: 'notes', type: 'String' },

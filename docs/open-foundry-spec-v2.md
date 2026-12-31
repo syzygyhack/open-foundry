@@ -257,7 +257,7 @@ Function sandbox requirements:
 
 ### 2.2 Scalar Types
 
-> **Partly built.** The API does not check the format of `Date`, `DateTime`, `Duration`, `GeoPoint` and `URI`. PostgreSQL refuses what it cannot read as a date or duration. `GeoPoint` has no geographic queries.
+> **Partly built.** `GeoPoint` has no geographic queries.
 
 ODL extends GraphQL's built-in scalars with types commonly needed in operational systems.
 
@@ -274,6 +274,8 @@ ODL extends GraphQL's built-in scalars with types commonly needed in operational
 | `GeoPoint` | Latitude/longitude pair | `{ lat: 51.5074, lon: -0.1278 }` |
 | `JSON` | Arbitrary JSON blob | `{ "key": "value" }` |
 | `URI` | RFC 3986 URI | `"https://fhir.nhs.uk/Patient/123"` |
+
+A value in another form is refused, in parameters, in what is stored, and in filters. A `DateTime` needs its zone, `Z` or such as `+01:00`. It comes back in UTC to the millisecond, `2026-02-06T14:30:00.000Z`. A `Duration` comes back as the same length, but not always in the same words: `PT90M` as `PT1H30M`, and `P2W` as `P14D`.
 
 These need no declaration. A Domain Pack cannot define more. A stored field cannot be a list: use `JSON` for a list of values, and a link type for objects. A `JSON` field takes an object, a list, a number or a boolean, but not a bare text.
 

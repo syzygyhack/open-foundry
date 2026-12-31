@@ -12,6 +12,14 @@ are called out under **Breaking changes**.
 
 ### Breaking changes
 
+- **A `Date` comes back as `1990-07-02`,** as the OpenAPI document says. It was `1990-07-02T00:00:00.000Z`, and the day before if the gateway
+  ran in a time zone ahead of UTC, such as British summer time. A `Duration` comes back as `PT1H30M` and a `GeoPoint` as
+  `{ "lat": 51.5, "lon": -0.13 }`; they were an object with `hours` and `minutes`, and a text. What is stored has not changed.
+- **`Date`, `DateTime`, `Duration`, `GeoPoint` and `URI` are checked,** in parameters, in what is stored and in filters. PostgreSQL read
+  `02/03/1990` as the 3rd of February, and took `tomorrow` and `now`. A day is written `2026-01-31`, a time with its zone,
+  `2026-01-31T10:00:00Z` or `+01:00`, a duration `P1DT2H`, and a place with `lat` and `lon` in degrees. Check clients that send times without a zone.
+  A `GeoPoint` cannot be compared in a filter, only asked whether it is there, nor can it be grouped by; GraphQL no longer offers the filter.
+- **`sum`, `avg`, `min` and `max` need a number.** Of a `Date` or `DateTime`, `min` and `max` gave a number of milliseconds, and of a text an error of the database.
 - **`odl apply` and `odl rollback` are gone.** They worked on a registry in memory, and changed nothing.
 - **v0.4 does not start on a database that this release has used.** Make a backup before you upgrade.
 - **The gateway runs in production mode unless `NODE_ENV` is `development`.** Without the setting, or

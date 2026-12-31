@@ -326,6 +326,15 @@ describe('FHIR R4 read-only facade', () => {
       expect(bundle.total).toBe(1);
     });
 
+    it('refuses a birthdate that is no day', async () => {
+      const router = createFhirRouter({ deps: createMockDeps() });
+      for (const birthdate of ['tomorrow', '1990-02-30', '15/05/1990', 'ge1990-01-01']) {
+        const res = await router(fhirGet('Patient', { birthdate }));
+        expect(res.status, birthdate).toBe(400);
+        expect(res.body).toMatchObject({ resourceType: 'OperationOutcome', issue: [{ code: 'invalid' }] });
+      }
+    });
+
     it('search without any parameters returns 400', async () => {
       const deps = createMockDeps();
 

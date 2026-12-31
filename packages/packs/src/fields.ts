@@ -3,6 +3,7 @@
  * that would do nothing where it stands is a problem, as one that is not known.
  */
 
+import { isDay, isDuration, isTime } from '@openfoundry/engine';
 import { Kind } from 'graphql';
 import type { ASTNode, ConstDirectiveNode, FieldDefinitionNode, TypeNode, ValueNode } from 'graphql';
 
@@ -108,7 +109,7 @@ function wrongDefault(value: ValueNode, type: string): string | undefined {
 export function wrongConstant(value: string | number | boolean, type: string): string | undefined {
   if (type === 'JSON') return typeof value === 'string' ? 'is JSON, and cannot be a text by itself' : undefined;
   if (type === 'GeoPoint') return 'is a GeoPoint, which cannot be written here';
-  if (type === 'Duration') return typeof value === 'string' && /^P(?=\d|T\d)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$/.test(value) ? undefined : 'must be a duration such as PT2H or P1DT12H';
+  if (type === 'Duration') return isDuration(value) ? undefined : 'must be a duration such as PT2H or P1DT12H';
   if (typeof value === 'string') return wrongDefault({ kind: Kind.STRING, value }, type === 'ID' ? 'String' : type);
   if (typeof value === 'boolean') return wrongDefault({ kind: Kind.BOOLEAN, value }, type === 'ID' ? 'String' : type);
   return wrongDefault({ kind: Number.isInteger(value) ? Kind.INT : Kind.FLOAT, value: String(value) }, type === 'ID' ? 'String' : type);
@@ -119,16 +120,4 @@ export function isKept(text: string): boolean {
   if (!Number.isFinite(Number(text))) return false;
   const digits = (number: string): string => number.replace(/e.*/i, '').replace(/\D/g, '').replace(/^0+|0+$/g, '');
   return digits(String(Number(text))) === digits(text);
-}
-
-export function isDay(text: string): boolean {
-  if (!/^\d{4}-\d\d-\d\d$/.test(text) || text.startsWith('0000')) return false;
-  const day = new Date(`${text}T00:00:00Z`);
-  // JavaScript makes the 2nd of March of the 30th of February.
-  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(text);
-}
-
-function isTime(text: string): boolean {
-  const [, day, clock] = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?)(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/.exec(text) ?? [];
-  return day !== undefined && isDay(day) && !clock!.startsWith('24') && !Number.isNaN(Date.parse(text));
 }

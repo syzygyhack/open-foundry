@@ -220,13 +220,12 @@ describe('a rule', () => {
     const manifest = { action: 'Act', preconditions: ALLOWED.map((expr) => ({ expr, error: 'x' })), effects: [], sideEffects: [] } as unknown as ActionManifest;
     const rules = packRules(schema, [manifest]);
     const evaluator = await RuleEvaluator.start(rules, { limits: { threads: 1 } });
-    // As PostgreSQL gives them: a day as midnight here, and an interval as an object.
     const patient = {
-      id: 'p1', name: 'Ada', status: 'ACTIVE', born: new Date(1990, 0, 31), seen: new Date('2026-01-31T10:00:00Z'), stay: { days: 1, hours: 2, toPostgres: () => '1 day 2 hours' },
+      id: 'p1', name: 'Ada', status: 'ACTIVE', born: '1990-01-31', seen: '2026-01-31T10:00:00.000Z', stay: 'P1DT2H',
       site: 'https://example.org', age: 41, weight: 60, alone: true, data: { a: { b: { x: 1 } } }, kin: 'p2', doctor: 'd1',
     };
     const ward = { id: 'w1', name: 'A', lead: 'd1', parent: { id: 'w2', name: 'B', lead: null } };
-    const params = { text: 'x', kind: 'OTHER', status: 'GONE', tags: ['x'], place: { lat: 51.5, lon: -0.1 }, day: new Date(2026, 0, 31), days: [new Date(2026, 0, 31)], time: '2026-01-31T11:00:00+01:00', times: [new Date('2026-01-31T10:00:00Z')], yes: true, count: 3, data: { list: [{ y: 'z' }], seen: '2026-01-31T10:00:00Z', exact: '2026-01-31T10:00:00.123999Z', n: 4, s: 'y', no: false } };
+    const params = { text: 'x', kind: 'OTHER', status: 'GONE', tags: ['x'], place: { lat: 51.5, lon: -0.1 }, day: '2026-01-31', days: ['2026-01-31'], time: '2026-01-31T11:00:00+01:00', times: ['2026-01-31T10:00:00Z'], yes: true, count: 3, data: { list: [{ y: 'z' }], seen: '2026-01-31T10:00:00Z', exact: '2026-01-31T10:00:00.123999Z', n: 4, s: 'y', no: false } };
     const values = {
       ...params, patient: { ...patient, ward }, ward, others: [{ ...patient, ward: null }], params,
       actor: { id: 'u', type: 'user', roles: ['admin'] }, now: '2026-02-01T00:00:00.000Z',

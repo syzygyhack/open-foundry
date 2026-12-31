@@ -19,7 +19,7 @@ import type {
 } from '@openfoundry/spi';
 import { SchemaGuardError, OpenFoundryError, encodeLinkCursor, decodeLinkCursor, assertCursorOrOffset } from '@openfoundry/spi';
 
-import { columnValue } from '../column-value.js';
+import { columnValue, fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent } from '../schema/type-mapping.js';
 import { PgTransaction, resolveQueryable, withTransaction } from '../transactions/index.js';
 import type { Queryable } from '../transactions/index.js';
@@ -71,7 +71,7 @@ function rowToLink(row: Record<string, unknown>): OntologyLink {
   for (const [key, value] of Object.entries(row)) {
     if (!systemCols.has(key)) {
       const camelKey = key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-      link[camelKey] = value;
+      link[camelKey] = fromColumn(value);
     }
   }
 

@@ -277,7 +277,7 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
         await answers(as.rest('GET', `/api/v1/${plural}`, {}, { [`filter[${field}]`]: String(markers.get(field)) }));
         await answers(as.rest('POST', `/api/v1/${plural}/aggregate`, {}, {}, { fields: COUNT, groupBy: [field] }));
 
-        const saved = { filter: { field, operator: 'neq', value: 'x' }, orderBy: [{ field, direction: 'asc' }], aggregation: { fields: [{ field: '*', fn: 'count', alias: 'n' }], groupBy: [field] } };
+        const saved = { filter: { field, operator: 'exists', value: true }, orderBy: [{ field, direction: 'asc' }], aggregation: { fields: [{ field: '*', fn: 'count', alias: 'n' }], groupBy: [field] } };
         for (const [key, run_] of [['filter', 'execute'], ['orderBy', 'execute'], ['aggregation', 'aggregate']] as const) {
           const made = JSON.parse((await as.rest('POST', '/api/v1/object-sets', {}, {}, { name: 's', objectType: name, [key]: saved[key] })).text);
           await answers(as.rest('GET', `/api/v1/object-sets/:id/${run_}`, { id: made.data.id }));

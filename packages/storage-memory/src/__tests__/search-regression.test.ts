@@ -20,7 +20,7 @@ const schema: OntologySchema = {
       name: 'Item',
       properties: [
         { name: 'title', type: 'string', required: true },
-        { name: 'price', type: 'number', required: false },
+        { name: 'price', type: 'Float', required: false },
         { name: 'category', type: 'string', required: false },
       ],
     },

@@ -77,13 +77,11 @@ function buildFhirName(obj: OntologyObject): FhirPatient['name'] {
 }
 
 /**
- * Format a date-like value as a FHIR `date` (YYYY-MM-DD). FHIR Patient.birthDate
- * is a date, not a dateTime — emit just the calendar day. Accepts Date objects
- * (as Postgres returns) and ISO strings; returns undefined for empty/invalid.
+ * A FHIR `date` (YYYY-MM-DD): the calendar day of a `Date` or a `DateTime`. Undefined if there is none.
  */
 function toFhirDate(value: unknown): string | undefined {
   if (value == null || value === '') return undefined;
-  const d = value instanceof Date ? value : new Date(String(value));
+  const d = new Date(String(value));
   if (Number.isNaN(d.getTime())) return undefined;
   return d.toISOString().slice(0, 10);
 }
@@ -129,8 +127,7 @@ export function mapEncounterToFhir(
 
 function periodStart(obj: OntologyObject): string | undefined {
   const start: unknown = 'admissionDate' in obj ? obj['admissionDate'] : obj._createdAt;
-  if (!start) return undefined;
-  return start instanceof Date ? start.toISOString() : String(start);
+  return start ? String(start) : undefined;
 }
 
 /**

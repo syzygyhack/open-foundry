@@ -17,7 +17,7 @@ import type {
   DateTime,
 } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
-import { columnValue } from '../column-value.js';
+import { columnValue, fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 
 import { filterToSql } from './filter-to-sql.js';
@@ -64,7 +64,7 @@ function rowToObject(row: Record<string, unknown>): OntologyObject {
     if (!systemCols.has(key)) {
       // Convert snake_case column back to camelCase property name
       const camelKey = key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-      obj[camelKey] = value;
+      obj[camelKey] = fromColumn(value);
     }
   }
 
@@ -419,16 +419,10 @@ async function insertHistory(
   row: Record<string, unknown>,
   schema: string,
 ): Promise<void> {
-  const table = historyTableName(type, schema);
-
-  // Copy all columns except _history_id (auto-generated)
-  const entries = Object.entries(row);
-  const cols = entries.map(([k]) => `"${k}"`);
-  const vals = entries.map(([, v]) => columnValue(v));
-  const placeholders = vals.map((_, i) => `$${i + 1}`);
-
+  // Copied where it is: on the way through JavaScript a time would lose its microseconds.
+  const cols = Object.keys(row).map((name) => `"${name}"`).join(', ');
   await q.query(
-    `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`,
-    vals,
+    `INSERT INTO ${historyTableName(type, schema)} (${cols}) SELECT ${cols} FROM ${tableName(type, schema)} WHERE "_tenant_id" = $1 AND "_id" = $2`,
+    [row['_tenant_id'], row['_id']],
   );
 }
