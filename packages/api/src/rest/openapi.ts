@@ -108,7 +108,7 @@ function objectPaths(obj: ObjectType, schema: ParsedSchema): Json {
       { name: 'linkType', in: 'path', required: true, schema: { type: 'string' }, description: links.length > 0 ? `One of ${links.join(', ')}` : `No link type has a ${obj.name} at an end` },
       { name: 'direction', in: 'query', schema: { type: 'string', enum: ['outbound', 'inbound'], default: 'outbound' }, description: `Outbound if the link type leads from ${obj.name}, inbound if it leads to it` },
       ...PAGE,
-    ], answer('Links, not the objects that they lead to', page(ref('Link'))), { '400': 'No such direction', '403': 'No permission for this object', '404': 'No such link type' }),
+    ], answer('Links, not the objects that they lead to. A link to an object that the caller may not see is left out', page(ref('Link'))), { '400': 'No such direction', '403': 'No permission for this object', '404': 'No such link type' }),
 
     [`${base}/{id}/history`]: get(`get${obj.name}History`, `Get all versions of a ${obj.name}`, [ID], answer('Versions, oldest first', object({
       data: list(objectSchema(obj, schema, { _version: { type: 'integer' }, _updatedAt: { type: 'string', format: 'date-time' } })),
@@ -251,7 +251,7 @@ function sharedSchemas(): Json {
   };
   return {
     Pagination: object({
-      totalCount: { type: 'integer', description: 'Matching objects across all pages' },
+      totalCount: { type: 'integer', description: 'Matches across all pages that the caller may see. It can be too low if there are more than 1,000' },
       limit: { type: 'integer' }, offset: { type: 'integer' }, hasNextPage: { type: 'boolean' }, hasPreviousPage: { type: 'boolean' },
     }),
     Link: {

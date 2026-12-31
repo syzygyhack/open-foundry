@@ -30,7 +30,7 @@ import type { FhirRequest } from '../fhir/router.js';
 import type { FhirPatient, FhirBundle, FhirEncounter, FhirOperationOutcome } from '../fhir/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import type { OntologyObject, RequestContext } from '@openfoundry/spi';
-import { getAllLinks } from '../utils.js';
+import { linkPages } from '../utils.js';
 
 // ─── Fixtures ───
 
@@ -75,6 +75,8 @@ function createEncounterObject(id: string, patientId: string): OntologyObject {
     status: 'ACTIVE',
   };
 }
+
+const all = async (pages: AsyncIterable<unknown[]>): Promise<void> => { for await (const _ of pages) { /* to the end */ } };
 
 function createMockDeps(): ApiDependencies {
   return {
@@ -528,9 +530,9 @@ describe('FHIR R4 read-only facade', () => {
         return { items: [link], totalCount: 1, hasNextPage: true, cursor: link._id };
       });
       await expect(
-        getAllLinks({ getLinks }, 'p-1', 'AdmittedTo', 'outbound', { includeDeleted: true, maxPages: 5 }, {
+        all(linkPages({ getLinks }, 'p-1', 'AdmittedTo', 'outbound', { includeDeleted: true, pageSize: 100, maxPages: 5 }, {
           tenantId: 'tenant-1', actorId: 'a',
-        } as RequestContext),
+        } as RequestContext)),
       ).rejects.toThrow(/after 5 pages/);
       expect(getLinks).toHaveBeenCalledTimes(5);
     });
@@ -543,9 +545,9 @@ describe('FHIR R4 read-only facade', () => {
       };
       const getLinks = vi.fn().mockResolvedValue({ items: [link], totalCount: 1, hasNextPage: true, cursor: 'c' });
       await expect(
-        getAllLinks({ getLinks }, 'p-1', 'AdmittedTo', 'outbound', { includeDeleted: true, maxPages: 5 }, {
+        all(linkPages({ getLinks }, 'p-1', 'AdmittedTo', 'outbound', { includeDeleted: true, pageSize: 100, maxPages: 5 }, {
           tenantId: 'tenant-1', actorId: 'a',
-        } as RequestContext),
+        } as RequestContext)),
       ).rejects.toThrow(/do not page by cursor/);
       expect(getLinks).toHaveBeenCalledTimes(2);
     });

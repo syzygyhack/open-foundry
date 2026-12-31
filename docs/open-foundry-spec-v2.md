@@ -2116,7 +2116,7 @@ type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
 
 #### 7.1.5 Permission Check Batching
 
-> **Partly built.** There is no cache between requests, and consent is looked up for each subject.
+> **Partly built.** There is no cache between requests, consent is looked up for each subject, and the objects at the other end of links are checked one by one.
 
 List queries can generate a large number of permission checks (N objects x M fields). To meet latency targets, the Security Layer MUST implement batching and pre-filtering strategies:
 
@@ -2306,8 +2306,9 @@ For read operations, the consent check runs **after** the ReBAC permission check
 
 1. ReBAC check determines which objects the user can access.
 2. For each accessible object that represents a data subject (e.g., Patient), or that stores a reference to one in a field (e.g., `DischargeRecord.patient`), the consent manager checks whether the data subject has consented to the stated purpose. Objects of any other type have no data subject and are not subject to consent.
-3. If consent is denied, the object is either excluded from results (for list queries) or returned with all fields redacted except the identifier (for single-object queries), with `_consentRestricted: true`. This field is part of the generated schema (see Section 8.1.1).
-4. A link needs the consent of a data subject at either end, whichever end it is listed from. Fields that follow links from a withheld object return nothing.
+3. If consent is denied, the object is either excluded from results (for list queries) or returned with all fields redacted except the identifier (if the client asked for it by that identifier), with `_consentRestricted: true`. This field is part of the generated schema (see Section 8.1.1).
+4. A link needs permission for the objects at both its ends, and the consent of a data subject at either, whichever end it is listed from: it says that both exist. Otherwise it is left out, and so is the object that a field leads to. Fields that follow links from a withheld object return nothing.
+   A history leaves out the versions of a record that were about somebody who refuses, and keeps the numbers of the others, by which they are found in the audit. So a gap tells that a version is withheld, but not whom it was about.
 5. An aggregate covers only objects whose subjects consent. Each matching object has to be checked, so an aggregate over more than 1,000 of a type that consent applies to is refused with `AGGREGATE_TOO_LARGE` rather than answered in part.
 
 #### 7.3.2 Consent in the Action Pipeline

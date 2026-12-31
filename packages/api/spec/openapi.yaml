@@ -337,7 +337,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -811,7 +811,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -1291,7 +1291,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -1783,7 +1783,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -2257,7 +2257,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -2715,7 +2715,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -3175,7 +3175,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -3607,7 +3607,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -4017,7 +4017,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -4429,7 +4429,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -4840,7 +4840,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -5270,7 +5270,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -5701,7 +5701,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -6142,7 +6142,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -6597,7 +6597,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -7039,7 +7039,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -7493,7 +7493,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -7984,7 +7984,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -8456,7 +8456,7 @@ paths:
             minimum: 0
       responses:
         "200":
-          description: Links, not the objects that they lead to
+          description: Links, not the objects that they lead to. A link to an object that the caller may not see is left out
           content:
             application/json:
               schema:
@@ -11658,7 +11658,7 @@ components:
       properties:
         totalCount:
           type: integer
-          description: Matching objects across all pages
+          description: Matches across all pages that the caller may see. It can be too low if there are more than 1,000
         limit:
           type: integer
         offset:

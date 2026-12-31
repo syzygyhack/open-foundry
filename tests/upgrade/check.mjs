@@ -57,7 +57,7 @@ async function samePermissions() {
  * What v0.4.5 showed, with what v0.5 shows otherwise on purpose: clinicians and nurses in
  * charge see the presenting complaint, and fields that follow links are not in the answers
  * of REST, where they were always null and called redacted. A `Date` is a day, not a time,
- * and money is an exact text.
+ * and money is an exact text. A link needs permission for both its ends.
  */
 function expected() {
   const seen = read('seen');
@@ -73,6 +73,12 @@ function expected() {
       for (const field of links) delete patient[field];
       if (treats) patient.presentingComplaint = complaints[patient.id] || null;
     }
+  }
+  // These two may see Ward B and not the patient who stays there, so no longer get the admission.
+  const [wardB, admission] = ['pg_my7gjol9_2', 'lk_my7gjq3x_7'];
+  for (const name of ['nurseB', 'sharedA']) {
+    assert.deepEqual(seen[name].wards.reads[wardB].links, [admission]);
+    seen[name].wards.reads[wardB].links = [];
   }
   const DAYS = ['dateOfBirth', 'openDate', 'kycExpiryDate'];
   const MONEY = ['amount', 'unitCost'];

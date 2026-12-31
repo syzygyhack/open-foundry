@@ -140,8 +140,10 @@ describe('consent on the NHS pack', () => {
   it('believes storage that there are more links, where the count is older than the page', async () => {
     const consultant = await env.create('Consultant', { name: 'C', specialty: 's' });
     env.deps.schema = { ...packs.schema, linkTypes: [...packs.schema.linkTypes, { ...packs.schema.linkTypes[0]!, name: 'Leads', from: 'Consultant', to: 'Ward' }] };
-    vi.spyOn(env.deps.linkManager, 'getLinks').mockResolvedValue({ items: [{ _id: 'l', _fromId: consultant, _toId: ward } as never], totalCount: 1, hasNextPage: true });
-    expect((await env.rest('GET', '/api/v1/consultants/:id/links/:linkType', { id: consultant, linkType: 'Leads' }, undefined, { limit: '1' })).pagination).toMatchObject({ totalCount: 1, hasNextPage: true });
+    vi.spyOn(env.deps.linkManager, 'getLinks').mockImplementation(async (_id, _type, _direction, options) => (
+      { items: [{ _id: options?.after ? 'second' : 'first', _fromId: consultant, _toId: ward } as never], totalCount: 1, hasNextPage: !options?.after, cursor: 'c' }
+    ));
+    expect((await env.rest('GET', '/api/v1/consultants/:id/links/:linkType', { id: consultant, linkType: 'Leads' }, undefined, { limit: '1' })).pagination).toMatchObject({ totalCount: 2, hasNextPage: true });
   });
 
   it('asks for consent again at each event of an open subscription', async () => {
@@ -294,6 +296,78 @@ describe('consent on the NHS pack', () => {
     // In FHIR the total is of all that match, and in CDM of what is given.
     expect(await views()).toEqual([101, 100, true]);
     expect(entries).toBe(100);
+  });
+
+  it('gives only links to what the caller may see, however many there are', async () => {
+    const [seen, unseen] = [[yes], [] as string[]];
+    for (let i = 0; i < 120; i++) {
+      const id = await env.create('Patient', { nhsNumber: `n${i}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' });
+      (i % 3 === 0 ? unseen : seen).push(id);
+      await env.decide(id, 'GRANT');
+      await env.storage.createLink(T1, 'AdmittedTo', id, ward, { admissionDate: '2026-01-01T00:00:00Z', reason: 'r' });
+    }
+    const check = vi.spyOn(env.deps.authorizationService, 'check').mockImplementation(async (_user, _relation, object) => !unseen.includes(object.split(':')[1]!));
+    const from = async (limit: string, offset: string) => {
+      const { data, pagination } = await env.rest('GET', '/api/v1/wards/:id/links/:linkType', { id: ward, linkType: 'AdmittedTo' }, undefined, { direction: 'inbound', limit, offset });
+      return [data.map((l: { _fromId: string }) => l._fromId), pagination.totalCount, pagination.hasNextPage];
+    };
+    expect(await from('50', '0')).toEqual([seen.slice(0, 50), 81, true]);
+    // The ward once, and each patient once.
+    expect(check).toHaveBeenCalledTimes(123);
+    expect(await from('50', '50')).toEqual([seen.slice(50), 81, false]);
+  });
+
+  describe('with more than a thousand links', () => {
+    const admit = (patient: string, to = ward) => env.storage.createLink(T1, 'AdmittedTo', patient, to, { admissionDate: '2026-01-01T00:00:00Z', reason: 'r' });
+    const patients = async (count: number) => {
+      const ids: string[] = [];
+      for (let i = 0; i < count; i++) {
+        ids.push(await env.create('Patient', { nhsNumber: `n${i}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' }));
+        await env.decide(ids[i]!, 'GRANT');
+      }
+      return ids;
+    };
+    const inWard = async (id: string, offset = 0) => {
+      const { data, pagination } = await env.rest('GET', '/api/v1/wards/:id/links/:linkType', { id, linkType: 'AdmittedTo' }, undefined, { direction: 'inbound', limit: '100', offset: String(offset) });
+      return [data.map((l: { _fromId: string }) => l._fromId), pagination.hasNextPage, pagination.totalCount];
+    };
+
+    it('pages to the last of them', async () => {
+      const full = await env.create('Ward', { name: 'Full', specialty: 's', capacity: 1 });
+      const ids = await patients(1101);
+      for (const id of ids) await admit(id, full);
+      for (const offset of [0, 900, 1000, 1100, 1200]) expect((await inWard(full, offset)).slice(0, 2), String(offset)).toEqual([ids.slice(offset, offset + 100), offset + 100 < ids.length]);
+      expect((await inWard(full, 1100))[2]).toBe(1101);
+      // One that is hidden changes nothing in the count, which goes no further than it has to.
+      expect((await inWard(full))[2]).toBe(1000);
+      vi.spyOn(env.deps.authorizationService, 'check').mockImplementation(async (_user, _relation, object) => object !== `patient:${ids[0]}`);
+      expect((await inWard(full))[2]).toBe(1000);
+    });
+
+    it('finds the one that the caller may see behind those that they may not', async () => {
+      const full = await env.create('Ward', { name: 'Full', specialty: 's', capacity: 1 });
+      const ids = await patients(1002);
+      for (const id of ids) await admit(id, full);
+      const [last, moved] = [ids.at(-1)!, ids[0]!];
+      vi.spyOn(env.deps.authorizationService, 'check').mockImplementation(async (_user, _relation, object) => [`ward:${full}`, `patient:${last}`].includes(object));
+      expect(await inWard(full)).toEqual([[last], false, 1]);
+
+      // The same in the history of one patient, who has been in a hidden ward again and again.
+      vi.spyOn(env.deps.authorizationService, 'check').mockImplementation(async (_user, _relation, object) => object !== `ward:${full}`);
+      await env.storage.deleteLink(T1, 'AdmittedTo', (await env.storage.getLinks(T1, moved, 'AdmittedTo', 'outbound')).items[0]!._id);
+      for (let i = 0; i < 1000; i++) await env.storage.deleteLink(T1, 'AdmittedTo', (await admit(moved, full))._id);
+      const now = await admit(moved);
+      const parent = await env.resolvers.Query.patient(null, { id: moved }, env.context());
+      expect((await env.resolvers.Patient.admissions(parent, {}, env.context())).map((l: { id: string }) => l.id)).toEqual([now._id]);
+    });
+  });
+
+  it('keeps the numbers of the versions of a record, if one of them was about somebody who refuses', async () => {
+    const id = await env.create('Transfer', { patient: yes, reason: 'first' });
+    for (const [patient, reason] of [[no, 'of somebody else'], [yes, 'corrected']]) await env.storage.updateObject(T1, 'Transfer', id, { patient, reason });
+    const { data } = await env.rest('GET', '/api/v1/transfers/:id/history', { id });
+    expect(data.map((v: Record<string, unknown>) => [v['_version'], v['reason']])).toEqual([[1, 'first'], [3, 'corrected']]);
+    expect(JSON.stringify(data)).not.toContain(no);
   });
 
   it('follows no GraphQL link field from a subject who refuses', async () => {

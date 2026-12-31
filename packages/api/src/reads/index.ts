@@ -8,7 +8,7 @@
  * 4. the fields: those that the roles of the caller do not see are null.
  *
  * An answer never tells why there is nothing. Only somebody who has permission and names one object
- * is told that consent withholds it.
+ * is told that consent withholds it, or an older version of it: the numbers of the versions stay.
  */
 
 import type { FieldDefinition, LinkDirective, ObjectType } from '@openfoundry/odl';
@@ -16,12 +16,12 @@ import type {
   AggregateQuery, AggregateResult, ErrorCode, FilterExpression, OntologyLink, OntologyObject, QueryOptions,
 } from '@openfoundry/spi';
 import { assertAggregateFields, ERROR_CODES, OpenFoundryError } from '@openfoundry/spi';
-import { paginateWithConsent } from '../consent-pagination.js';
+import { paginateWithConsent, STORAGE_QUERY_MAX } from '../consent-pagination.js';
 import type { ConsentGate } from '../consent/subjects.js';
 import { consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import {
-  aggregateSortSourceFields, getAllLinks, isPrimaryField, isVirtualField, mapPrimaryField, mapPrimarySort,
+  aggregateSortSourceFields, isPrimaryField, isVirtualField, linkPages, mapPrimaryField, mapPrimarySort,
   restrictedFieldNames, restrictedSearchFieldNames, toSnakeCase, visibleSearchFields,
 } from '../utils.js';
 
@@ -44,7 +44,7 @@ type OrderBy = QueryOptions['orderBy'];
 export type Direction = 'outbound' | 'inbound';
 
 /** What a field that follows links leads to: the links themselves, or the objects at their other end. */
-export type Linked = { of: 'links'; links: OntologyLink[] } | { of: 'objects'; objects: (Shown | Withheld)[] };
+export type Linked = { of: 'links'; links: OntologyLink[] } | { of: 'objects'; objects: Shown[] };
 
 export interface Reads {
   get(type: string, id: string): Promise<Shown | Withheld | Denied | Missing>;
@@ -85,6 +85,9 @@ function storedFields(type: ObjectType): { name: string; isPrimary: boolean }[] 
   if (!fields) stored.set(type, fields = type.fields.filter((f) => !isVirtualField(f)).map((f) => ({ name: f.name, isPrimary: isPrimaryField(f) })));
   return fields;
 }
+/** How many questions about permission are open at a time, where there is one for each link. */
+const CHECKS_AT_ONCE = 50;
+
 const primaryOf = (type: ObjectType): string | undefined => type.fields.find(isPrimaryField)?.name;
 
 function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<ResolverContext, 'user' | 'requestContext'>): Reads {
@@ -94,7 +97,13 @@ function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<Resolve
 
   const typeNamed = (name: string): ObjectType => deps.schema.objectTypes.find((t) => t.name === name)
     ?? refuse('TYPE_NOT_FOUND', `Object type "${name}" not found in schema`);
-  const mayView = (type: string, id: string): Promise<boolean> => authz.check(`user:${user.id}`, 'viewer', `${toSnakeCase(type)}:${id}`);
+  const asked = new Map<string, Promise<boolean>>();
+  const mayView = (type: string, id: string): Promise<boolean> => {
+    const object = `${toSnakeCase(type)}:${id}`;
+    let answer = asked.get(object);
+    if (!answer) asked.set(object, answer = authz.check(`user:${user.id}`, 'viewer', object));
+    return answer;
+  };
   const isWithheld = async (gate: ConsentGate | undefined, object: OntologyObject): Promise<boolean> => (
     gate !== undefined && gate.isRestricted(object, user.id, ctx.tenantId)
   );
@@ -124,14 +133,14 @@ function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<Resolve
 
   /** One page of what `read` finds, without what consent withholds. */
   const pageOf = async <T>(
-    { offset, limit }: Range, isGated: boolean, read: (range: Range) => Promise<{ items: T[]; total: number; more?: boolean }>, consented: (items: T[]) => Promise<T[]>,
+    { offset, limit }: Range, isGated: boolean, read: (range: Range) => Promise<{ items: T[]; total: number }>, consented: (items: T[]) => Promise<T[]>,
   ): Promise<Page<T>> => {
     if (isGated) {
       const { items, totalCount, hasNextPage } = await paginateWithConsent(offset, limit, (most) => read({ offset: 0, limit: most }), consented);
       return { items, total: totalCount, more: hasNextPage };
     }
-    const { items, total, more = offset + items.length < total } = await read({ offset, limit });
-    return { items, total, more };
+    const { items, total } = await read({ offset, limit });
+    return { items, total, more: offset + items.length < total };
   };
 
   /** Links are read by an ID alone, and permission is asked for one type: it has to be the type at that end. */
@@ -139,9 +148,35 @@ function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<Resolve
     const declared = deps.schema.linkTypes.find(({ name }) => name === linkType);
     if (declared?.[direction === 'outbound' ? 'from' : 'to'] !== type) refuse('TYPE_NOT_FOUND', `${type} has no ${direction} links of the type ${linkType}`);
   };
-  const consentedLinks = async (linkType: string, links: OntologyLink[]): Promise<OntologyLink[]> => {
+  /**
+   * The links of an object that the caller may see: those to an object for which there is permission
+   * too, as the link says that it exists, and with the consent of everybody whom either end is about.
+   */
+  const openLinks = async (linkType: string, direction: Direction, links: OntologyLink[]): Promise<OntologyLink[]> => {
+    const [end, idOf] = direction === 'outbound' ? ['to', '_toId'] as const : ['from', '_fromId'] as const;
+    const other = deps.schema.linkTypes.find(({ name }) => name === linkType)![end];
     const gates = linkConsentGates(linkType, deps);
-    return gates ? filterLinksByConsent(links, gates, user.id, ctx) : links;
+    const ids = [...new Set(links.map((link) => link[idOf]))];
+    const open = new Set<OntologyLink>();
+    for (let i = 0; i < ids.length; i += CHECKS_AT_ONCE) {
+      const some = ids.slice(i, i + CHECKS_AT_ONCE);
+      const answers = await Promise.all(some.map((id) => mayView(other, id)));
+      const permitted = new Set(some.filter((_, n) => answers[n]));
+      const those = links.filter((link) => permitted.has(link[idOf]));
+      for (const link of gates ? await filterLinksByConsent(those, gates, user.id, ctx) : those) open.add(link);
+    }
+    return links.filter((link) => open.has(link));
+  };
+  /** At least `need` of those links, if there are so many, oldest first. */
+  const readLinks = async (
+    id: string, linkType: string, direction: Direction, need: number, options: { includeDeleted?: boolean; pageSize: number },
+  ): Promise<OntologyLink[]> => {
+    const found: OntologyLink[] = [];
+    for await (const page of linkPages(deps.linkManager, id, linkType, direction, options, ctx)) {
+      found.push(...await openLinks(linkType, direction, page));
+      if (found.length >= need) break;
+    }
+    return found;
   };
   const showLinks = (linkType: string, links: OntologyLink[]): OntologyLink[] => (
     authz.redactFieldsBatch(user.id, user.roles, linkType, links).map(({ data }) => data)
@@ -225,19 +260,17 @@ function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<Resolve
     async links(type, id, linkType, direction, range) {
       requireLink(type, linkType, direction);
       if (!(await mayView(type, id))) return { is: 'denied' };
-      const { items, ...page } = await pageOf<OntologyLink>(range, linkConsentGates(linkType, deps) !== undefined, async (some) => {
-        // The count of links can be older than the page, so storage says itself whether there are more.
-        const found = await deps.linkManager.getLinks(id, linkType, direction, some, ctx);
-        return { items: found.items, total: found.totalCount, more: found.hasNextPage };
-      }, (links) => consentedLinks(linkType, links));
-      return { is: 'shown', ...page, items: showLinks(linkType, items) };
+      const end = range.offset + range.limit;
+      const need = Math.max(STORAGE_QUERY_MAX, end + 1);
+      const found = await readLinks(id, linkType, direction, need, { pageSize: STORAGE_QUERY_MAX });
+      // Not all that were found, which would depend on how many between them are hidden.
+      return { is: 'shown', items: showLinks(linkType, found.slice(range.offset, end)), total: Math.min(found.length, need), more: found.length > end };
     },
 
     async allLinks(type, id, linkType, direction) {
       requireLink(type, linkType, direction);
       if (!(await mayView(type, id))) return { is: 'denied' };
-      const links = await getAllLinks(deps.linkManager, id, linkType, direction, { includeDeleted: true }, ctx);
-      return { is: 'shown', links: showLinks(linkType, await consentedLinks(linkType, links)) };
+      return { is: 'shown', links: showLinks(linkType, await readLinks(id, linkType, direction, Infinity, { includeDeleted: true, pageSize: 100 })) };
     },
 
     async follow(type, id, { type: { name: target, isList } }, { type: linkType, direction: declared, history }) {
@@ -251,13 +284,14 @@ function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<Resolve
       if (!(await may)) return nothing;
 
       const direction = declared === 'INBOUND' ? 'inbound' : 'outbound';
-      const { items } = await deps.linkManager.getLinks(id, linkType, direction, { limit: isList ? 1000 : 1, offset: 0, includeDeleted: history === true }, ctx);
-      if (of === 'links') return { of, links: showLinks(linkType, await consentedLinks(linkType, items)) };
-      const objects: (Shown | Withheld)[] = [];
-      for (const other of new Set(items.map((link) => (direction === 'outbound' ? link._toId : link._fromId)))) {
+      const most = isList ? STORAGE_QUERY_MAX : 1;
+      const links = (await readLinks(id, linkType, direction, most, { pageSize: most, includeDeleted: history === true })).slice(0, most);
+      if (of === 'links') return { of, links: showLinks(linkType, links) };
+      const objects: Shown[] = [];
+      for (const other of new Set(links.map((link) => (direction === 'outbound' ? link._toId : link._fromId)))) {
         const found = await get(target, other);
-        // Left out of a list, as in any other; where it would stand alone, the caller is told.
-        if (found.is === 'shown' || (found.is === 'withheld' && !isList)) objects.push(found);
+        // The caller did not ask for this one by its ID, so is not told that it is withheld.
+        if (found.is === 'shown') objects.push(found);
       }
       return { of, objects };
     },

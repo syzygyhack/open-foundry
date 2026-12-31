@@ -210,9 +210,9 @@ Two things worth knowing before you rely on the defaults:
   `permissions/field-permissions.yaml`, every stored field is given to roles, to
   everybody or to nobody; a type with a `@sensitive` field has to be there. Any
   other type shows all its fields to whoever sees the object. Link fields are not redacted: following one checks
-  the caller's access to each linked object, and the links themselves
-  (admission dates, for example) are visible to a viewer of either end unless
-  a data subject at one end refuses consent.
+  the caller's access to each linked object. A link itself (with an admission
+  date, for example) is visible to whoever may see both its ends, unless a data
+  subject at one of them refuses consent.
 - **Audit covers governed actions**, plus relationship grants and consent
   records. It names fields and versions, not values, and the database refuses
   to change a record. Bootstrap seeds run outside that pipeline and are not audited. The

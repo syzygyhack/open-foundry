@@ -66,6 +66,11 @@ are called out under **Breaking changes**.
 - **`availableTools` states the real permissions:** those of the pack, such as `patient:can_admit`, in place of a made-up `action:AdmitPatient`. The new
   `requiredRoles` lists the roles of which the caller needs one. Enums, lists and dates are described as such.
 - **`direction` of a list of links is `outbound` or `inbound`;** anything else is refused.
+- **A link needs permission for both its ends.** Somebody who could see a ward got every admission to it, with date and reason, also of patients whom they
+  may not see. Such links are left out in REST, in GraphQL fields that give links, and in the Encounters of FHIR and CDM. Check who sees a ward
+  if somebody misses the stays of their patients.
+- **A GraphQL field that leads to one object is null if consent withholds it,** such as `patient` of a bed. It gave the ID, with `_consentRestricted`. Whoever asks
+  for the object by its ID is still told.
 - **A list of links takes only the types of links that the object has, in the direction that is asked for;** others give `TYPE_NOT_FOUND` with 404.
   `/wards/{id}/links/AdmittedTo` without `direction=inbound` gave an empty list. See *Security*.
 - **A count over nothing is 0** for everybody, and `sum`, `avg`, `min` and `max` are null. Somebody without permission for any object got no groups at all. Such a caller

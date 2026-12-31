@@ -300,36 +300,6 @@ function isRefusal(answer: unknown): boolean {
   ].some((said) => isDeepStrictEqual(body, said)));
 }
 
-/**
- * What today's answer shows of a withheld record, and v0.5 will not: a link whose other end the caller
- * has no permission for, as `open` shows it to somebody who has, and the ID of somebody who refuses,
- * where a field of GraphQL leads to one object. Takes out these two and nothing else.
- */
-function withoutKnown(answer: unknown, reason: Reason, open: string): unknown {
-  const isLink = (value: unknown): boolean => {
-    const { id, resource } = (value ?? {}) as { id?: string; resource?: { id?: string } };
-    return schema.linkTypes.some(({ name }) => [id, resource?.id].includes(`HIDDEN${name}`)) && open.includes(JSON.stringify(value));
-  };
-  const walk = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(walk);
-    if (typeof value !== 'object' || value === null) return value;
-    let gone = 0;
-    const entries = Object.entries(value).flatMap(([key, v]): [string, unknown][] => {
-      if (reason === 'refusal' && isBlank(v)) return [[key, null]];
-      if (reason !== 'no permission' || !Array.isArray(v)) return [[key, walk(v)]];
-      const rest = v.filter((item) => !isLink(item));
-      gone += v.length - rest.length;
-      // An empty bundle of FHIR has no entries.
-      return key === 'entry' && rest.length === 0 ? [] : [[key, walk(rest)]];
-    });
-    // The total is beside the list, or in `pagination`.
-    const less = (key: string, v: unknown): unknown => (['total', 'totalCount'].includes(key) && typeof v === 'number' ? v - gone
-      : key === 'pagination' ? Object.fromEntries(Object.entries(v as object).map(([k, n]) => [k, less(k, n)])) : v);
-    return Object.fromEntries(entries.map(([key, v]) => [key, gone > 0 ? less(key, v) : v]));
-  };
-  return walk(answer);
-}
-
 const reasonsFor = (name: string): Reason[] => ['no permission', 'another tenant', ...(isAbout(name) ? ['refusal' as const] : [])];
 
 describe.each(schema.objectTypes.map((t) => t.name))('%s', (hidden) => {
@@ -344,7 +314,7 @@ describe.each(schema.objectTypes.map((t) => t.name))('%s', (hidden) => {
         expect(open, name).not.toBe(expected);
         expect(open, name).toMatch(/^(\[200,|\{"data":)/);
       }
-      if (answer === expected || (!ask.byId && JSON.stringify(withoutKnown(JSON.parse(answer), reason, open)) === expected)) continue;
+      if (answer === expected) continue;
       if (reason === 'refusal' && ask.byId && isRefusal(JSON.parse(answer))) continue;
       let at = 0;
       while (expected[at] === answer[at]) at += 1;
