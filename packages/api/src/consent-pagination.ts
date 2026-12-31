@@ -56,9 +56,5 @@ export async function paginateWithConsent<R, T>(
   const scannedAll = rawWindow.length >= rawTotal;
   const hasNextPage = visible.length > offset + limit || !scannedAll;
   // Exact when the window covered every matching row; otherwise a lower bound.
-  const totalCount = scannedAll
-    ? visible.length
-    : Math.max(visible.length, offset + items.length);
-
-  return { items, totalCount, hasNextPage };
+  return { items, totalCount: visible.length, hasNextPage };
 }

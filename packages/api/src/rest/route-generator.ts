@@ -18,7 +18,7 @@
 import { pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType } from '@openfoundry/odl';
 import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ObjectSetDefinition } from '@openfoundry/spi';
-import { OpenFoundryError } from '@openfoundry/spi';
+import { assertAggregateFields, OpenFoundryError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext, ActionResult } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
@@ -243,7 +243,7 @@ function generateObjectRoutes(
     generateAggregateRoute(obj, plural, fgaType, deps),
     generateSearchRoute(obj, plural, fgaType, deps),
     generateGetByIdRoute(obj, plural, fgaType, deps),
-    generateLinksRoute(plural, fgaType, deps),
+    generateLinksRoute(obj, plural, fgaType, deps),
     generateHistoryRoute(obj, plural, fgaType, deps),
   ];
 }
@@ -278,17 +278,6 @@ function generateListRoute(
           const parts = o.split(':');
           return parts[parts.length - 1];
         }).filter((id): id is string => id !== undefined && id !== '');
-
-        // SEC-10: If no objects are authorized, return empty result immediately
-        if (!allAuthorized && allowedIds.length === 0) {
-          return {
-            status: 200,
-            body: {
-              data: [],
-              pagination: { totalCount: 0, limit: parsePagination(req.query).limit, offset: 0, hasNextPage: false, hasPreviousPage: false },
-            },
-          };
-        }
 
         // A field the type does not declare is rejected by storage with a
         // non-retryable 400 INVALID_FILTER (it used to surface as a retryable
@@ -484,6 +473,7 @@ function generateGetByIdRoute(
  * GET /api/v1/{plural}/:id/links/:linkType — linked objects.
  */
 function generateLinksRoute(
+  obj: ObjectType,
   plural: string,
   fgaType: string,
   deps: ApiDependencies,
@@ -496,6 +486,17 @@ function generateLinksRoute(
         const { user, requestContext } = ctx;
         const id = req.params['id']!;
         const linkType = req.params['linkType']!;
+
+        const { offset, limit } = parsePagination(req.query);
+        const direction = req.query['direction'] ?? 'outbound';
+        if (direction !== 'outbound' && direction !== 'inbound') {
+          throw new OpenFoundryError({ code: 'INVALID_ARGUMENT', category: 'validation', message: '"direction" is "outbound" or "inbound".' });
+        }
+        // Links are read by the ID alone, and permission was asked for this type only.
+        const declared = deps.schema.linkTypes.find(({ name }) => name === linkType);
+        if (declared?.[direction === 'outbound' ? 'from' : 'to'] !== obj.name) {
+          throw new OpenFoundryError({ code: 'TYPE_NOT_FOUND', category: 'not_found', message: `${obj.name} has no ${direction} links of the type ${linkType}` });
+        }
 
         // Authorize — user must have view access to the parent object
         const allowed = await deps.authorizationService.check(
@@ -511,12 +512,6 @@ function generateLinksRoute(
             retryable: false,
             traceId: requestContext.traceId,
           });
-        }
-
-        const { offset, limit } = parsePagination(req.query);
-        const direction = req.query['direction'] ?? 'outbound';
-        if (direction !== 'outbound' && direction !== 'inbound') {
-          throw new OpenFoundryError({ code: 'INVALID_ARGUMENT', category: 'validation', message: '"direction" is "outbound" or "inbound".' });
         }
 
         const read = (range: { limit: number; offset: number }) => deps.linkManager.getLinks(
@@ -681,14 +676,12 @@ function generateAggregateRoute(
 
         // Authorization: restrict aggregation to authorized objects
         const allowedIds = await resolveAllowedIds(deps, user.id, fgaType);
-        if (allowedIds.length === 0) {
-          return { status: 200, body: { data: { groups: [], totalGroups: 0 } } };
-        }
 
         const body = (req.body ?? {}) as Record<string, unknown>;
 
         // Build AggregateQuery from body
-        const rawFields = (body['fields'] ?? []) as Array<{ field: string; fn: string; alias?: string }>;
+        const rawFields = body['fields'];
+        assertAggregateFields(rawFields);
         const groupBy = body['groupBy'] as string[] | undefined;
 
         // Field-level authorization: reject aggregation over redacted fields
@@ -778,16 +771,6 @@ function generateSearchRoute(
 
         // Authorization: restrict search to authorized objects
         const allowedIds = await resolveAllowedIds(deps, user.id, fgaType);
-        if (allowedIds.length === 0) {
-          const { offset, limit } = parsePagination(req.query);
-          return {
-            status: 200,
-            body: {
-              data: [],
-              pagination: { totalCount: 0, limit, offset, hasNextPage: false, hasPreviousPage: false },
-            },
-          };
-        }
 
         const authFilter = buildAuthFilter(allowedIds);
 
@@ -1194,16 +1177,6 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
           // Authorization: restrict results to authorized objects
           const fgaType = toSnakeCase(def.objectType);
           const allowedIds = await resolveAllowedIds(deps, user.id, fgaType);
-          if (allowedIds.length === 0) {
-            const { offset, limit } = parsePagination(req.query);
-            return {
-              status: 200,
-              body: {
-                data: [],
-                pagination: { totalCount: 0, limit, offset, hasNextPage: false, hasPreviousPage: false },
-              },
-            };
-          }
 
           const { offset, limit: pageSize } = parsePagination(req.query);
           const { limit, cut } = limitedTo(def.limit, offset, pageSize);
@@ -1326,9 +1299,6 @@ function generateObjectSetRoutes(schema: ParsedSchema, deps: ApiDependencies): R
           // Authorization: restrict aggregation to authorized objects
           const fgaType = toSnakeCase(def.objectType);
           const allowedIds = await resolveAllowedIds(deps, user.id, fgaType);
-          if (allowedIds.length === 0) {
-            return { status: 200, body: { data: { groups: [], totalGroups: 0 } } };
-          }
 
           // Field-level authorization: reject aggregation over redacted fields
           // Check aggregate fields, groupBy, orderBy, saved filter, and aggregation filter

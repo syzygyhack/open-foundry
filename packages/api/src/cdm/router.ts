@@ -16,7 +16,7 @@
 
 import { newId, ERROR_CODES } from '@openfoundry/spi';
 import type { FilterExpression, FieldPredicate } from '@openfoundry/spi';
-import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
+import { paginateWithConsent, STORAGE_QUERY_MAX } from '../consent-pagination.js';
 import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { logger } from '../logger.js';
@@ -190,10 +190,8 @@ export async function handleObjectRead(
 }
 
 /**
- * Result of {@link collectObjectRecords}. `capped` is true when the underlying
- * query returned at least `limit` rows — i.e. more matching rows may exist
- * beyond the page — so callers can signal truncation rather than silently
- * returning a partial set.
+ * Result of {@link collectObjectRecords}. `capped`: there are more records that the
+ * user may see, so that callers can say so and not pass a part for the whole.
  */
 interface CollectedRecords {
   records: CdmRecord[];
@@ -204,10 +202,8 @@ interface CollectedRecords {
  * Fetch the authorised, redacted, consent-filtered, CDM-projected records for an
  * object-kind source type. Shared by the list and export routes.
  *
- * `capped` reflects whether rows were left behind. It compares the total with
- * the rows returned, because storage may return fewer than were asked for, and
- * is measured before redaction/consent so the signal is honest regardless of how
- * many rows those stages remove.
+ * Consent decides before the page is cut: a record that is withheld takes no place
+ * on it, and `capped` does not count it.
  */
 async function collectObjectRecords(
   deps: ApiDependencies,
@@ -228,28 +224,18 @@ async function collectObjectRecords(
         .map(o => o.split(':').pop())
         .filter((v): v is string => !!v);
 
-  if (!unrestricted && allowedIds.length === 0) {
-    return { records: [], capped: false };
-  }
-
   // Match-all pass-through (also excludes soft-deleted) mirrors the REST
   // route generator; when restricted, filter by the authorized id set.
   const filter: FilterExpression = unrestricted
     ? ({ field: '_deleted_at', operator: 'exists', value: false } as FieldPredicate)
     : ({ field: '_id', operator: 'in', value: allowedIds } as FieldPredicate);
 
-  const page = await deps.objectManager.query(
-    sourceType,
-    filter,
-    { limit, offset: 0 },
-    ctx,
-  );
-
-  const pageItems = page.items;
-  const capped = page.totalCount > pageItems.length;
   // On the stored objects: redaction may hide the reference to the subject.
   const gate = consentGateForType(sourceType, deps);
-  const items = gate ? await gate.filter(pageItems, user.id, user.tenantId) : pageItems;
+  const { items, hasNextPage: capped } = await paginateWithConsent(0, limit, async (most) => {
+    const page = await deps.objectManager.query(sourceType, filter, { limit: most, offset: 0 }, ctx);
+    return { items: page.items, total: page.totalCount };
+  }, async (found) => (gate ? gate.filter(found, user.id, user.tenantId) : found));
 
   const redacted = deps.authorizationService.redactFieldsBatch(
     user.id, user.roles, sourceType, items as unknown as Record<string, unknown>[],

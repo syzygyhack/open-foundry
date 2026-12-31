@@ -17,7 +17,7 @@
 
 import { accessTypeName, pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, LinkDirective } from '@openfoundry/odl';
-import { newId } from '@openfoundry/spi';
+import { assertAggregateFields, newId } from '@openfoundry/spi';
 import type { OntologyObject, OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory, PlatformError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
@@ -561,11 +561,6 @@ function generateQueryResolvers(
         return parts[parts.length - 1];
       }).filter((id): id is string => id !== undefined && id !== '');
 
-      // SEC-11: If no objects are authorized, return empty connection immediately
-      if (!allAuthorized && allowedIds.length === 0) {
-        return buildConnection([], 0, 0);
-      }
-
       // Build combined filter — skip ID restriction when all authorized.
       // Use _deleted_at IS NULL as a trivially-true base when no ID filter is needed.
       let combinedFilter: FilterExpression;
@@ -601,6 +596,7 @@ function generateQueryResolvers(
 
       let items: Record<string, unknown>[];
       let totalCount: number;
+      let hasNextPage: boolean;
 
       const consent = consentGateFor(obj, deps);
       if (consent) {
@@ -619,21 +615,19 @@ function generateQueryResolvers(
           async (raw) => mapAndRedact(await consent.filter(raw, user.id, requestContext.tenantId)),
         );
         items = result.items;
-        // Nudge totalCount so buildConnection's hasNextPage matches the helper
-        // even when the scan window did not cover every matching row.
-        totalCount = result.hasNextPage
-          ? Math.max(result.totalCount, offset + items.length + 1)
-          : result.totalCount;
+        totalCount = result.totalCount;
+        hasNextPage = result.hasNextPage;
       } else {
         const page = await deps.objectManager.query(
           typeName, combinedFilter, { limit, offset, orderBy: mapPrimarySort(convertOrderBy(args.orderBy), obj.fields.find(isPrimaryField)?.name) }, requestContext,
         );
         items = mapAndRedact(page.items);
         totalCount = page.totalCount;
+        hasNextPage = offset + items.length < totalCount;
       }
 
       // g. Build Relay connection
-      return buildConnection(items, totalCount, offset);
+      return buildConnection(items, totalCount, offset, hasNextPage);
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
     }
@@ -709,12 +703,10 @@ function generateAggregateResolver(
   ) => {
     try {
       const { user, requestContext } = ctx;
+      assertAggregateFields(args.fields);
 
       // Authorization: restrict aggregation to authorized objects
       const allowedIds = await resolveAllowedIds(deps, user.id, fgaType);
-      if (allowedIds.length === 0) {
-        return { groups: [], totalGroups: 0 };
-      }
 
       // Field-level authorization: reject aggregation over redacted fields
       // Check aggregate fields, groupBy, and filter predicates
@@ -801,9 +793,6 @@ function generateSearchResolver(
 
       // Authorization: restrict search to authorized objects
       const allowedIds = await resolveAllowedIds(deps, user.id, fgaType);
-      if (allowedIds.length === 0) {
-        return { hits: [], totalCount: 0, hasNextPage: false };
-      }
 
       // Convert GraphQL filter to SPI filter and combine with auth filter
       // The primary field (e.g. id) is stored as _id; see mapPrimaryField.

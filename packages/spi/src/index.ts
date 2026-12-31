@@ -122,6 +122,7 @@ export {
   assertFilterFields,
   assertFields,
   assertAggregate,
+  assertAggregateFields,
   decimalFields,
   filterFields,
 } from './schema-guards.js';

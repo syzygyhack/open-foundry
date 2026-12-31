@@ -86,6 +86,10 @@ type Consultant @objectType {
   specialty: String!
 }
 
+type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE) {
+  id: ID! @primary
+}
+
 type DischargePatient @actionType {
   patient: Patient! @param
   destination: DischargeDestination! @param

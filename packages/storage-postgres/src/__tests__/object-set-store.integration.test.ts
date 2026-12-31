@@ -171,9 +171,20 @@ describeWithPg('PostgresObjectSetStore', () => {
     });
   });
 
+  it('says of a private set of somebody else that there is none', async () => {
+    const store = new PostgresObjectSetStore(pool);
+    const { id } = await store.create(ctx({ actorId: 'alice' }), def({ isPublic: false }));
+    for (const who of [ctx({ actorId: 'bob' }), ctx({ actorId: undefined })]) {
+      const none = { code: 'OBJECT_SET_NOT_FOUND', message: `Object set ${id} not found` };
+      await expect(store.update(who, id, { name: 'x' })).rejects.toMatchObject(none);
+      await expect(store.delete(who, id)).rejects.toMatchObject(none);
+    }
+    expect(await store.get(ctx({ actorId: 'alice' }), id)).not.toBeNull();
+  });
+
   it('allows only the creator to delete', async () => {
     const store = new PostgresObjectSetStore(pool);
-    const created = await store.create(ctx({ actorId: 'alice' }), def());
+    const created = await store.create(ctx({ actorId: 'alice' }), def({ isPublic: true }));
     await expect(
       store.delete(ctx({ actorId: 'bob' }), created.id),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });

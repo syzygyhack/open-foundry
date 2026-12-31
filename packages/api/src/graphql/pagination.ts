@@ -55,6 +55,7 @@ export function buildConnection<T>(
   items: T[],
   totalCount: number,
   offset: number,
+  hasNextPage: boolean,
 ): Connection<T> {
   const edges: Edge<T>[] = items.map((node, i) => ({
     node,
@@ -62,7 +63,7 @@ export function buildConnection<T>(
   }));
 
   const pageInfo: PageInfo = {
-    hasNextPage: offset + items.length < totalCount,
+    hasNextPage,
     hasPreviousPage: offset > 0,
     startCursor: edges.length > 0 ? edges[0]!.cursor : null,
     endCursor: edges.length > 0 ? edges[edges.length - 1]!.cursor : null,

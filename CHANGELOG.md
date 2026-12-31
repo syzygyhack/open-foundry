@@ -66,6 +66,12 @@ are called out under **Breaking changes**.
 - **`availableTools` states the real permissions:** those of the pack, such as `patient:can_admit`, in place of a made-up `action:AdmitPatient`. The new
   `requiredRoles` lists the roles of which the caller needs one. Enums, lists and dates are described as such.
 - **`direction` of a list of links is `outbound` or `inbound`;** anything else is refused.
+- **A list of links takes only the types of links that the object has, in the direction that is asked for;** others give `TYPE_NOT_FOUND` with 404.
+  `/wards/{id}/links/AdmittedTo` without `direction=inbound` gave an empty list. See *Security*.
+- **A count over nothing is 0** for everybody, and `sum`, `avg`, `min` and `max` are null. Somebody without permission for any object got no groups at all. Such a caller
+  also gets the errors of a wrong request now, and not an empty answer. An aggregate without any field, or with a function that does not exist, is a 400; it was a 500.
+- **Changing or deleting a private saved set of somebody else is a 404,** as for one that does not exist. It was a 403.
+- **`total` of a FHIR search counts all patients that match,** not only the 100 that are given. It looks at the first 1,000.
 - **The users of a tenant no longer share a limit of 1,000 requests a minute,** which was too few for a hospital. Set
   `RATE_LIMIT_TENANT` if you want one.
 - **A tenant claim that holds anything but text or a number is refused;** `null` is the same as no claim, as before. A group was read as the tenant `[object Object]`, the same
@@ -372,6 +378,10 @@ are called out under **Breaking changes**.
 
 ### Security
 
+- **An answer no longer shows that somebody has refused consent.** If all that a caller had permission for was withheld, counts, later pages and
+  errors were not quite those of a caller for whom there is nothing, in GraphQL, REST and saved sets. Where more than 1,000 records match, totals, `truncated` and pages can still differ.
+- **Links are only given out as those of the right type.** `GET /beds/{id}/links/AdmittedTo` with the ID of a patient gave that patient's admissions
+  to somebody who had permission for a bed with the same ID.
 - **Consent is never recorded without a decision.** `POST /api/v1/consent` and `recordConsent` took a request without
   `decision` for a `GRANT`, so that a client which meant to record a refusal and lost the field
   recorded the opposite. The database cannot tell such records from others; if a client of yours
@@ -457,6 +467,8 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **FHIR and CDM lists no longer leave out patients because others refuse.** They took the first 100, or 1,000 for an export, and then removed those who
+  refuse, so a search gave fewer than there are. `truncated` and `X-CDM-Export-Truncated` now speak only of what the caller may see, unless more than 1,000 match.
 - **Seeds are made once.** One that was deleted or renamed was made again at the next start, and one without a unique value, name or title at every start. The database now remembers
   each by pack and `ref`, for each tenant. Two gateways that start together no longer make one twice. For what v0.4 made, see "Seed Data" in `docs/external-domain-packs.md`.
 - **Two gateways no longer choose the same ID.** IDs were a time and a counter that began at 1 in every process, and the chart runs two gateways:

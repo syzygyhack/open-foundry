@@ -43,10 +43,6 @@ export async function aggregateObjects(
   const q = resolveQueryable(pool, tx);
   const table = tableName(type, schema);
 
-  if (!query.fields || query.fields.length === 0) {
-    throw new Error('Aggregate query must specify at least one field');
-  }
-
   // Output names must be distinct: rows are returned keyed by them, and an
   // orderBy names one.
   const seenOutputs = new Set<string>();

@@ -9965,14 +9965,8 @@ paths:
                   - data
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: It belongs to somebody else
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Not found
+          description: There is none, or none that the caller may see
           content:
             application/json:
               schema:
@@ -10019,13 +10013,13 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: It belongs to somebody else
+          description: It is public, and belongs to somebody else
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Not found
+          description: There is none, or none that the caller may see
           content:
             application/json:
               schema:
@@ -10051,13 +10045,13 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: It belongs to somebody else
+          description: It is public, and belongs to somebody else
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Not found
+          description: There is none, or none that the caller may see
           content:
             application/json:
               schema:
@@ -10119,13 +10113,13 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: It is somebody else's, or names a field that is hidden from the caller
+          description: It names a field that is hidden from the caller
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Not found
+          description: There is none, or none that the caller may see
           content:
             application/json:
               schema:
@@ -10167,13 +10161,13 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: It is somebody else's, or names a field that is hidden from the caller
+          description: It names a field that is hidden from the caller
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "404":
-          description: Not found
+          description: There is none, or none that the caller may see
           content:
             application/json:
               schema:
@@ -11729,6 +11723,7 @@ components:
             required:
               - field
               - fn
+          minItems: 1
         groupBy:
           type: array
           items:
@@ -11842,6 +11837,7 @@ components:
                 required:
                   - field
                   - fn
+              minItems: 1
             groupBy:
               type: array
               items:
@@ -11933,6 +11929,7 @@ components:
                 required:
                   - field
                   - fn
+              minItems: 1
             groupBy:
               type: array
               items:

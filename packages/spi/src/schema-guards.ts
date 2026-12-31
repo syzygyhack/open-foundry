@@ -194,8 +194,20 @@ export function assertFields(schema: OntologySchema | undefined, kind: 'object' 
   if (unknown.length > 0) throw new SchemaGuardError('VALIDATION_ERROR', `${type} has no field ${unknown.join(', ')}`);
 }
 
+/** Throws VALIDATION_ERROR if this is no list of what to calculate, whatever type it is about. */
+export function assertAggregateFields(fields: unknown): asserts fields is AggregateQuery['fields'] {
+  const refuse = (message: string): never => { throw new SchemaGuardError('VALIDATION_ERROR', message); };
+  if (!Array.isArray(fields) || fields.length === 0) return refuse('Aggregate query must specify at least one field');
+  for (const item of fields as unknown[]) {
+    const { field, fn } = (item ?? {}) as { field?: unknown; fn?: unknown };
+    if (typeof field !== 'string') refuse('Each field of an aggregate needs a "field", or "*" to count objects');
+    if (typeof fn !== 'string' || !['count', 'sum', 'avg', 'min', 'max'].includes(fn.toLowerCase())) refuse(`Invalid aggregate function: ${String(fn)}`);
+  }
+}
+
 /** Throws VALIDATION_ERROR if an aggregate names a field that the type does not have, or calculates with one that is no number. */
 export function assertAggregate(schema: OntologySchema | undefined, type: string, { fields = [], groupBy = [] }: AggregateQuery): void {
+  assertAggregateFields(fields);
   if (!hasSchema(schema)) return;
   const calculated = fields.filter(({ fn }) => ['sum', 'avg', 'min', 'max'].includes(fn.toLowerCase()));
   assertFields(schema, 'object', type, [...groupBy, ...fields.filter((f) => f.field !== '*' || calculated.includes(f)).map((f) => f.field)]);

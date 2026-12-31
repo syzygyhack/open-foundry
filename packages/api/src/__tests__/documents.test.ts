@@ -190,9 +190,9 @@ describe('the OpenAPI document', () => {
   it('gives the form of links, whose direction is one of two', async () => {
     const links = (query: object, status = 200) => ask('GET', '/api/v1/wards/:id/links/:linkType', status, { params: { id: ward, linkType: 'WorksIn' }, query: query as never });
     expect((await links({ direction: 'inbound' })).data).toHaveLength(1);
-    expect((await links({})).data).toHaveLength(0);
+    expect((await links({}, 404)).error.message).toBe('Ward has no outbound links of the type WorksIn');
     for (const direction of ['sideways', '', ['inbound', 'outbound']]) expect((await links({ direction }, 400)).error.message).toBe('"direction" is "outbound" or "inbound".');
-    await ask('GET', '/api/v1/wards/:id/links/:linkType', 403, { params: { id: 'hidden', linkType: 'WorksIn' } });
+    await ask('GET', '/api/v1/wards/:id/links/:linkType', 403, { params: { id: 'hidden', linkType: 'WorksIn' }, query: { direction: 'inbound' } as never });
     await ask('GET', '/api/v1/wards/:id/links/:linkType', 404, { params: { id: ward, linkType: 'Nothing' } });
   });
 

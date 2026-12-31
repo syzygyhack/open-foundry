@@ -157,7 +157,8 @@ function actionPath(action: ActionType, schema: ParsedSchema): Json {
 function savedSetPaths(): Json {
   const body = (required: boolean): Json => ({ required: true, content: json(required ? { allOf: [ref('SavedSetInput')], required: ['name', 'objectType'] } : ref('SavedSetInput')) });
   const one = answer('The saved set', object({ data: ref('SavedSet') }));
-  const missing = { '403': 'It belongs to somebody else', '404': 'Not found' };
+  const none = { '404': 'There is none, or none that the caller may see' };
+  const missing = { '403': 'It is public, and belongs to somebody else', ...none };
   const op = (operationId: string, summary: string, responses: Json, more: Json = {}): Json => ({ tags: ['Saved sets'], summary, operationId, ...more, responses: { ...responses, ...ALWAYS } });
   const byId = { parameters: [ID] };
   return {
@@ -167,18 +168,18 @@ function savedSetPaths(): Json {
       post: op('createObjectSet', 'Save a set', { '201': one, ...refusals({ '400': 'It could not be run' }) }, { requestBody: body(true) }),
     },
     '/api/v1/object-sets/{id}': {
-      get: op('getObjectSet', 'Get a saved set', { '200': one, ...refusals(missing) }, byId),
+      get: op('getObjectSet', 'Get a saved set', { '200': one, ...refusals(none) }, byId),
       put: op('updateObjectSet', 'Change a saved set. What is left out stays; `objectType` cannot change', { '200': one, ...refusals({ '400': 'It could not be run', ...missing }) }, { ...byId, requestBody: body(false) }),
       delete: op('deleteObjectSet', 'Delete a saved set', { '204': { description: 'Deleted' }, ...refusals(missing) }, byId),
     },
     '/api/v1/object-sets/{id}/execute': {
       get: op('executeObjectSet', 'The objects of a saved set that the caller may see', {
-        '200': answer('Objects of the type of the set', page({ type: 'object', additionalProperties: true })), ...refusals({ '400': 'It cannot be run', ...missing, '403': 'It is somebody else\'s, or names a field that is hidden from the caller' }),
+        '200': answer('Objects of the type of the set', page({ type: 'object', additionalProperties: true })), ...refusals({ '400': 'It cannot be run', ...none, '403': 'It names a field that is hidden from the caller' }),
       }, { parameters: [ID, ...PAGE] }),
     },
     '/api/v1/object-sets/{id}/aggregate': {
       get: op('aggregateObjectSet', 'The aggregation of a saved set, over all objects that match', {
-        '200': answer('Groups', object({ data: ref('AggregateResult') })), ...refusals({ '400': 'It has no aggregation, or one that cannot be run', ...missing, '403': 'It is somebody else\'s, or names a field that is hidden from the caller' }),
+        '200': answer('Groups', object({ data: ref('AggregateResult') })), ...refusals({ '400': 'It has no aggregation, or one that cannot be run', ...none, '403': 'It names a field that is hidden from the caller' }),
       }, byId),
     },
   };
@@ -241,7 +242,7 @@ function sharedSchemas(): Json {
     description: 'One of { field, operator, value }, { and: [...] }, { or: [...] } and { not: ... }. Operators: eq, neq, gt, gte, lt, lte, in, contains, startsWith, exists.',
   };
   const aggregation = object({
-    fields: list(object({ field: { ...text, description: 'A field, or `*` to count objects' }, fn: { ...text, description: 'COUNT, SUM, AVG, MIN or MAX' }, alias: text }, ['field', 'fn'])),
+    fields: { ...list(object({ field: { ...text, description: 'A field, or `*` to count objects' }, fn: { ...text, description: 'COUNT, SUM, AVG, MIN or MAX' }, alias: text }, ['field', 'fn'])), minItems: 1 },
     groupBy: list(text), filter, orderBy: { ...order, description: 'By a field of `groupBy`, or an alias' }, limit: { type: 'integer' }, offset: { type: 'integer' },
   }, ['fields']);
   const set = {

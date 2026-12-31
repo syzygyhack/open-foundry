@@ -114,6 +114,7 @@ export function registerQueryTests(name: string, factory: ProviderFactory): void
         const refused = { code: 'VALIDATION_ERROR' };
         await expect(provider.queryObjects(tenantA, 'Patient', { and: [] }, { orderBy: [{ field: 'nonexistent', direction: 'asc' }] })).rejects.toMatchObject(refused);
         await expect(provider.aggregateObjects(tenantA, 'Patient', { fields: [{ field: '*', fn: 'count' }], groupBy: ['nonexistent'] })).rejects.toMatchObject(refused);
+        await expect(provider.aggregateObjects(tenantA, 'Patient', { fields: [], groupBy: ['name'] })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
         await expect(provider.aggregateObjects(tenantA, 'Patient', { fields: [{ field: 'nonexistent', fn: 'max' }] })).rejects.toMatchObject(refused);
       });
 

@@ -69,7 +69,7 @@ export class InMemoryObjectSetStore implements ObjectSetStore {
     updates: Partial<Pick<ObjectSetDefinition, 'name' | 'description' | 'filter' | 'orderBy' | 'limit' | 'aggregation' | 'isPublic'>>,
   ): Promise<ObjectSetDefinition> {
     const existing = this.store.get(id);
-    if (!existing || existing.tenantId !== ctx.tenantId) {
+    if (!existing || existing.tenantId !== ctx.tenantId || !this.isVisible(existing, ctx)) {
       const error = {
         code: 'OBJECT_SET_NOT_FOUND',
         category: 'not_found' as const,
@@ -101,7 +101,7 @@ export class InMemoryObjectSetStore implements ObjectSetStore {
 
   async delete(ctx: RequestContext, id: string): Promise<void> {
     const existing = this.store.get(id);
-    if (!existing || existing.tenantId !== ctx.tenantId) {
+    if (!existing || existing.tenantId !== ctx.tenantId || !this.isVisible(existing, ctx)) {
       const error = {
         code: 'OBJECT_SET_NOT_FOUND',
         category: 'not_found' as const,

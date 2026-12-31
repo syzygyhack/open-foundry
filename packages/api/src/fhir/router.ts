@@ -19,6 +19,7 @@
 
 import { newId, isDay } from '@openfoundry/spi';
 import type { OntologyObject, FilterExpression, FieldPredicate } from '@openfoundry/spi';
+import { paginateWithConsent } from '../consent-pagination.js';
 import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import type {
@@ -203,31 +204,18 @@ async function handlePatientSearch(
       return parts[parts.length - 1];
     }).filter((id): id is string => id !== undefined && id !== '');
 
-    if (allowedIds.length === 0) {
-      return {
-        status: 200,
-        headers: fhirHeaders(),
-        body: { resourceType: 'Bundle', type: 'searchset', total: 0 } as FhirBundle,
-      };
-    }
-
     // Combine authorization filter with search filter
     const idFilter: FieldPredicate = { field: '_id', operator: 'in', value: allowedIds };
     const combinedFilter: FilterExpression = {
       and: [idFilter, searchFilter],
     };
 
-    const page = await deps.objectManager.query(
-      'Patient',
-      combinedFilter,
-      { limit: 100, offset: 0 },
-      ctx,
-    );
-
-    // Exclude patients whose consent the user lacks.
-    // NOTE: Applied after pagination — see Encounter handler for details.
+    // Consent before the page is cut, so that a patient who is withheld takes no place on it.
     const consent = consentGateForType('Patient', deps);
-    const visible = consent ? await consent.filter(page.items, req.user.id, req.user.tenantId) : page.items;
+    const { items: visible, totalCount } = await paginateWithConsent(0, 100, async (limit) => {
+      const page = await deps.objectManager.query('Patient', combinedFilter, { limit, offset: 0 }, ctx);
+      return { items: page.items, total: page.totalCount };
+    }, async (found) => (consent ? consent.filter(found, req.user.id, req.user.tenantId) : found));
 
     // Redact fields for all results
     const redacted = deps.authorizationService.redactFieldsBatch(
@@ -248,7 +236,8 @@ async function handlePatientSearch(
     const bundle: FhirBundle = {
       resourceType: 'Bundle',
       type: 'searchset',
-      total: entries.length,
+      // Of all that match and that the user may see, of which these are the first.
+      total: totalCount,
       entry: entries.length > 0 ? entries : undefined,
     };
 

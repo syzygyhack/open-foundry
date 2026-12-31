@@ -204,8 +204,9 @@ function makeDeps(over: {
     },
     objectManager: {
       get: vi.fn(async () => over.getResult ?? null),
-      query: vi.fn(async (_type: string, _filter: unknown, options: { limit: number }) => {
-        const all = over.queryItems ?? [];
+      query: vi.fn(async (_type: string, filter: { value?: unknown }, options: { limit: number }) => {
+        const ids = filter.value;
+        const all = (over.queryItems ?? []).filter((item) => !Array.isArray(ids) || ids.includes(item['_id']));
         return { items: all.slice(0, options.limit), totalCount: all.length, hasNextPage: all.length > options.limit };
       }),
     },

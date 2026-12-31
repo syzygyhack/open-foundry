@@ -875,7 +875,7 @@ describe('pagination utilities', () => {
 
   it('builds connection with correct structure', () => {
     const items = ['a', 'b', 'c'];
-    const conn = buildConnection(items, 10, 5);
+    const conn = buildConnection(items, 10, 5, true);
 
     expect(conn.edges).toHaveLength(3);
     expect(conn.edges[0]!.node).toBe('a');
@@ -889,7 +889,7 @@ describe('pagination utilities', () => {
   });
 
   it('builds empty connection', () => {
-    const conn = buildConnection([], 0, 0);
+    const conn = buildConnection([], 0, 0, false);
 
     expect(conn.edges).toHaveLength(0);
     expect(conn.totalCount).toBe(0);

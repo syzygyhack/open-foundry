@@ -53,6 +53,12 @@ describe('paginateWithConsent', () => {
     expect(fetch.mock.calls[0]![0]).toBe(CONSENT_SCAN_FLOOR);
   });
 
+  it('takes no total from an offset past what is visible', async () => {
+    const fetch = async () => ({ items: Array.from({ length: 1000 }, (_, i) => i), total: 1001 });
+    const r = await paginateWithConsent(1200, 10, fetch, async () => [0, 2, 4]);
+    expect(r).toMatchObject({ items: [], totalCount: 3 });
+  });
+
   it('flags hasNextPage when the scan window did not cover all matches', async () => {
     // total far exceeds the hard cap window; all visible.
     const fetch = async (windowLimit: number) => ({

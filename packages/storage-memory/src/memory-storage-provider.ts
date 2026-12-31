@@ -786,9 +786,6 @@ export class MemoryStorageProvider implements StorageProvider {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
     assertAggregate(this._guardSchema(), type, query);
-    if (!query.fields || query.fields.length === 0) {
-      throw new Error('Aggregate query must specify at least one field');
-    }
     // Validate aggregate functions upfront (before grouping) so invalid
     // functions always throw, even when there are zero matching rows.
     const ALLOWED_FNS = new Set(['count', 'sum', 'avg', 'min', 'max']);

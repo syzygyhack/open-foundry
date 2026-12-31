@@ -168,7 +168,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
     >,
   ): Promise<ObjectSetDefinition> {
     await this.ensureSchema();
-    // Enforces tenant scope (NOT_FOUND) + creator-only access (FORBIDDEN).
+    // Enforces tenant scope, visibility (NOT_FOUND) and creator-only access (FORBIDDEN).
     await this.loadForMutation(ctx, id, 'update');
 
     // Build the SET clause from provided fields only (mirrors in-memory merge).
@@ -205,8 +205,8 @@ export class PostgresObjectSetStore implements ObjectSetStore {
   }
 
   /**
-   * Load a row for mutation, enforcing tenant scope (NOT_FOUND) and
-   * creator-only access (FORBIDDEN, fail closed when actorId absent).
+   * Load a row for mutation, enforcing tenant scope and visibility (NOT_FOUND)
+   * and creator-only access (FORBIDDEN, fail closed when actorId absent).
    */
   private async loadForMutation(
     ctx: RequestContext,
@@ -219,7 +219,11 @@ export class PostgresObjectSetStore implements ObjectSetStore {
     );
     if (result.rows.length === 0) notFoundError(id);
     const def = rowToDefinition(result.rows[0]);
-    if (!ctx.actorId || def.createdBy !== ctx.actorId) forbiddenError(id, verb);
+    if (!ctx.actorId || def.createdBy !== ctx.actorId) {
+      // Of a private set the caller learns no more than from `get`.
+      if (!def.isPublic) notFoundError(id);
+      forbiddenError(id, verb);
+    }
     return def;
   }
 }

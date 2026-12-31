@@ -19,6 +19,7 @@ import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { createCdmRouter } from '../cdm/index.js';
 import { consentGateForType } from '../consent/subjects.js';
 import { createFhirRouter } from '../fhir/index.js';
+import { encodeCursor } from '../graphql/pagination.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
@@ -108,6 +109,16 @@ describe('consent on the NHS pack', () => {
     expect(await count('wards')).toBe(1);
   });
 
+  it('refuses to count nothing at all, as a mistake of the caller', async () => {
+    const refused = { status: 400, error: { code: 'VALIDATION_ERROR', message: 'Aggregate query must specify at least one field', retryable: false } };
+    expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, { fields: [] })).toMatchObject(refused);
+    expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, {})).toMatchObject(refused);
+    for (const fields of [[{}], [null], 'name', [{ field: '*', fn: 'median' }], [{ field: 7, fn: 'count' }]]) {
+      expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, { fields })).toMatchObject({ status: 400, error: { code: 'VALIDATION_ERROR', retryable: false } });
+    }
+    await expect(env.resolvers.Query.patientAggregate(null, { fields: [] }, env.context())).rejects.toMatchObject({ extensions: { openfoundry: { code: 'VALIDATION_ERROR' } } });
+  });
+
   it('refuses an aggregate over more subjects than it can check, rather than guess', async () => {
     const more = async (n: number) => {
       for (let i = 0; i < n; i++) await env.create('Patient', { nhsNumber: `n${i}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' });
@@ -119,6 +130,12 @@ describe('consent on the NHS pack', () => {
     expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, aggregation)).toMatchObject({
       status: 400, error: { code: 'AGGREGATE_TOO_LARGE', message: expect.stringContaining('at most 1000 ') },
     });
+    // What is wrong with the request comes first.
+    expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, { fields: [] })).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+    await expect(env.resolvers.Query.patientAggregate(null, { fields: [] }, env.context())).rejects.toMatchObject({ extensions: { openfoundry: { code: 'VALIDATION_ERROR' } } });
+    // Nor does a page past the end make up a total.
+    const past = await env.resolvers.Query.patients(null, { first: 10, after: encodeCursor(1199) }, env.context());
+    expect([past.edges, past.totalCount, past.pageInfo.hasNextPage]).toEqual([[], 1, true]);
   });
 
   it('hides a patient who refuses, and their admissions, in the FHIR and CDM views', async () => {
@@ -199,6 +216,44 @@ describe('consent on the NHS pack', () => {
     const inbound = await links('wards', ward, { direction: 'inbound', limit: '1' });
     expect(inbound.data.map((l: { _fromId: string }) => l._fromId)).toEqual([yes]);
     expect(inbound.pagination).toMatchObject({ totalCount: 1, hasNextPage: false });
+  });
+
+  it('gives links only of the types that the type in the path has, and in their direction', async () => {
+    const links = (plural: string, linkType: string, direction: string, id = yes) => env.rest('GET', `/api/v1/${plural}/:id/links/:linkType`, { id, linkType }, undefined, { direction });
+    expect((await links('patients', 'AdmittedTo', 'outbound')).data).toHaveLength(1);
+    expect((await links('wards', 'AdmittedTo', 'inbound', ward)).data).toHaveLength(1);
+    // An ID says nothing of its type: these are the links of the patient, asked for as those of a bed.
+    for (const [plural, linkType, direction] of [['beds', 'AdmittedTo', 'outbound'], ['patients', 'AdmittedTo', 'inbound'], ['patients', 'Nothing', 'outbound']] as const) {
+      const answer = await links(plural, linkType, direction);
+      expect(answer).toMatchObject({ status: 404, error: { code: 'TYPE_NOT_FOUND', category: 'not_found' } });
+      expect(answer.data).toBeUndefined();
+    }
+  });
+
+  it('gives a full page of the FHIR and CDM views, and does not tell that somebody is withheld', async () => {
+    const views = async () => {
+      vi.spyOn(env.deps.authorizationService, 'listObjects').mockResolvedValue(all.map((id) => `patient:${id}`));
+      const fhir = (await createFhirRouter({ deps: env.deps })({ method: 'GET', path: 'Patient', query: { birthdate: '1950-01-01' }, user } as never)).body as { total: number; entry: unknown[] };
+      entries = fhir.entry.length;
+      const cdm = (await createCdmRouter({ deps: env.deps })({ method: 'GET', path: '/Patient', query: {}, user })).body as { total: number; truncated: boolean };
+      return [fhir.total, cdm.total, cdm.truncated];
+    };
+    let entries = 0;
+    const all = [yes];
+    const more = async (decision: 'GRANT' | 'DENY') => {
+      const id = await env.create('Patient', { nhsNumber: `n${all.length}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' });
+      all.push(id);
+      await env.decide(id, decision);
+    };
+    for (let i = 0; i < 50; i++) { await more('DENY'); await more('GRANT'); }
+    for (let i = 0; i < 49; i++) await more('GRANT');
+    expect(await views()).toEqual([100, 100, false]);
+    await more('DENY');
+    expect(await views()).toEqual([100, 100, false]);
+    await more('GRANT');
+    // In FHIR the total is of all that match, and in CDM of what is given.
+    expect(await views()).toEqual([101, 100, true]);
+    expect(entries).toBe(100);
   });
 
   it('follows no GraphQL link field from a subject who refuses', async () => {

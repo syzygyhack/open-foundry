@@ -7,7 +7,7 @@
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { buildSchema, getNamedType, graphql, isObjectType } from 'graphql';
-import type { GraphQLFieldResolver, GraphQLObjectType } from 'graphql';
+import type { GraphQLFieldResolver, GraphQLObjectType, GraphQLSchema } from 'graphql';
 import { describe, expect, it } from 'vitest';
 import { EngineEventEmitter, InMemoryEventBus, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager } from '@openfoundry/engine';
 import { accessTypeName, generateGraphQLSchema, pluralNames } from '@openfoundry/odl';
@@ -30,7 +30,8 @@ const admissions = schema.objectTypes.find((t) => t.name === 'Patient')!.fields.
 schema.objectTypes.find((t) => t.name === 'Ward')!.fields.push({
   ...admissions, name: 'stays', directives: admissions.directives.map((d) => (d.kind === 'link' ? { ...d, direction: 'INBOUND' as const } : d)),
 });
-const graph = buildSchema(generateGraphQLSchema(schema));
+const sdl = generateGraphQLSchema(schema);
+const graph = buildSchema(sdl);
 const lower = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1);
 const typeNamed = (name: string): ObjectType | undefined => schema.objectTypes.find((t) => t.name === name);
 const has = (field: ObjectType['fields'][number], ...kinds: string[]): boolean => field.directives.some((d) => kinds.includes(d.kind));
@@ -46,8 +47,11 @@ type Reason = 'absent' | 'shown' | 'no permission' | 'refusal' | 'another tenant
 const PATIENT = 'Patient';
 const isAbout = (name: string): boolean => name === PATIENT || typeNamed(name)!.fields.some((f) => f.type.name === PATIENT && !has(f, 'link', 'computed'));
 
-/** One object of each type that the user sees, `kept`, and one of the type `hidden`, linked to all that it can be. */
-async function world(hidden: string, reason: Reason, against: Reason = reason) {
+/**
+ * One object of each type that the user sees, `kept`, and one of the type `hidden`, linked to all that it can be.
+ * `alone`: the user has permission for no other of that type, so that an answer to nobody may give it away.
+ */
+async function world(hidden: string, reason: Reason, against: Reason = reason, alone = false) {
   const storage = new MemoryStorageProvider();
   const mine = { tenantId: 't1', actorId: 'u' };
   await storage.applySchema(mine, toOntologySchema(schema));
@@ -109,6 +113,7 @@ async function world(hidden: string, reason: Reason, against: Reason = reason) {
 
   // OpenFGA knows no tenants: a grant on an object of another one is there, and to be told from one on nothing by nobody.
   if (reason === 'absent' && against !== 'another tenant') denied.add(id);
+  if (alone) denied.add(kept.get(hidden)!);
   const mayView = (object: string): boolean => names.has(object) && !denied.has(object);
   const authorizationService = new AuthorizationService({
     check: async ({ object }: { object: string }) => ({ allowed: mayView(object.split(':')[1]!) }),
@@ -169,9 +174,10 @@ function restAsks(hidden: string): [string, Ask][] {
   const routes = generateRestRoutes(schema, { schema } as never).filter((r) => !r.pattern.startsWith('/api/v1/actions/'));
   return routes.flatMap(({ method, pattern }): [string, Ask][] => {
     const type = schema.objectTypes.find((t) => pattern.split('/')[3] === pluralNames(t).many);
-    const ask = (params: (w: World) => Record<string, string>, query = {}, body: unknown = undefined): Ask => async (w) => {
+    const ask = (params: (w: World) => Record<string, string>, query = {}, body: unknown = undefined, roles = ['clinician']): Ask => async (w) => {
       const route = generateRestRoutes(schema, w.deps).find((r) => r.method === method && r.pattern === pattern)!;
-      const { status, body: answer } = await route.handler({ method, path: pattern, params: params(w), query, body, user: w.user } as never, w.context());
+      const user = { ...w.user, roles };
+      const { status, body: answer } = await route.handler({ method, path: pattern, params: params(w), query, body, user } as never, { ...w.context(), user });
       return [status, answer];
     };
     const name = `${method} ${pattern}`;
@@ -184,10 +190,13 @@ function restAsks(hidden: string): [string, Ask][] {
     const theirs = (w: World): string => (type.name === hidden ? w.id : w.kept.get(type.name)!);
     const shows = type.name === hidden;
     const rest = pattern.slice(`/api/v1/${pluralNames(type).many}`.length);
+    // Asked by somebody who sees no field, of one that there is.
+    const field = stored(type).find((f) => f.type.name === 'String')?.name ?? 'id';
+    const unseen = `${name} by a field that the user does not see`;
     switch (rest) {
-      case '': return [[name, asking(ask(() => ({})), { shows })], [`${name}, first page of one`, ask(() => ({}), { limit: '1' })], [`${name}, second page of one`, asking(ask(() => ({}), { limit: '1', offset: '1' }), { shows })]];
-      case '/aggregate': return [[name, asking(ask(() => ({}), {}, { fields: [{ field: '*', fn: 'COUNT', alias: 'n' }] }), { shows })]];
-      case '/search': return [[name, asking(ask(() => ({}), { q: 'mark' }), { shows: shows && isSearched(type) })], [`${name} for the hidden one`, asking(ask(() => ({}), { q: 'HIDDEN' }), { shows: shows && isSearched(type) })]];
+      case '': return [[name, asking(ask(() => ({})), { shows })], [`${name}, first page of one`, ask(() => ({}), { limit: '1' })], [`${name}, second page of one`, asking(ask(() => ({}), { limit: '1', offset: '1' }), { shows })], [unseen, ask(() => ({}), { [`filter[${field}]`]: 'x' }, undefined, ['nobody'])]];
+      case '/aggregate': return [[name, asking(ask(() => ({}), {}, { fields: [{ field: '*', fn: 'COUNT', alias: 'n' }] }), { shows })], [unseen, ask(() => ({}), {}, { fields: [{ field: '*', fn: 'COUNT', alias: 'n' }], groupBy: [field] }, ['nobody'])]];
+      case '/search': return [[name, asking(ask(() => ({}), { q: 'mark' }), { shows: shows && isSearched(type) })], [`${name} for the hidden one`, asking(ask(() => ({}), { q: 'HIDDEN' }), { shows: shows && isSearched(type) })], [unseen, ask(() => ({}), { q: 'x', fields: field }, undefined, ['nobody'])]];
       case '/:id': case '/:id/history': return [[name, byId(ask((w) => ({ id: theirs(w) })), type.name === hidden)], [`${name} of one that is seen`, ask((w) => ({ id: w.kept.get(type.name)! }))]];
       case '/:id/links/:linkType': {
         const all = schema.linkTypes.flatMap((link) => (['outbound', 'inbound'] as const).filter((d) => link[d === 'outbound' ? 'from' : 'to'] === type.name)
@@ -203,20 +212,28 @@ function restAsks(hidden: string): [string, Ask][] {
   });
 }
 
+const graphs = new WeakMap<World, GraphQLSchema>();
+/** The schema with the resolvers of a world. Building it takes longer than all that is asked of it. */
+function graphOf(w: World): GraphQLSchema {
+  let own = graphs.get(w);
+  if (own) return own;
+  graphs.set(w, own = buildSchema(sdl));
+  for (const [typeName, fields] of Object.entries(generateResolvers(schema, w.deps).resolvers as Record<string, Record<string, unknown>>)) {
+    const target = own.getType(typeName);
+    if (!isObjectType(target)) continue;
+    for (const [name, resolver] of Object.entries(fields)) {
+      if (typeof resolver === 'function' && target.getFields()[name]) target.getFields()[name]!.resolve = resolver as GraphQLFieldResolver<unknown, unknown>;
+    }
+  }
+  return own;
+}
+
 function graphqlAsks(hidden: string): [string, Ask][] {
   return Object.values(graph.getQueryType()!.getFields()).flatMap((field): [string, Ask][] => {
     const of = getNamedType(field.type);
     const wanted = isObjectType(of) ? selection(of, 4) : '';
     const ask = (args: (w: World) => string): Ask => async (w) => {
-      const own = buildSchema(generateGraphQLSchema(schema));
-      for (const [typeName, fields] of Object.entries(generateResolvers(schema, w.deps).resolvers as Record<string, Record<string, unknown>>)) {
-        const target = own.getType(typeName);
-        if (!isObjectType(target)) continue;
-        for (const [name, resolver] of Object.entries(fields)) {
-          if (typeof resolver === 'function' && target.getFields()[name]) target.getFields()[name]!.resolve = resolver as GraphQLFieldResolver<unknown, unknown>;
-        }
-      }
-      return graphql({ schema: own, source: `{ ${field.name}${args(w)} ${wanted} }`, contextValue: w.context() });
+      return graphql({ schema: graphOf(w), source: `{ ${field.name}${args(w)} ${wanted} }`, contextValue: w.context() });
     };
     const type = schema.objectTypes.find((t) => [lower(t.name), pluralNames(t).many, `${lower(t.name)}Aggregate`, `search${pluralNames(t).Many}`].includes(field.name));
     const name = `query ${field.name}`;
@@ -317,8 +334,8 @@ const reasonsFor = (name: string): Reason[] => ['no permission', 'another tenant
 
 describe.each(schema.objectTypes.map((t) => t.name))('%s', (hidden) => {
   const asks = [...restAsks(hidden), ...graphqlAsks(hidden), ...viewAsks(hidden)];
-  it.each(reasonsFor(hidden))('that is withheld does not show anywhere: %s', async (reason) => {
-    const [without, withheld, shown] = [await world(hidden, 'absent', reason), await world(hidden, reason), await world(hidden, 'shown')];
+  it.each(reasonsFor(hidden).flatMap((reason) => [[reason, 'one of several', false], [reason, 'the only one', true]] as const))('that is withheld does not show anywhere: %s, %s', async (reason, _, alone) => {
+    const [without, withheld, shown] = [await world(hidden, 'absent', reason, alone), await world(hidden, reason, reason, alone), await world(hidden, 'shown', 'shown', alone)];
     const differ: string[] = [];
     for (const [name, ask] of asks) {
       const [expected, answer, open] = [without.text(await ask(without)), withheld.text(await ask(withheld)), shown.text(await ask(shown))];
