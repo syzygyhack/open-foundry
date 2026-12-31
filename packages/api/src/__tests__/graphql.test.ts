@@ -84,6 +84,10 @@ type Consultant @objectType {
   specialty: String!
 }
 
+type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE) {
+  id: ID! @primary
+}
+
 type DischargePatient @actionType {
   patient: Patient! @param
   destination: DischargeDestination! @param
@@ -177,7 +181,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
       }),
     },
     consentService: undefined,
-    dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
+    dataSubjects: new Map(),
     consentPurposes: ['DIRECT_CARE'],
     auditWriter: undefined,
     storage: {} as unknown as ApiDependencies['storage'],
@@ -510,7 +514,7 @@ describe('GraphQL API', () => {
       expect(result._redactedFields).toBeNull();
     });
 
-    it('redacts fields in batch for list queries', async () => {
+    it('redacts fields for list queries', async () => {
       const deps = createMockDeps(parsed);
       const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
       listMock.mockResolvedValue(['patient:p-1', 'patient:p-2']);
@@ -522,13 +526,12 @@ describe('GraphQL API', () => {
         hasNextPage: false,
       });
 
-      const batchRedactMock = deps.authorizationService.redactFieldsBatch as ReturnType<typeof vi.fn>;
-      batchRedactMock.mockImplementation(
-        (_userId: string, _roles: string[], _type: string, objects: Record<string, unknown>[]) =>
-          objects.map(obj => ({
-            data: { ...obj, dateOfBirth: null },
-            _redactedFields: ['dateOfBirth'],
-          })),
+      const redactMock = deps.authorizationService.redactFields as ReturnType<typeof vi.fn>;
+      redactMock.mockImplementation(
+        (_userId: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({
+          data: { ...obj, dateOfBirth: null },
+          _redactedFields: ['dateOfBirth'],
+        }),
       );
 
       const { resolvers } = generateResolvers(parsed, deps);
@@ -754,6 +757,7 @@ describe('GraphQL API', () => {
       const patient = createPatientObject('p-1');
       (deps.objectManager.get as ReturnType<typeof vi.fn>).mockResolvedValue(patient);
 
+      deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
       deps.consentService = {
         checkConsentBatch: async (people: unknown[]) => people.map(() => ({ allowed: false })),
       } as unknown as ApiDependencies['consentService'];
@@ -786,6 +790,7 @@ describe('GraphQL API', () => {
         hasNextPage: false,
       });
 
+      deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
       deps.consentService = {
         // Everyone but p-2 consents.
         checkConsentBatch: async (people: { id: string }[]) => people.map(({ id }) => ({ allowed: id !== 'p-2' })),
@@ -1222,6 +1227,7 @@ describe('GraphQL recordConsent resolver', () => {
     const parsed = parseOdl(NHS_ACUTE_ODL);
     const deps = createMockDeps(parsed);
     const recordConsent = vi.fn().mockResolvedValue(undefined);
+    deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
     deps.consentService = { recordConsent } as unknown as ApiDependencies['consentService'];
     deps.auditWriter = { write: vi.fn().mockResolvedValue(undefined) } as unknown as ApiDependencies['auditWriter'];
     return { parsed, deps, recordConsent };

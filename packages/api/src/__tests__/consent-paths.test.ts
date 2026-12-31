@@ -4,6 +4,7 @@
  * actions on more than one subject. Real engine and in-memory storage.
  */
 import { resolve } from 'node:path';
+import { PubSub } from 'graphql-subscriptions';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionExecutor } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
@@ -23,6 +24,7 @@ import { encodeCursor } from '../graphql/pagination.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
+import { createIdFilteredSubscription } from '../subscriptions/subscription-manager.js';
 import { compilePacks, findPacks } from '@openfoundry/packs';
 import { toOntologySchema } from '../storage-schema.js';
 
@@ -43,7 +45,7 @@ function setup(schema: ParsedSchema, spiSchema: OntologySchema, manifests: Map<s
   const deps = {
     schema, storage, objectManager,
     linkManager: new LinkManager({ storage, schema, eventEmitter: emitter }),
-    objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore(), objectManager),
+    objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
     authorizationService: authz, consentService: consent, dataSubjects, manifestRegistry: manifests,
     actionExecutor: new ActionExecutor({
       storage, consentManager: consent, dataSubjects,
@@ -117,6 +119,29 @@ describe('consent on the NHS pack', () => {
       expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, { fields })).toMatchObject({ status: 400, error: { code: 'VALIDATION_ERROR', retryable: false } });
     }
     await expect(env.resolvers.Query.patientAggregate(null, { fields: [] }, env.context())).rejects.toMatchObject({ extensions: { openfoundry: { code: 'VALIDATION_ERROR' } } });
+  });
+
+  it('names the results of a saved aggregation as it was saved', async () => {
+    const saved = (await env.rest('POST', '/api/v1/object-sets', {}, { name: 's', objectType: 'Ward', aggregation: { fields: [{ field: '*', fn: 'COUNT' }], groupBy: ['name'], orderBy: [{ field: 'COUNT_*', direction: 'asc' }] } })).data;
+    expect((await env.rest('GET', '/api/v1/object-sets/:id/aggregate', { id: saved.id })).data.groups).toEqual([{ keys: { name: 'Ward' }, values: { 'COUNT_*': 1 } }]);
+  });
+
+  it('gives nothing if consent counts and cannot be asked for', async () => {
+    env.deps.consentService = undefined;
+    for (const [pattern, query] of [['/:id', {}], ['', {}], ['/search', { q: 'Consents' }], ['/:id/history', {}], ['/:id/links/:linkType', {}]] as const) {
+      const answer = await env.rest('GET', `/api/v1/patients${pattern}`, { id: yes, linkType: 'AdmittedTo' }, undefined, query);
+      expect([answer.status, answer.data], pattern).toEqual([500, undefined]);
+    }
+    expect((await env.rest('GET', '/api/v1/wards')).data).toHaveLength(1);
+    const event = { object: { id: yes, _type: 'Patient' }, previousValues: { name: 'old' } };
+    expect(await createIdFilteredSubscription(new PubSub(), 'patientChanged').resolve({ patientChanged: event }, {}, env.context())).toEqual({ ...event, previousValues: null });
+  });
+
+  it('believes storage that there are more links, where the count is older than the page', async () => {
+    const consultant = await env.create('Consultant', { name: 'C', specialty: 's' });
+    env.deps.schema = { ...packs.schema, linkTypes: [...packs.schema.linkTypes, { ...packs.schema.linkTypes[0]!, name: 'Leads', from: 'Consultant', to: 'Ward' }] };
+    vi.spyOn(env.deps.linkManager, 'getLinks').mockResolvedValue({ items: [{ _id: 'l', _fromId: consultant, _toId: ward } as never], totalCount: 1, hasNextPage: true });
+    expect((await env.rest('GET', '/api/v1/consultants/:id/links/:linkType', { id: consultant, linkType: 'Leads' }, undefined, { limit: '1' })).pagination).toMatchObject({ totalCount: 1, hasNextPage: true });
   });
 
   it('refuses an aggregate over more subjects than it can check, rather than guess', async () => {

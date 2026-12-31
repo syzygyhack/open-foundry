@@ -75,7 +75,7 @@ async function setup(permissions: typeof fieldPermissions, given?: MemoryStorage
   const objectManager = new ObjectManager({ storage, schema, eventEmitter });
   const deps = {
     schema, storage, objectManager, linkManager: new LinkManager({ storage, schema, eventEmitter }),
-    objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore(), objectManager),
+    objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
     authorizationService, consentService, dataSubjects, manifestRegistry: new Map(),
   } as unknown as ApiDependencies;
 
@@ -276,6 +276,9 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
         const answers = async (request: Promise<{ status: number }>) => expect((await request).status, where).toBe(expected ? 200 : 403);
         await answers(as.rest('GET', `/api/v1/${plural}`, {}, { [`filter[${field}]`]: String(markers.get(field)) }));
         await answers(as.rest('POST', `/api/v1/${plural}/aggregate`, {}, {}, { fields: COUNT, groupBy: [field] }));
+        await answers(as.rest('POST', `/api/v1/${plural}/aggregate`, {}, {}, { fields: [{ field, fn: 'COUNT' }] }));
+        const has = { field, operator: 'exists', value: true };
+        for (const filter of [has, { not: has }, { or: [{ and: [has] }] }]) await answers(as.rest('POST', `/api/v1/${plural}/aggregate`, {}, {}, { fields: COUNT, filter }));
 
         const saved = { filter: { field, operator: 'exists', value: true }, orderBy: [{ field, direction: 'asc' }], aggregation: { fields: [{ field: '*', fn: 'count', alias: 'n' }], groupBy: [field] } };
         for (const [key, run_] of [['filter', 'execute'], ['orderBy', 'execute'], ['aggregation', 'aggregate']] as const) {
@@ -287,6 +290,9 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
         const asks = async (source: string) => (expected ? expect(await as.gql(source), where).not.toMatch(refused) : expect(await as.gql(source), where).toMatch(refused));
         await asks(`{ ${lower(name)}Aggregate(fields: [{ field: "*", fn: COUNT, alias: "n" }], groupBy: ["${field}"]) { groups { keys } } }`);
         if (plain.includes(field)) await asks(`{ ${plural}(orderBy: { ${field}: ASC }) { totalCount } }`);
+        if (restricted.find((f) => f.name === field)!.type.name === 'String') {
+          for (const filter of [`{ ${field}: { eq: "x" } }`, `{ NOT: { ${field}: { eq: "x" } } }`]) await asks(`{ search${Many}(query: "x", filter: ${filter}) { totalCount } }`);
+        }
       }
     });
   });

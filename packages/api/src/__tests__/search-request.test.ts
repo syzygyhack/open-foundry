@@ -40,11 +40,12 @@ async function setup() {
   await objectManager.create('Ward', { name: 'South', wing: 'findme', note: 'x' }, rctx);
   const deps = {
     schema: parsed,
+    dataSubjects: new Map(),
     objectManager,
     authorizationService: {
       listObjects: async () => ['*'],
       getVisibleFields: () => undefined,
-      redactFieldsBatch: (_u: string, _r: string[], _t: string, objs: unknown[]) => objs.map((data) => ({ data, _redactedFields: [] })),
+      redactFields: (_u: string, _r: string[], _t: string, data: unknown) => ({ data, _redactedFields: [] }),
     },
   } as unknown as ApiDependencies;
   const user: AuthenticatedUserInfo = { id: 'alice', name: 'A', email: 'a@x', roles: [], groups: [], tenantId: 't1' };

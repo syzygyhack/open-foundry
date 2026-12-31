@@ -515,7 +515,7 @@ async function main(): Promise<void> {
   const objectSetStore = (storage instanceof PostgresStorageProvider)
     ? new PostgresObjectSetStore(storage.pool)
     : new InMemoryObjectSetStore();
-  const objectSetManager = new ObjectSetManager(objectSetStore, objectManager);
+  const objectSetManager = new ObjectSetManager(objectSetStore);
 
   // ── API Dependencies ──
   const deps: ApiDependencies = {

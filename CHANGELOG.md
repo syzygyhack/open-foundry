@@ -467,6 +467,7 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **FHIR searches find patients in development mode.** They found nobody.
 - **FHIR and CDM lists no longer leave out patients because others refuse.** They took the first 100, or 1,000 for an export, and then removed those who
   refuse, so a search gave fewer than there are. `truncated` and `X-CDM-Export-Truncated` now speak only of what the caller may see, unless more than 1,000 match.
 - **Seeds are made once.** One that was deleted or renamed was made again at the next start, and one without a unique value, name or title at every start. The database now remembers

@@ -128,7 +128,7 @@ async function world(hidden: string, reason: Reason, against: Reason = reason, a
 
   const eventEmitter = new EngineEventEmitter(new InMemoryEventBus());
   const objectManager = new ObjectManager({ storage, schema, eventEmitter } as never);
-  const objectSetManager = new ObjectSetManager(new InMemoryObjectSetStore(), objectManager);
+  const objectSetManager = new ObjectSetManager(new InMemoryObjectSetStore());
   const deps = {
     schema, storage, objectManager, objectSetManager, linkManager: new LinkManager({ storage, schema, eventEmitter } as never),
     authorizationService, consentService, dataSubjects, manifestRegistry: new Map(),

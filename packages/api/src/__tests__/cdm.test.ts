@@ -1,4 +1,6 @@
+import { resolve } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 import {
   NHS_ACUTE_CDM_PROFILE,
   projectToCdm,
@@ -181,6 +183,8 @@ interface AuthzCalls {
   list: Array<{ relation: string; type: string }>;
 }
 
+const { schema } = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')], names: ['nhs-acute'] }));
+
 function makeDeps(over: {
   checkResult?: boolean;
   listResult?: string[];
@@ -189,8 +193,11 @@ function makeDeps(over: {
 }): { deps: ApiDependencies; calls: AuthzCalls } {
   const calls: AuthzCalls = { check: [], list: [] };
   const deps = {
+    schema,
+    dataSubjects: new Map(),
     authorizationService: {
       clearFieldCache: () => {},
+      getVisibleFields: () => undefined,
       check: vi.fn(async (_user: string, relation: string, object: string) => {
         calls.check.push({ relation, object });
         return over.checkResult ?? true;

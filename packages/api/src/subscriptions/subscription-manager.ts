@@ -271,18 +271,18 @@ async function eventFor(payload: unknown, topic: string, ctx: ResolverContext | 
   if (!ctx?.deps?.authorizationService || !ctx.user) return withheld;
   const { deps, user, requestContext } = ctx;
 
-  const consent = consentGateForType(type, deps);
-  if (consent) {
-    // The event does not say whom a record was about when it changed, and by now it may
-    // be about somebody else. Only an object that is the subject itself is safe to check.
-    const definition = deps.schema.objectTypes.find((t) => t.name === type)!;
-    if (subjectFields(definition, deps.dataSubjects).length > 0) return withheld;
-    try {
+  try {
+    const consent = consentGateForType(type, deps);
+    if (consent) {
+      // The event does not say whom a record was about when it changed, and by now it may
+      // be about somebody else. Only an object that is the subject itself is safe to check.
+      const definition = deps.schema.objectTypes.find((t) => t.name === type)!;
+      if (subjectFields(definition, deps.dataSubjects).length > 0) return withheld;
       if (!(await consent.filterIds([id], user.id, requestContext)).has(id)) return withheld;
-    } catch (err) {
-      logger.error({ err, objectType: type }, 'Consent could not be checked, so a subscriber gets no old values');
-      return withheld;
     }
+  } catch (err) {
+    logger.error({ err, objectType: type }, 'Consent could not be checked, so a subscriber gets no old values');
+    return withheld;
   }
 
   const { _redactedFields: hidden } = deps.authorizationService.redactFields(user.id, user.roles, type, previousValues);

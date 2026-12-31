@@ -88,7 +88,7 @@ describe('client errors: platform errors keep their code, others are internal', 
     const deps = {
       schema: parsed,
       objectManager,
-      objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore(), objectManager),
+      objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
       authorizationService: {},
     } as unknown as ApiDependencies;
     const user: AuthenticatedUserInfo = { id: 'alice', name: 'A', email: 'a@x', roles: [], groups: [], tenantId: 't1' };

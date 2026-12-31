@@ -110,8 +110,10 @@ beforeAll(async () => {
   const linkManager = new LinkManager({ storage, schema, eventEmitter });
   const same = (data: object) => ({ data, _redactedFields: ['beds'] });
   deps = {
-    schema, storage, objectManager, linkManager, objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore(), objectManager),
-    dataSubjects: new Map([['Nurse', { purpose: 'CARE' }]]), consentPurposes: ['CARE'], consentService: undefined,
+    schema, storage, objectManager, linkManager, objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
+    dataSubjects: new Map([['Nurse', { purpose: 'CARE' }]]), consentPurposes: ['CARE'],
+    // Everybody consents.
+    consentService: { checkConsentBatch: async (people: unknown[]) => people.map(() => ({ allowed: true })) },
     authorizationService: {
       check: vi.fn(async (_user: string, _relation: string, object: string) => !object.endsWith('hidden')), listObjects: async () => ['*'], getVisibleFields: () => undefined,
       redactFields: (_u: string, _r: string[], _t: string, data: object) => same(data),

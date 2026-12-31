@@ -67,15 +67,16 @@ async function consenting(subjects: readonly ConsentSubject[], deps: GateDepende
 }
 
 /**
- * The gate for a type, or undefined when consent does not apply to it (or no
- * consent service is configured). Subjects are read from the stored object,
+ * The gate for a type, or undefined when consent does not apply to it. Subjects are read from the stored object,
  * never from the redacted response, so a hidden reference still counts.
  */
 export function consentGateFor(
   obj: ObjectType,
   deps: GateDependencies,
 ): ConsentGate | undefined {
-  if (!deps.consentService || !concernsSubjects(obj, deps.dataSubjects)) return undefined;
+  if (!concernsSubjects(obj, deps.dataSubjects)) return undefined;
+  // To give no gate would be to give everything.
+  if (!deps.consentService) throw new OpenFoundryError({ code: 'CONSENT_NOT_CONFIGURED', category: 'system', message: 'Consent service is not configured' });
 
   const filter: ConsentGate['filter'] = async (objects, userId, tenantId) => {
     // One whose subjects cannot be told is withheld.
@@ -103,14 +104,12 @@ export function consentGateFor(
 
 /** The gate for a type by name; undefined also for a type the schema lacks. */
 export function consentGateForType(typeName: string, deps: GateDependencies): ConsentGate | undefined {
-  if (!deps.consentService) return undefined;
   const obj = deps.schema.objectTypes.find((o) => o.name === typeName);
   return obj && consentGateFor(obj, deps);
 }
 
 /** The gates at the two ends of a link type, or undefined if neither has one. */
 export function linkConsentGates(linkTypeName: string, deps: GateDependencies): { from?: ConsentGate; to?: ConsentGate } | undefined {
-  if (!deps.consentService) return undefined;
   const linkType = deps.schema.linkTypes.find((l) => l.name === linkTypeName);
   if (!linkType) return undefined;
   const from = consentGateForType(linkType.from, deps);
@@ -132,27 +131,6 @@ export async function filterLinksByConsent(
   return links.filter((l) => (from?.has(l._fromId) ?? true) && (to?.has(l._toId) ?? true));
 }
 
-const parentDecisions = new WeakMap<ResolverContext, Map<string, Promise<boolean>>>();
-
-/**
- * Whether the fields that follow links from an object may be resolved. They
- * run even when consent has blanked the object itself, so they must check it
- * again; once per object and request, however many such fields are asked for.
- */
-export function mayFollowLinks(obj: ObjectType, id: string, ctx: ResolverContext, deps: ApiDependencies): Promise<boolean> {
-  const gate = consentGateFor(obj, deps);
-  if (!gate) return Promise.resolve(true);
-  let decisions = parentDecisions.get(ctx);
-  if (!decisions) parentDecisions.set(ctx, decisions = new Map());
-  const key = `${obj.name}:${id}`;
-  let decision = decisions.get(key);
-  if (!decision) {
-    decision = gate.filterIds([id], ctx.user.id, ctx.requestContext).then((allowed) => allowed.has(id));
-    decisions.set(key, decision);
-  }
-  return decision;
-}
-
 /**
  * Restrict an aggregate's filter to objects whose subjects consent.
  *
@@ -163,7 +141,7 @@ export function mayFollowLinks(obj: ObjectType, id: string, ctx: ResolverContext
 export async function consentingFilter(
   obj: ObjectType,
   filter: FilterExpression,
-  ctx: ResolverContext,
+  ctx: Pick<ResolverContext, 'user' | 'requestContext'>,
   deps: ApiDependencies,
 ): Promise<FilterExpression> {
   const gate = consentGateFor(obj, deps);

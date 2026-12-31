@@ -17,33 +17,19 @@
 
 import { accessTypeName, pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, LinkDirective } from '@openfoundry/odl';
-import { assertAggregateFields, newId } from '@openfoundry/spi';
-import type { OntologyObject, OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory, PlatformError } from '@openfoundry/spi';
+import { newId, OpenFoundryError } from '@openfoundry/spi';
+import type { OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, ErrorCategory, PlatformError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
-import type { RedactionResult } from '@openfoundry/security';
 import { PubSub } from 'graphql-subscriptions';
 import type { ApiDependencies, ResolverContext, PaginationArgs } from './types.js';
 import { resolvePagination, buildConnection, decodeCursor } from './pagination.js';
-import { paginateWithConsent } from '../consent-pagination.js';
-import {
-  consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates, mayFollowLinks,
-} from '../consent/subjects.js';
+import { lowerCased, readsFor, toJson } from '../reads/index.js';
 import { createOpenFoundryError, wrapError } from './errors.js';
 import {
   createIdFilteredSubscription,
   createFilteredSubscription,
 } from '../subscriptions/subscription-manager.js';
-import {
-  isPrimaryField,
-  isVirtualField,
-  lowerFirst,
-  mapPrimaryField,
-  mapPrimarySort,
-  restrictedFieldNames,
-  restrictedSearchFieldNames,
-  toSnakeCase,
-  visibleSearchFields,
-} from '../utils.js';
+import { isPrimaryField, lowerFirst } from '../utils.js';
 import {
   buildCdmMetadata,
   handleObjectRead,
@@ -57,28 +43,6 @@ import { ACTION_RESULT, jsonSchemaOf, parametersOf } from '../json-schema.js';
 import { changeSavedSet, checkSavedSet } from '../object-sets.js';
 
 // ─── Helpers ───
-
-/**
- * Recursively collect field names referenced in a GraphQL filter object.
- * Used to enforce field-level authorization on filter predicates.
- */
-function collectGraphQLFilterFields(filter: Record<string, unknown> | undefined): string[] {
-  if (!filter) return [];
-  const fields: string[] = [];
-  for (const [key, value] of Object.entries(filter)) {
-    if (value == null) continue;
-    if ((key === 'AND' || key === 'OR') && Array.isArray(value)) {
-      for (const sub of value) {
-        fields.push(...collectGraphQLFilterFields(sub as Record<string, unknown>));
-      }
-    } else if (key === 'NOT' && typeof value === 'object') {
-      fields.push(...collectGraphQLFilterFields(value as Record<string, unknown>));
-    } else {
-      fields.push(key);
-    }
-  }
-  return fields;
-}
 
 /**
  * Convert GraphQL filter input to SPI FilterExpression.
@@ -147,74 +111,6 @@ function convertOrderBy(orderBy: Record<string, string> | undefined): { field: s
 }
 
 /**
- * Extract all field names referenced in a filter expression.
- * Used to validate that users cannot filter/sort on redacted fields.
- */
-function extractFilterFields(filter: FilterExpression | undefined): Set<string> {
-  const fields = new Set<string>();
-  if (!filter) return fields;
-
-  function walk(expr: FilterExpression): void {
-    if ('field' in expr) {
-      fields.add((expr as { field: string }).field);
-      return;
-    }
-    const logical = expr as { and?: FilterExpression[]; or?: FilterExpression[]; not?: FilterExpression };
-    if (logical.and) {
-      for (const sub of logical.and) walk(sub);
-    }
-    if (logical.or) {
-      for (const sub of logical.or) walk(sub);
-    }
-    if (logical.not) {
-      walk(logical.not);
-    }
-  }
-  walk(filter);
-  return fields;
-}
-
-/**
- * Validate that filter and sort fields are not targeting redacted fields.
- * Returns the set of disallowed field names, or empty set if all are valid.
- */
-function validateQueryFields(
-  filterFields: Set<string>,
-  orderByFields: string[],
-  visibleFields: Set<string> | undefined,
-  primary: string | undefined,
-): string[] {
-  // No field config → all fields visible (no redaction configured)
-  if (!visibleFields) return [];
-  // Only platform system fields are exempt; _id is checked as the primary
-  // field (see restrictedFieldNames).
-  return restrictedFieldNames([...filterFields, ...orderByFields], visibleFields, primary);
-}
-
-/**
- * Convert an OntologyObject to a GraphQL-friendly shape.
- * Strips the underscore prefix from system fields that map to schema fields.
- */
-function objectToGraphQL(obj: OntologyObject, objectType: ObjectType): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-
-  for (const field of objectType.fields) {
-    if (isPrimaryField(field)) {
-      // Primary field (usually 'id') maps to _id
-      result[field.name] = obj[`_${field.name}`] ?? obj[field.name];
-    } else if (!isVirtualField(field)) {
-      result[field.name] = obj[field.name];
-    }
-  }
-
-  // Include system metadata
-  result._redactedFields = null;
-  result._consentRestricted = false;
-
-  return result;
-}
-
-/**
  * Map an OntologyLink record to its GraphQL shape (for link fields whose type
  * IS the link type, e.g. Patient.admissions: [AdmittedTo!]!). Link properties
  * are stored as top-level keys on the link record; the primary field maps to _id.
@@ -264,102 +160,18 @@ function generateLinkFieldResolvers(
   const typeResolvers: Record<string, ResolverValue> = resolvers[obj.name] ?? {};
 
   for (const { field, link } of linked) {
-    const direction: 'inbound' | 'outbound' = link.direction === 'INBOUND' ? 'inbound' : 'outbound';
-    const isList = field.type.isList;
-    const targetTypeName = field.type.name;
-    const linkTypeDef = schema.linkTypes.find((lt) => lt.name === link.type);
-    const targetObjectType = schema.objectTypes.find((ot) => ot.name === targetTypeName);
-    const targetFgaType = toSnakeCase(targetTypeName);
-    // Field type IS the link type → return link records (history); otherwise
-    // the field type is the linked object type → return target objects.
-    const returnsLinkRecords = targetTypeName === link.type;
-    // @link(history: true) fields (e.g. Patient.admissions) include soft-deleted
-    // links so completed/discharged records remain visible — parity with the
-    // FHIR/CDM Encounter projections.
-    const includeDeleted = link.history === true;
+    const { isList, name: target } = field.type;
+    const linkType = schema.linkTypes.find((lt) => lt.name === link.type);
+    const targetType = schema.objectTypes.find((ot) => ot.name === target);
 
-    typeResolvers[field.name] = async (
-      parent: Record<string, unknown>,
-      _args: unknown,
-      ctx: ResolverContext,
-    ) => {
+    typeResolvers[field.name] = async (parent: Record<string, unknown>, _args: unknown, ctx: ResolverContext) => {
       try {
-        const parentId = parent[primaryName] as string | undefined;
-        if (!parentId) return isList ? [] : null;
-        const { user, requestContext } = ctx;
-        if (!(await mayFollowLinks(obj, parentId, ctx, deps))) return isList ? [] : null;
-
-        const page = await deps.linkManager.getLinks(
-          parentId,
-          link.type,
-          direction,
-          { limit: isList ? 1000 : 1, offset: 0, includeDeleted },
-          requestContext,
-        );
-        const links = page.items;
-
-        // Link-record fields (e.g. admissions): return the links themselves.
-        if (returnsLinkRecords) {
-          if (!linkTypeDef) return isList ? [] : null;
-          const gates = linkConsentGates(link.type, deps);
-          const visible = gates ? await filterLinksByConsent(links, gates, user.id, requestContext) : links;
-          const mapped = deps.authorizationService
-            .redactFieldsBatch(
-              user.id,
-              user.roles,
-              link.type,
-              visible.map((l) => linkToGraphQL(l, linkTypeDef)),
-            )
-            .map((r: RedactionResult<Record<string, unknown>>) => r.data as Record<string, unknown>);
-          return isList ? mapped : (mapped[0] ?? null);
-        }
-
-        // Target-object fields (e.g. currentWard): resolve the linked objects.
-        if (!targetObjectType) return isList ? [] : null;
-        const targets: Record<string, unknown>[] = [];
-        const seen = new Set<string>();
-        for (const l of links) {
-          const targetId = direction === 'outbound' ? l._toId : l._fromId;
-          if (seen.has(targetId)) continue;
-          seen.add(targetId);
-
-          // Per-target authorization — parity with the root foo(id) resolver.
-          // Without this, traversal (e.g. ward.patients) could surface objects
-          // the caller could not fetch directly. Targets the user cannot view
-          // are silently dropped (list) / yield null (single).
-          const allowed = await deps.authorizationService.check(
-            `user:${user.id}`,
-            'viewer',
-            `${targetFgaType}:${targetId}`,
-          );
-          if (!allowed) continue;
-
-          const target = await deps.objectManager.get(targetTypeName, targetId, requestContext);
-          if (!target) continue;
-
-          let gqlObj = objectToGraphQL(target, targetObjectType);
-          const redacted = deps.authorizationService.redactFields(
-            user.id,
-            user.roles,
-            targetTypeName,
-            gqlObj,
-          );
-          gqlObj = redacted.data as Record<string, unknown>;
-          gqlObj._redactedFields = redacted._redactedFields.length > 0 ? redacted._redactedFields : null;
-
-          if (await consentGateFor(targetObjectType, deps)?.isRestricted(target, user.id, requestContext.tenantId)) {
-            // Left out of a list, as in list queries; blanked on its own.
-            if (isList) continue;
-            gqlObj._consentRestricted = true;
-            for (const f of targetObjectType.fields) {
-              if (!isPrimaryField(f)) gqlObj[f.name] = null;
-            }
-          }
-
-          targets.push(gqlObj);
-          if (!isList) break;
-        }
-        return isList ? targets : (targets[0] ?? null);
+        const id = parent[primaryName] as string | undefined;
+        if (!id) return isList ? [] : null;
+        const found = await readsFor(deps, ctx).follow(obj, id, field, link);
+        const nodes = found.of === 'links' ? found.links.map((l) => linkToGraphQL(l, linkType!))
+          : found.objects.map((object) => toJson(targetType!, object));
+        return isList ? nodes : (nodes[0] ?? null);
       } catch (err) {
         throw wrapError(err, ctx.requestContext.traceId);
       }
@@ -444,66 +256,14 @@ function generateQueryResolvers(
   resolvers: ResolverMap,
   deps: ApiDependencies,
 ): void {
-  const typeName = obj.name;
-  const lower = lowerFirst(typeName);
-  const fgaType = toSnakeCase(typeName);
-
   // Single object query: foo(id: ID!): Foo
-  resolvers['Query']![lower] = async (
-    _parent: unknown,
-    args: { id: string },
-    ctx: ResolverContext,
-  ) => {
+  resolvers['Query']![lowerFirst(obj.name)] = async (_parent: unknown, { id }: { id: string }, ctx: ResolverContext) => {
     try {
-      // a. Authenticate (already done in context middleware)
-      const { user, requestContext } = ctx;
-
-      // b. Authorize: check user has viewer relation to this object
-      const allowed = await deps.authorizationService.check(
-        `user:${user.id}`,
-        'viewer',
-        `${fgaType}:${args.id}`,
-      );
-      if (!allowed) {
-        throw createOpenFoundryError({
-          code: 'FORBIDDEN',
-          category: 'authorization',
-          message: `Access denied to ${typeName} ${args.id}`,
-          retryable: false,
-          traceId: requestContext.traceId,
-        });
+      const found = await readsFor(deps, ctx).get(obj.name, id);
+      if (found.is === 'denied') {
+        throw new OpenFoundryError({ code: 'FORBIDDEN', category: 'authorization', message: `Access denied to ${obj.name} ${id}` });
       }
-
-      // c. Get from engine
-      const result = await deps.objectManager.get(typeName, args.id, requestContext);
-      if (!result) {
-        return null;
-      }
-
-      let gqlObj = objectToGraphQL(result, obj);
-
-      // d. Field-level redaction
-      const redacted = deps.authorizationService.redactFields(
-        user.id,
-        user.roles,
-        typeName,
-        gqlObj,
-      );
-      gqlObj = redacted.data as Record<string, unknown>;
-      gqlObj._redactedFields = redacted._redactedFields.length > 0 ? redacted._redactedFields : null;
-
-      // e. Consent filtering (single object)
-      if (await consentGateFor(obj, deps)?.isRestricted(result, user.id, requestContext.tenantId)) {
-        gqlObj._consentRestricted = true;
-        // Redact all non-primary fields for consent-restricted objects
-        for (const field of obj.fields) {
-          if (!isPrimaryField(field)) {
-            gqlObj[field.name] = null;
-          }
-        }
-      }
-
-      return gqlObj;
+      return found.is === 'missing' ? null : toJson(obj, found);
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
     }
@@ -516,168 +276,13 @@ function generateQueryResolvers(
     ctx: ResolverContext,
   ) => {
     try {
-      const { user, requestContext } = ctx;
-
-      // a. Authenticate (already done in context)
-
-      // b. Authorization: list objects user can see
-      const allowedObjects = await deps.authorizationService.listObjects(
-        `user:${user.id}`,
-        'viewer',
-        fgaType,
-      );
-
-      // Build filter: combine user filter with authorization filter
-      // The primary field (e.g. id) is stored as _id; see mapPrimaryField.
-      const converted = convertFilter(args.filter);
-      const userFilter = converted ? mapPrimaryField(converted, obj.fields.find(isPrimaryField)?.name) : undefined;
-
-      // SEC-14: Validate filter/sort fields against redacted fields
-      // Prevents users from inferring hidden field values via predicate leakage.
-      const visibleFields = deps.authorizationService.getVisibleFields(user.id, user.roles, typeName);
-      const orderByFields = args.orderBy ? Object.keys(args.orderBy) : [];
-      const violations = validateQueryFields(
-        // The names the client sent (before the primary-field mapping).
-        extractFilterFields(converted),
-        orderByFields,
-        visibleFields,
-        obj.fields.find(isPrimaryField)?.name,
-      );
-      if (violations.length > 0) {
-        throw createOpenFoundryError({
-          code: 'FORBIDDEN',
-          category: 'authorization',
-          message: `Cannot filter or sort on redacted fields: ${violations.join(', ')}`,
-          retryable: false,
-          traceId: requestContext.traceId,
-        });
-      }
-
-      // Extract IDs from authorization results (format: "type:id").
-      // Dev stub returns ['*'] sentinel meaning "all objects authorized".
-      const allAuthorized = allowedObjects.length === 1 && allowedObjects[0] === '*';
-      const allowedIds = allAuthorized ? [] : allowedObjects.map((o: string) => {
-        const parts = o.split(':');
-        return parts[parts.length - 1];
-      }).filter((id): id is string => id !== undefined && id !== '');
-
-      // Build combined filter — skip ID restriction when all authorized.
-      // Use _deleted_at IS NULL as a trivially-true base when no ID filter is needed.
-      let combinedFilter: FilterExpression;
-      if (!allAuthorized) {
-        const idFilter: FilterExpression = {
-          field: '_id',
-          operator: 'in',
-          value: allowedIds,
-        };
-        combinedFilter = userFilter ? { and: [idFilter, userFilter] } : idFilter;
-      } else {
-        const passThrough: FilterExpression = { field: '_deleted_at', operator: 'exists', value: false };
-        combinedFilter = userFilter ? { and: [passThrough, userFilter] } : passThrough;
-      }
-
-      // c. Resolve pagination
       const { offset, limit } = resolvePagination(args);
-
-      const mapAndRedact = (objs: OntologyObject[]): Record<string, unknown>[] =>
-        deps.authorizationService
-          .redactFieldsBatch(
-            user.id,
-            user.roles,
-            typeName,
-            objs.map((item: OntologyObject) => objectToGraphQL(item, obj)),
-          )
-          .map((r: RedactionResult<Record<string, unknown>>) => {
-            const data = r.data as Record<string, unknown>;
-            data._redactedFields = r._redactedFields.length > 0 ? r._redactedFields : null;
-            data._consentRestricted = false;
-            return data;
-          });
-
-      let items: Record<string, unknown>[];
-      let totalCount: number;
-      let hasNextPage: boolean;
-
-      const consent = consentGateFor(obj, deps);
-      if (consent) {
-        // Consent removes records, so filter BEFORE slicing the page (see
-        // consent-pagination.ts) — DB-pagination then consent drops drifts
-        // totalCount/hasNextPage and can hide later pages.
-        const result = await paginateWithConsent<OntologyObject, Record<string, unknown>>(
-          offset,
-          limit,
-          async (windowLimit) => {
-            const scan = await deps.objectManager.query(
-              typeName, combinedFilter, { limit: windowLimit, offset: 0, orderBy: mapPrimarySort(convertOrderBy(args.orderBy), obj.fields.find(isPrimaryField)?.name) }, requestContext,
-            );
-            return { items: scan.items, total: scan.totalCount };
-          },
-          async (raw) => mapAndRedact(await consent.filter(raw, user.id, requestContext.tenantId)),
-        );
-        items = result.items;
-        totalCount = result.totalCount;
-        hasNextPage = result.hasNextPage;
-      } else {
-        const page = await deps.objectManager.query(
-          typeName, combinedFilter, { limit, offset, orderBy: mapPrimarySort(convertOrderBy(args.orderBy), obj.fields.find(isPrimaryField)?.name) }, requestContext,
-        );
-        items = mapAndRedact(page.items);
-        totalCount = page.totalCount;
-        hasNextPage = offset + items.length < totalCount;
-      }
-
-      // g. Build Relay connection
-      return buildConnection(items, totalCount, offset, hasNextPage);
+      const page = await readsFor(deps, ctx).list(obj.name, { filter: convertFilter(args.filter), orderBy: convertOrderBy(args.orderBy), offset, limit });
+      return buildConnection(page.items.map((item) => toJson(obj, item)), page.total, offset, page.more);
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
     }
   };
-}
-
-// ─── Auth helper ───
-
-/**
- * Resolve authorized object IDs for a user+type via FGA listObjects.
- * Returns ['*'] when the dev stub signals all objects are authorized.
- */
-async function resolveAllowedIds(
-  deps: ApiDependencies,
-  userId: string,
-  fgaType: string,
-): Promise<string[]> {
-  const allowedObjects = await deps.authorizationService.listObjects(
-    `user:${userId}`,
-    'viewer',
-    fgaType,
-  );
-  if (allowedObjects.length === 1 && allowedObjects[0] === '*') {
-    return ['*'];
-  }
-  return allowedObjects.map((o: string) => {
-    const parts = o.split(':');
-    return parts[parts.length - 1];
-  }).filter((id): id is string => id !== undefined && id !== '');
-}
-
-/**
- * Build a combined filter that restricts to authorized IDs + optional user filter.
- * When allowedIds is ['*'] (dev stub), skip the ID restriction.
- */
-function buildAuthFilter(
-  allowedIds: string[],
-  userFilter?: FilterExpression,
-): FilterExpression {
-  const allAuthorized = allowedIds.length === 1 && allowedIds[0] === '*';
-  if (allAuthorized) {
-    const passThrough: FilterExpression = { field: '_deleted_at', operator: 'exists', value: false };
-    return userFilter ? { and: [passThrough, userFilter] } : passThrough;
-  }
-  const idFilter: FilterExpression = {
-    field: '_id',
-    operator: 'in',
-    value: allowedIds,
-  };
-  return userFilter ? { and: [idFilter, userFilter] } : idFilter;
 }
 
 // ─── Aggregate resolvers ───
@@ -687,68 +292,14 @@ function generateAggregateResolver(
   resolvers: ResolverMap,
   deps: ApiDependencies,
 ): void {
-  const typeName = obj.name;
-  const lower = lowerFirst(typeName);
-  const fgaType = toSnakeCase(typeName);
-
   // fooAggregate(filter, groupBy, fields): AggregateResult!
-  resolvers['Query']![`${lower}Aggregate`] = async (
+  resolvers['Query']![`${lowerFirst(obj.name)}Aggregate`] = async (
     _parent: unknown,
-    args: {
-      filter?: Record<string, unknown>;
-      groupBy?: string[];
-      fields: Array<{ field: string; fn: string; alias?: string }>;
-    },
+    args: { filter?: Record<string, unknown>; groupBy?: string[]; fields: AggregateField[] },
     ctx: ResolverContext,
   ) => {
     try {
-      const { user, requestContext } = ctx;
-      assertAggregateFields(args.fields);
-
-      // Authorization: restrict aggregation to authorized objects
-      const allowedIds = await resolveAllowedIds(deps, user.id, fgaType);
-
-      // Field-level authorization: reject aggregation over redacted fields
-      // Check aggregate fields, groupBy, and filter predicates
-      const visibleFields = deps.authorizationService.getVisibleFields(user.id, user.roles, typeName);
-      if (visibleFields) {
-        const allRequestedFields = [
-          ...args.fields.filter(f => f.field !== '*').map(f => f.field),
-          ...(args.groupBy ?? []),
-          ...collectGraphQLFilterFields(args.filter),
-        ];
-        const blocked = allRequestedFields.filter(f => !visibleFields.has(f));
-        if (blocked.length > 0) {
-          throw createOpenFoundryError({
-            code: 'FORBIDDEN',
-            category: 'authorization',
-            message: `Cannot aggregate over redacted fields: ${blocked.join(', ')}`,
-            retryable: false,
-            traceId: requestContext.traceId,
-          });
-        }
-      }
-
-      // Convert GraphQL filter to SPI filter and combine with auth filter
-      // The primary field (e.g. id) is stored as _id; see mapPrimaryField.
-      const converted = convertFilter(args.filter);
-      const userFilter = converted ? mapPrimaryField(converted, obj.fields.find(isPrimaryField)?.name) : undefined;
-      const combinedFilter = buildAuthFilter(allowedIds, userFilter);
-
-      // Convert GraphQL aggregate fields to SPI AggregateField[]
-      const fields: AggregateField[] = args.fields.map((f) => ({
-        field: f.field,
-        fn: f.fn.toLowerCase() as AggregateFunction,
-        alias: f.alias,
-      }));
-
-      const query: AggregateQuery = {
-        fields,
-        groupBy: args.groupBy,
-        filter: await consentingFilter(obj, combinedFilter, ctx, deps),
-      };
-
-      return await deps.objectManager.aggregate(typeName, query, requestContext);
+      return await readsFor(deps, ctx).aggregate(obj.name, { fields: lowerCased(args.fields), groupBy: args.groupBy, filter: convertFilter(args.filter) });
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
     }
@@ -762,135 +313,21 @@ function generateSearchResolver(
   resolvers: ResolverMap,
   deps: ApiDependencies,
 ): void {
-  const typeName = obj.name;
-  const fgaType = toSnakeCase(typeName);
-
   // searchFoos(query, fields, filter, first, after): SearchResult_Foo!
   resolvers['Query']![`search${pluralNames(obj).Many}`] = async (
     _parent: unknown,
-    args: {
-      query: string;
-      fields?: string[];
-      filter?: Record<string, unknown>;
-      first?: number;
-      after?: string;
-    },
+    args: { query: string; fields?: string[]; filter?: Record<string, unknown>; first?: number; after?: string },
     ctx: ResolverContext,
   ) => {
     try {
-      const { user, requestContext } = ctx;
-
-      // Reject empty search queries
       if (!args.query || args.query.trim().length === 0) {
-        throw createOpenFoundryError({
-          code: 'INVALID_ARGUMENT',
-          category: 'validation',
-          message: 'Search query must not be empty',
-          retryable: false,
-          traceId: requestContext.traceId,
-        });
+        throw new OpenFoundryError({ code: 'INVALID_ARGUMENT', category: 'validation', message: 'Search query must not be empty' });
       }
-
-      // Authorization: restrict search to authorized objects
-      const allowedIds = await resolveAllowedIds(deps, user.id, fgaType);
-
-      // Convert GraphQL filter to SPI filter and combine with auth filter
-      // The primary field (e.g. id) is stored as _id; see mapPrimaryField.
-      const converted = convertFilter(args.filter);
-      const userFilter = converted ? mapPrimaryField(converted, obj.fields.find(isPrimaryField)?.name) : undefined;
-
-      // SEC-14: Validate search/filter fields against redacted fields
-      const visibleFields = deps.authorizationService.getVisibleFields(user.id, user.roles, typeName);
-      const searchFieldViolations = validateQueryFields(
-        // The names the client sent (before the primary-field mapping).
-        extractFilterFields(converted),
-        [],
-        visibleFields,
-        obj.fields.find(isPrimaryField)?.name,
-      );
-      // Also validate explicitly requested search fields
-      if (args.fields && visibleFields) {
-        searchFieldViolations.push(
-          ...restrictedSearchFieldNames(args.fields, visibleFields, obj.fields.find(isPrimaryField)?.name),
-        );
-      }
-      if (searchFieldViolations.length > 0) {
-        throw createOpenFoundryError({
-          code: 'FORBIDDEN',
-          category: 'authorization',
-          message: `Cannot search or filter on redacted fields: ${searchFieldViolations.join(', ')}`,
-          retryable: false,
-          traceId: requestContext.traceId,
-        });
-      }
-
-      // SEC-14b: When no explicit search fields provided and redaction is active,
-      // restrict search to visible fields only (prevents hidden field leakage).
-      let searchFields = args.fields;
-      if (!searchFields && visibleFields) {
-        searchFields = visibleSearchFields(visibleFields, obj.fields);
-      }
-
-      const combinedFilter = buildAuthFilter(allowedIds, userFilter);
-
-      // Resolve pagination: 'after' is an opaque cursor encoding an offset
-      let offset = 0;
-      if (args.after) {
-        offset = decodeCursor(args.after) + 1;
-      }
-
-      // Not below 0: a negative `first` reached storage as a negative LIMIT,
-      // an error on PostgreSQL and a slice from the end on memory.
-      const limit = Math.max(0, args.first ?? 20);
-      type Hit = { object: OntologyObject; score: number };
-      type ShapedHit = { node: Record<string, unknown>; score: number };
-      const searchWith = (l: number, o: number): SearchQuery => ({
-        query: args.query, fields: searchFields, filter: combinedFilter, limit: l, offset: o,
+      // 'after' is an opaque cursor encoding an offset. A negative `first` would reach storage as a negative LIMIT.
+      const page = await readsFor(deps, ctx).search(obj.name, {
+        query: args.query, fields: args.fields, filter: convertFilter(args.filter), offset: args.after ? decodeCursor(args.after) + 1 : 0, limit: Math.max(0, args.first ?? 20),
       });
-      const mapHits = (rawHits: Hit[]): ShapedHit[] => {
-        const redacted = deps.authorizationService.redactFieldsBatch(
-          user.id, user.roles, typeName,
-          rawHits.map((h) => objectToGraphQL(h.object, obj)),
-        );
-        return redacted.map((r: RedactionResult<Record<string, unknown>>, i: number) => {
-          const data = r.data as Record<string, unknown>;
-          data._redactedFields = r._redactedFields.length > 0 ? r._redactedFields : null;
-          data._consentRestricted = false;
-          return { node: data, score: rawHits[i]!.score };
-        });
-      };
-
-      let hits: ShapedHit[];
-      let totalCount: number;
-      let hasNextPage: boolean;
-
-      const consent = consentGateFor(obj, deps);
-      if (consent) {
-        const result = await paginateWithConsent<Hit, ShapedHit>(
-          offset,
-          limit,
-          async (windowLimit) => {
-            const r = await deps.objectManager.search(typeName, searchWith(windowLimit, 0), requestContext);
-            return { items: r.hits as Hit[], total: r.totalCount };
-          },
-          async (rawHits) => {
-            const visible = new Set(await consent.filter(
-              rawHits.map((hit) => hit.object), user.id, requestContext.tenantId,
-            ));
-            return mapHits(rawHits.filter((hit) => visible.has(hit.object)));
-          },
-        );
-        hits = result.items;
-        totalCount = result.totalCount;
-        hasNextPage = result.hasNextPage;
-      } else {
-        const r = await deps.objectManager.search(typeName, searchWith(limit, offset), requestContext);
-        hits = mapHits(r.hits as Hit[]);
-        totalCount = r.totalCount;
-        hasNextPage = offset + hits.length < totalCount;
-      }
-
-      return { hits, totalCount, hasNextPage };
+      return { hits: page.items.map((item) => ({ node: toJson(obj, item), score: item.score })), totalCount: page.total, hasNextPage: page.more };
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
     }

@@ -76,6 +76,7 @@ describe('filters and schema errors, end to end on the memory provider', () => {
     const linkManager = new LinkManager({ storage, schema: parsed, eventEmitter: emitter });
     deps = {
       schema: parsed,
+      dataSubjects: new Map(),
       objectManager,
       linkManager,
       authorizationService: {
@@ -327,7 +328,7 @@ describe('filters and schema errors, end to end on the memory provider', () => {
       route(method, method === 'POST' ? '/api/v1/object-sets' : '/api/v1/object-sets/:id').handler(request({ method, params: { id }, body }), ctx) as Promise<AnyBody>;
 
     beforeEach(async () => {
-      (deps as AnyBody).objectSetManager = new ObjectSetManager(new InMemoryObjectSetStore(), deps.objectManager);
+      (deps as AnyBody).objectSetManager = new ObjectSetManager(new InMemoryObjectSetStore());
       const bob = (await deps.objectManager.query('Patient', { field: 'name', operator: 'eq', value: 'Bob' }, {}, ctx.requestContext)).items[0]!;
       for (const [text, about] of [['a1', alice._id], ['a2', alice._id], ['b1', bob._id]]) await deps.objectManager.create('Note', { text, about }, ctx.requestContext);
     });

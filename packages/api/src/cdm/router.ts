@@ -15,13 +15,12 @@
  */
 
 import { newId, ERROR_CODES } from '@openfoundry/spi';
-import type { FilterExpression, FieldPredicate } from '@openfoundry/spi';
-import { paginateWithConsent, STORAGE_QUERY_MAX } from '../consent-pagination.js';
-import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
+import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';
-import { getAllLinks, toSnakeCase } from '../utils.js';
+import type { Reads } from '../reads/index.js';
+import { readsFor } from '../reads/index.js';
 import { NHS_ACUTE_CDM_PROFILE } from './profile.js';
 import { projectToCdm, findMappingBySourceType } from './mappers.js';
 import type { CdmRecord } from './types.js';
@@ -151,9 +150,10 @@ export function createCdmRouter(config: CdmRouterConfig) {
   };
 }
 
-function ctxFor(user: AuthenticatedUserInfo) {
-  return { tenantId: user.tenantId, actorId: user.id, traceId: newId() };
-}
+/** What the caller may read. Permission, consent and hidden fields are decided there. */
+const readsOf = (deps: ApiDependencies, user: AuthenticatedUserInfo): Reads => readsFor(deps, {
+  user, requestContext: { tenantId: user.tenantId, actorId: user.id, traceId: newId() },
+});
 
 export async function handleObjectRead(
   deps: ApiDependencies,
@@ -162,26 +162,13 @@ export async function handleObjectRead(
   id: string,
 ): Promise<CdmResponse> {
   try {
-    // FGA type names are snake_case (matches ODL→OpenFGA codegen + nhs-roles.fga,
-    // e.g. DischargeRecord → discharge_record).
-    const fgaType = toSnakeCase(sourceType);
-    const allowed = await deps.authorizationService.check(`user:${user.id}`, 'viewer', `${fgaType}:${id}`);
-    if (!allowed) return error(403, `Access denied to ${sourceType} ${id}`);
-
-    const ctx = ctxFor(user);
-    const obj = await deps.objectManager.get(sourceType, id, ctx);
-    if (!obj) return error(404, `${sourceType}/${id} not found`);
-
-    const { data } = deps.authorizationService.redactFields(
-      user.id, user.roles, sourceType, obj as unknown as Record<string, unknown>,
-    );
-
-    if (await consentGateForType(sourceType, deps)?.isRestricted(obj, user.id, user.tenantId)) {
-      return error(403, 'Consent denied for this record.', 'CONSENT_DENIED');
-    }
+    const found = await readsOf(deps, user).get(sourceType, id);
+    if (found.is === 'denied') return error(403, `Access denied to ${sourceType} ${id}`);
+    if (found.is === 'missing') return error(404, `${sourceType}/${id} not found`);
+    if (found.is === 'withheld') return error(403, 'Consent denied for this record.', 'CONSENT_DENIED');
 
     const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!;
-    const record = projectToCdm(data as Record<string, unknown>, mapping, NHS_ACUTE_CDM_PROFILE);
+    const record = projectToCdm(found.object, mapping, NHS_ACUTE_CDM_PROFILE);
     return { status: 200, headers: jsonHeaders(), body: record };
   } catch (err) {
     logger.error({ err: err instanceof Error ? err.message : 'unknown' }, 'CDM object read error');
@@ -211,39 +198,9 @@ async function collectObjectRecords(
   sourceType: string,
   limit: number,
 ): Promise<CollectedRecords> {
-  const ctx = ctxFor(user);
   const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!;
-  const fgaType = toSnakeCase(sourceType);
-  const allowedObjects = await deps.authorizationService.listObjects(`user:${user.id}`, 'viewer', fgaType);
-
-  // '*' sentinel (dev stub / unrestricted) → no id filter; otherwise restrict.
-  const unrestricted = allowedObjects.includes('*');
-  const allowedIds = unrestricted
-    ? []
-    : allowedObjects
-        .map(o => o.split(':').pop())
-        .filter((v): v is string => !!v);
-
-  // Match-all pass-through (also excludes soft-deleted) mirrors the REST
-  // route generator; when restricted, filter by the authorized id set.
-  const filter: FilterExpression = unrestricted
-    ? ({ field: '_deleted_at', operator: 'exists', value: false } as FieldPredicate)
-    : ({ field: '_id', operator: 'in', value: allowedIds } as FieldPredicate);
-
-  // On the stored objects: redaction may hide the reference to the subject.
-  const gate = consentGateForType(sourceType, deps);
-  const { items, hasNextPage: capped } = await paginateWithConsent(0, limit, async (most) => {
-    const page = await deps.objectManager.query(sourceType, filter, { limit: most, offset: 0 }, ctx);
-    return { items: page.items, total: page.totalCount };
-  }, async (found) => (gate ? gate.filter(found, user.id, user.tenantId) : found));
-
-  const redacted = deps.authorizationService.redactFieldsBatch(
-    user.id, user.roles, sourceType, items as unknown as Record<string, unknown>[],
-  );
-
-  const rows = redacted.map(r => r.data);
-
-  return { records: rows.map(r => projectToCdm(r, mapping, NHS_ACUTE_CDM_PROFILE)), capped };
+  const page = await readsOf(deps, user).list(sourceType, { offset: 0, limit });
+  return { records: page.items.map(({ object }) => projectToCdm(object, mapping, NHS_ACUTE_CDM_PROFILE)), capped: page.more };
 }
 
 export async function handleObjectList(
@@ -366,28 +323,13 @@ export async function handleEncounterSearch(
     const patientId = patientParam.replace(/^Patient\//, '');
     if (!patientId) return error(400, 'Invalid patient reference.');
 
-    const allowed = await deps.authorizationService.check(`user:${user.id}`, 'viewer', `patient:${patientId}`);
-    if (!allowed) return error(403, `Access denied to Patient ${patientId}`);
-
-    const ctx = ctxFor(user);
-    // includeDeleted so discharged admissions (soft-deleted AdmittedTo links)
-    // are returned and mapped to status=finished. Both storage providers
-    // soft-delete links.
-    // All pages: history comes oldest first, so one page of past admissions
-    // could otherwise push out the current one.
-    const admissions = await getAllLinks(
-      deps.linkManager, patientId, 'AdmittedTo', 'outbound', { includeDeleted: true, pageSize: QUERY_LIMIT }, ctx,
-    );
-    // As in the list of links: of everybody whom either end is about.
-    const gates = linkConsentGates('AdmittedTo', deps);
-    const consented = gates ? await filterLinksByConsent(admissions, gates, user.id, ctx) : admissions;
+    // One that has ended too: it is mapped to status=finished.
+    const found = await readsOf(deps, user).allLinks('Patient', patientId, 'AdmittedTo', 'outbound');
+    if (found.is === 'denied') return error(403, `Access denied to Patient ${patientId}`);
 
     // Flatten links to object shape for the profile-driven projection
     // (same approach as the FHIR Encounter path).
-    // Redacted as the link listing is, before they take the shape of an object.
-    const visible = deps.authorizationService
-      .redactFieldsBatch(user.id, user.roles, 'AdmittedTo', consented).map(r => r.data);
-    const encounterObjects = visible.map(link => ({
+    const encounterObjects = found.links.map(link => ({
       _id: link._id,
       _version: link._version,
       _updatedAt: link._updatedAt,

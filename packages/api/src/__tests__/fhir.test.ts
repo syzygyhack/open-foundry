@@ -16,7 +16,9 @@
  *   THEN  FHIR Patient resource returned with correct NHS identifier mapping
  */
 
+import { resolve } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
+import { compilePacks, findPacks } from '@openfoundry/packs';
 import { createFhirRouter, buildPatientFilter } from '../fhir/router.js';
 import { mapPatientToFhir, mapEncounterToFhir } from '../fhir/mappers.js';
 import {
@@ -31,6 +33,8 @@ import type { OntologyObject, RequestContext } from '@openfoundry/spi';
 import { getAllLinks } from '../utils.js';
 
 // ─── Fixtures ───
+
+const { schema } = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')], names: ['nhs-acute'] }));
 
 function createMockUser(): AuthenticatedUserInfo {
   return {
@@ -74,7 +78,7 @@ function createEncounterObject(id: string, patientId: string): OntologyObject {
 
 function createMockDeps(): ApiDependencies {
   return {
-    schema: {} as ApiDependencies['schema'],
+    schema,
     objectManager: {
       get: vi.fn(),
       query: vi.fn(),
