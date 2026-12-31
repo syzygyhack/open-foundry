@@ -2,17 +2,15 @@
  * SPI Conformance Suite - PostgreSQL Provider
  *
  * Runs the full conformance suite against PostgresStorageProvider, so both
- * providers are held to one contract. Requires PostgreSQL with Apache AGE; set
+ * providers are held to one contract. Requires PostgreSQL; set
  * PG_TEST_URL or the suite is skipped (as in storage-postgres' own tests):
  *
  *   PG_TEST_URL=postgresql://postgres:postgres@localhost:5432/openfoundry_test pnpm test
  *
  * Every factory call gets its own data schema, so each test starts with empty
  * object and link tables and its own migration ledger. The previous provider is
- * closed and its schema dropped. Two stores sit outside the data schema: the
- * lineage table, from which the conformance tenants' rows are deleted between
- * tests, and the shared AGE mirror graph, which is left to accumulate (nothing
- * reads it; traversal is SQL over the link tables).
+ * closed and its schema dropped. One store sits outside the data schema: the
+ * lineage table, from which the conformance tenants' rows are deleted between tests.
  */
 
 import { afterAll, describe } from 'vitest';

@@ -52,11 +52,12 @@ jobs:
             'go test ./... && go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -C rules -scan module'
 
   postgres-integration:
-    name: Postgres integration (AGE)
+    name: Postgres integration
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: apache/age:release_PG17_1.6.0
+        # An ordinary one: no extension is needed.
+        image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: openfoundry_test
@@ -81,14 +82,6 @@ jobs:
       # must be built first or vite can't resolve them.
       - name: Build workspace
         run: pnpm run build
-      - name: Initialise Apache AGE
-        run: |
-          sudo apt-get update && sudo apt-get install -y postgresql-client
-          PGPASSWORD=postgres psql -h localhost -U postgres -d openfoundry_test \
-            -c "CREATE EXTENSION IF NOT EXISTS age;" \
-            -c "LOAD 'age';" \
-            -c "SET search_path = ag_catalog, public;" \
-            -c "SELECT create_graph('openfoundry');"
       # The permission tests ask a real OpenFGA the same questions, in the version
       # that the Compose stack runs.
       - name: Start OpenFGA
@@ -106,27 +99,6 @@ jobs:
           OPENFGA_TEST_URL: http://127.0.0.1:18080
           PG_TEST_URL: postgresql://postgres:postgres@localhost:5432/openfoundry_test
         run: pnpm --filter @openfoundry/storage-postgres test
-      # Graph-mirror writes on a server that does not preload AGE, as many
-      # external databases do not. GitHub service containers cannot override
-      # the command, so this one is started here.
-      - name: AGE without preload
-        run: |
-          docker run -d --name age-nopreload -e POSTGRES_PASSWORD=postgres \
-            -e POSTGRES_DB=openfoundry_test -p 5433:5432 \
-            apache/age:release_PG17_1.6.0 postgres -c shared_preload_libraries=
-          # Over TCP: the image's temporary init server listens only on its socket.
-          for _ in $(seq 1 60); do
-            pg_isready -h localhost -p 5433 -U postgres && break
-            sleep 2
-          done
-          PGPASSWORD=postgres psql -h localhost -p 5433 -U postgres -d openfoundry_test \
-            -v ON_ERROR_STOP=1 \
-            -c "CREATE EXTENSION IF NOT EXISTS age;" \
-            -c "LOAD 'age';" \
-            -c "SET search_path = ag_catalog, public;" \
-            -c "SELECT create_graph('openfoundry');"
-          PG_NOPRELOAD_TEST_URL=postgresql://postgres:postgres@localhost:5433/openfoundry_test \
-            pnpm --filter @openfoundry/storage-postgres exec vitest run age-no-preload
       # The SPI conformance suite against Postgres: the same contract the memory
       # provider is held to. Open divergences are declared in
       # tests/spi-conformance/src/postgres-provider.test.ts and reported as

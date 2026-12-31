@@ -6,7 +6,7 @@
  * that cut client-side in UTF-8 picked a different column on a LATIN1
  * database, where `é` is one byte, not two. The server now does the cut.
  *
- * Requires PostgreSQL with Apache AGE, and rights to create a database. Set
+ * Requires PostgreSQL, and rights to create a database. Set
  * PG_TEST_URL or this test is skipped.
  */
 
@@ -43,7 +43,6 @@ describeWithPg('named search on a LATIN1 database (PostgreSQL integration)', () 
       password: decodeURIComponent(u.password),
       maxPoolSize: 2,
     });
-    await provider.pool.query('CREATE EXTENSION IF NOT EXISTS age');
     await provider.applySchema(ctx, {
       version: 1,
       objectTypes: [{ name: 'L1Ward', properties: [{ name: 'name', type: 'String' }] }],
@@ -54,14 +53,15 @@ describeWithPg('named search on a LATIN1 database (PostgreSQL integration)', () 
     }
     await provider.createObject(ctx, 'L1Ward', { name: 'North' });
     await provider.pool.query(`UPDATE l1_ward SET "${SHORT}" = 'other', "${LONG}" = 'needle'`);
-    // To make a database, the server first writes out all that earlier tests left behind.
-  }, 60_000);
+    // To make or drop a database, the server first writes out all that earlier tests left behind:
+    // tens of thousands of files, which can take minutes.
+  }, 200_000);
 
   afterAll(async () => {
     await provider?.close();
     await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
     await admin.end();
-  });
+  }, 200_000);
 
   it('a long non-ASCII field name reaches the column PostgreSQL stored for it', async () => {
     const hits = async (field: string, query: string) =>

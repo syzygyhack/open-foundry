@@ -6,7 +6,7 @@
  * discovery and listIndexes looked tables up by snakeCase(name) and found
  * nothing for such types.
  *
- * Requires PostgreSQL with Apache AGE. Set PG_TEST_URL or these tests are
+ * Requires PostgreSQL. Set PG_TEST_URL or these tests are
  * skipped.
  */
 

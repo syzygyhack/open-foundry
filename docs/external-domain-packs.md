@@ -327,9 +327,7 @@ record. The tenant is `$SEED_TENANT`, by default `system`.
 > `SEED_TENANT` is unset.
 >
 > Inspecting the database directly? Object data lives in the relational table
-> `public.<snake_case_type>` (one column per property). The Apache AGE label table
-> holds **id-only vertices** (`{id, tenant_id}`) for graph traversal, so its
-> properties map looks empty for *every* object — seeded or runtime-created alike.
+> `public.<snake_case_type>` (one column per property).
 
 Add seeds to `pack.yaml`:
 
@@ -670,7 +668,6 @@ start if a dependency is not loaded or too old.
 | "this is a pack for v0.4" | `pack.yaml` has no `format: 1` | [Move the pack over](migrating-packs.md) |
 | "odl migrate" left points to settle | `pack.yaml` still has the list `unsettled` | Go through it, then delete it |
 | Boot log says `Seed: created N object(s)` but API queries return `totalCount: 0` | Seeds were written under the default `system` tenant, which is isolated from request tenants | Set `SEED_TENANT` to the tenant your API requests use (e.g. `default`) and re-seed |
-| Seeded objects look empty in the database | Inspecting the Apache AGE label table, whose vertices are id-only by design | Read the relational table `public.<snake_case_type>` — one column per property |
 | An action is denied with `AUTHORIZATION_DENIED` | The caller lacks a role, or a permission on one of the objects | The message names the roles, or the object. Roles come from the login, permissions from `POST /api/v1/relationships` or from links |
 
 ## Testing

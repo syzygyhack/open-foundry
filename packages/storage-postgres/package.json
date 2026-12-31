@@ -1,7 +1,7 @@
 {
   "name": "@openfoundry/storage-postgres",
   "version": "0.1.0",
-  "description": "PostgreSQL 17 + Apache AGE 1.5 StorageProvider",
+  "description": "PostgreSQL 17 StorageProvider",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

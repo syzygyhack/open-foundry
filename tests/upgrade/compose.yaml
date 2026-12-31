@@ -4,6 +4,7 @@
 name: of-upgrade
 services:
   postgresql:
+    # The saved database has the graph of v0.4.5 in it.
     image: apache/age:release_PG17_1.6.0
     ports: ["127.0.0.1:5482:5432"]
     environment:

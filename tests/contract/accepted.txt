@@ -2,6 +2,7 @@
 # as check.mjs prints them; `*` stands for one name, `**` for anything. Describe each in CHANGELOG.md under "Breaking changes".
 # Empty this list in the first commit after a release.
 setting of api: CEL_EVALUATOR_URL removed
+setting of storage-postgres: NODE_ENV removed
 chart.celEvaluator removed
 chart.celEvaluatorService removed
 graphql: Field ToolDescriptor.reversible was removed.

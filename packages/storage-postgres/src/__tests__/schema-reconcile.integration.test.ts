@@ -8,7 +8,7 @@
  * ALTERs straight on the pool; it now hands them to the locked path, which
  * runs them on one client inside one transaction.
  *
- * Requires PostgreSQL with Apache AGE. Set PG_TEST_URL or these tests are
+ * Requires PostgreSQL. Set PG_TEST_URL or these tests are
  * skipped.
  */
 

@@ -5,6 +5,8 @@ services:
   # ─── Infrastructure ──────────────────────────────────────────────
 
   postgresql:
+    # Any PostgreSQL 17 will do. This one has the Apache AGE library, without which a database that
+    # began with v0.4 could not be backed up.
     image: apache/age:release_PG17_1.6.0
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
@@ -14,6 +16,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - pg_data:/var/lib/postgresql/data
+      - ./postgres/20-schema-of-the-role.sql:/docker-entrypoint-initdb.d/20-schema-of-the-role.sql:ro
     healthcheck:
       # Over TCP: while the database is first set up it listens on a socket only.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-openfoundry}"]

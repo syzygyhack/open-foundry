@@ -34,7 +34,7 @@ open http://localhost:4000/graphql
 | sync-engine | 4003 (internal) | Overlay mode, CDC |
 | security-service | 4004 (internal) | OIDC, OpenFGA authz, audit |
 | openfga | 8280 | Authorization (ReBAC) |
-| postgresql | 5432 | PostgreSQL 17 + Apache AGE |
+| postgresql | 5432 | PostgreSQL 17 |
 | redis | 6379 | Rate limiter + cache store |
 | redpanda | 19092 | Kafka-compatible streaming |
 | debezium | 8083 | Change Data Capture |
@@ -47,10 +47,9 @@ open http://localhost:4000/graphql
 `init-services.sh` performs:
 
 1. Waits for PostgreSQL readiness
-2. Creates the Apache AGE extension and graph
-3. Waits for OpenFGA readiness
-4. Creates an OpenFGA store and loads the NHS authorization model
-5. Creates domain pack registry tables (packs are registered by api-gateway at boot)
+2. Waits for OpenFGA readiness
+3. Creates an OpenFGA store and loads the NHS authorization model
+4. Creates domain pack registry tables (packs are registered by api-gateway at boot)
 
 ## Development Mode vs Production Mode
 
@@ -97,7 +96,7 @@ ordering below still matters.
 # 1. Start dependencies only (not api-gateway)
 docker compose up -d postgresql openfga keycloak redis redpanda
 
-# 2. Create the OpenFGA store + write OPENFGA_STORE_ID, provision AGE
+# 2. Create the OpenFGA store + write OPENFGA_STORE_ID
 ./init-services.sh
 
 # 3. Start api-gateway last, now that the store ID is available. The base file asks for
@@ -172,12 +171,7 @@ The gateway logs the tenant it seeded under, and warns when `SEED_TENANT` is
 unset, so check the boot log first if seeded data appears to be missing.
 
 > Looking for the seeded rows directly? Object data lives in the relational
-> table `public.<snake_case_type>` (a column per property). The Apache AGE label
-> table holds a best-effort graph mirror (the platform's own traversal reads
-> the relational link tables): each vertex carries only `id` and `tenant_id`,
-> plus `updated = true` once the object has been updated, so the AGE
-> properties map never holds the object's data, for seeded and
-> runtime-created objects alike.
+> table `public.<snake_case_type>` (a column per property).
 
 ### Automated production-mode enforcement test
 
@@ -208,7 +202,7 @@ dedicated `enforcement-e2e` CI job rather than the standard integration suite.
 Releases publish container images and a versioned Helm chart, so a deployment
 does not have to build from source:
 
-The chart needs an external PostgreSQL 17 server with Apache AGE (see
+The chart needs an external PostgreSQL 17 server (see
 "Database prerequisites"), an OIDC issuer, an OpenFGA store and a
 Kafka-compatible broker. Create the database Secret and the Secret holding
 the source-system (PAS) database URL, which the chart requires, then install:
@@ -271,22 +265,17 @@ CycloneDX SBOM, and a build provenance attestation verifiable with
 
 ### Database prerequisites
 
-The chart does not deploy PostgreSQL. It needs an external PostgreSQL 17 with
-Apache AGE 1.6 installed (the extension's files on the server; the compose
-stack and CI use the `apache/age:release_PG17_1.6.0` image), reachable at
-`storage.postgres.host` with the credentials in `storage.postgres.existingSecret`.
+The chart does not deploy PostgreSQL. It needs an external PostgreSQL 17, reachable at
+`storage.postgres.host` with the credentials in `storage.postgres.existingSecret`. No
+extension is needed from v0.5 on. (The charts of v0.4 need Apache AGE 1.6 and a superuser.)
 
-- **Initialisation.** The chart's init job runs as a pre-install/pre-upgrade
-  hook, before the services start. It creates the `age` extension and the
-  `openfoundry` graph, and stops on the first SQL error.
-- **Privileges.** The init job and the services use the same role. It must be
-  a superuser, for two reasons: `CREATE EXTENSION age` requires one (AGE is not
-  a trusted extension), and each schema migration runs `LOAD 'age'`, which
-  PostgreSQL allows only to superusers when the library is named that way.
-  The migration's statement text is part of its checksum and cannot change.
-- **Preloading AGE** (`shared_preload_libraries = 'age'`) is recommended but no
-  longer required. Without it, every graph-mirror write loads AGE into its
-  session itself.
+- **Privileges.** The init job and the services use the same role. It has to own the database, and
+  need not be a superuser: the gateway makes its own schemas and tables.
+- **A database that began with v0.4** also holds a copy of all objects as a graph, in the schema
+  `openfoundry` and the extension Apache AGE. Nothing reads or writes the graph any more. Leave the
+  schema and the extension in place all the same: saved sets and the history of the types may be
+  in that schema too, and without the extension's library on the server the database cannot be backed up. Keep
+  the role and its `search_path` as well, by which those tables are found.
 
 `postgresql.enabled` is deprecated: it creates only a PersistentVolumeClaim
 (no server). Claims the release created are kept: while one exists, every
@@ -657,23 +646,16 @@ run `init-services.sh`: it would create a new, empty OpenFGA store.
 Then sign in as an ordinary user and check that they see what they should. A
 backup counts only once a restore of it has been tested.
 
-If you restore with your own commands, note two traps, which the script handles:
-
-- Restore into a database made from `template0`. The one the image creates already
-  contains Apache AGE, and the restore stops at `schema "ag_catalog" already
-  exists`.
-- Run `repair-graph-after-restore.sql` before starting the gateway. Without it the
-  gateway works, but every write to its graph copy fails with only a warning in
-  the log. Changes missed that way are not added later. Nothing reads the copy
-  today.
+If you restore with your own commands, restore into a database made from `template0`. The one that
+the image creates already contains Apache AGE, and the restore stops at `schema "ag_catalog" already
+exists`. The script takes care of that.
 
 ### Kubernetes and external services
 
 The chart connects to the PostgreSQL, OpenFGA and identity provider that you
 supply. Scale the gateway to zero, back up the database of each while nothing is
 writing, and restore them from the same moment. Keep the value of
-`authz.openfga.storeId`. Managed PostgreSQL may not allow the repair script, which
-needs a superuser.
+`authz.openfga.storeId`.
 
 ## Teardown
 

@@ -1,7 +1,7 @@
 /**
  * @openfoundry/storage-postgres
  *
- * PostgreSQL 17 + Apache AGE 1.5 storage provider for Open Foundry.
+ * PostgreSQL 17 storage provider for Open Foundry.
  * Provides schema management, DDL generation, object CRUD, and transactions.
  */
 
@@ -14,10 +14,6 @@ export {
   generateDDL,
   generateObjectTableDDL,
   generateLinkTableDDL,
-  generateAllGraphDDL,
-  generateGraphSetupDDL,
-  generateNodeLabelDDL,
-  generateEdgeLabelDDL,
   generateAuditDDL,
   generateConsentDDL,
   generateLineageDDL,

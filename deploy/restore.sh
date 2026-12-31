@@ -57,7 +57,6 @@ grep -qx postgresql <<<"$services" || docker compose up -d --wait --no-recreate 
 db "createdb -U \"\$POSTGRES_USER\" -T template0 $new"
 created=yes
 db "psql -q -o /dev/null -v ON_ERROR_STOP=1 --single-transaction -U \"\$POSTGRES_USER\" $new" < "$file"
-db "psql -q -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" $new" < repair-graph-after-restore.sql
 
 db "psql -q -v ON_ERROR_STOP=1 --single-transaction -U \"\$POSTGRES_USER\" -d template1 \
   -c \"ALTER DATABASE \\\"\$POSTGRES_DB\\\" RENAME TO $kept\" \

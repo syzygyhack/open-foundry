@@ -1,11 +1,10 @@
 /**
- * Link CRUD operations for PostgreSQL + Apache AGE.
+ * Link CRUD operations for PostgreSQL.
  *
  * Every operation:
  * - Enforces tenant isolation via _tenant_id
  * - Enforces cardinality constraints (counting active links of same type)
  * - Enforces referential integrity (from/to objects must exist and not be soft-deleted)
- * - Maintains an AGE graph edge for graph traversal
  * - Accepts an optional PgTransaction for transactional batching
  */
 
@@ -23,7 +22,6 @@ import { SchemaGuardError, OpenFoundryError, encodeLinkCursor, decodeLinkCursor,
 import { columnValue } from '../column-value.js';
 import { snakeCase, pgIdent } from '../schema/type-mapping.js';
 import { PgTransaction, resolveQueryable, withTransaction } from '../transactions/index.js';
-import { ageQuery } from '../graph/age-query.js';
 import type { Queryable } from '../transactions/index.js';
 
 // ---------------------------------------------------------------------------
@@ -32,25 +30,6 @@ import type { Queryable } from '../transactions/index.js';
 
 /** Extra column getLinks selects for a row's cursor position (never a property). */
 const CURSOR_COL = '__of_cursor_us';
-
-
-/**
- * Sanitize a value for inclusion in an AGE Cypher string literal.
- * Apache AGE does not support parameterized Cypher queries.
- */
-function sanitizeCypherValue(value: string, context: string): string {
-  if (/['"`\\${}]/.test(value)) {
-    throw new Error(`Invalid ${context}: contains disallowed characters`);
-  }
-  return value;
-}
-
-function sanitizeCypherLabel(label: string): string {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(label)) {
-    throw new Error(`Invalid Cypher label: ${label}`);
-  }
-  return label;
-}
 
 let _counter = 0;
 function genId(): string {
@@ -229,7 +208,6 @@ async function enforceReferentialIntegrity(
  * 1. Enforce referential integrity (from/to must exist, not soft-deleted)
  * 2. Enforce cardinality constraints
  * 3. INSERT into link table
- * 4. CREATE edge in AGE graph
  */
 export async function createLink(
   pool: Pool,
@@ -301,23 +279,7 @@ async function insertLink(
   const insertSql = `INSERT INTO ${table} (${allCols.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING *`;
 
   const result = await q.query(insertSql, allVals);
-  const row = result.rows[0] as Record<string, unknown>;
-  const link = rowToLink(row);
-
-  // Create AGE edge (sanitize all interpolated values)
-  const safeFromType = sanitizeCypherLabel(fromType);
-  const safeToType = sanitizeCypherLabel(toType);
-  const safeLinkType = sanitizeCypherLabel(type);
-  const safeTenant = sanitizeCypherValue(ctx.tenantId, 'tenantId');
-  const safeFromId = sanitizeCypherValue(fromId, 'fromId');
-  const safeToId = sanitizeCypherValue(toId, 'toId');
-  const safeLinkId = sanitizeCypherValue(id, 'linkId');
-  await ageQuery(
-    q,
-    `MATCH (a:${safeFromType} {tenant_id: '${safeTenant}', id: '${safeFromId}'}), (b:${safeToType} {tenant_id: '${safeTenant}', id: '${safeToId}'}) CREATE (a)-[:${safeLinkType} {tenant_id: '${safeTenant}', id: '${safeLinkId}'}]->(b)`,
-  );
-
-  return link;
+  return rowToLink(result.rows[0] as Record<string, unknown>);
 }
 
 /**
@@ -405,7 +367,7 @@ export async function updateLink(
 }
 
 /**
- * Soft-delete a link. Sets _deleted_at, removes AGE edge.
+ * Soft-delete a link. Sets _deleted_at.
  */
 export async function deleteLink(
   pool: Pool,
@@ -425,15 +387,6 @@ export async function deleteLink(
   if (result.rows.length === 0) {
     throw new OpenFoundryError({ code: 'LINK_NOT_FOUND', category: 'not_found', message: `Link ${type}:${linkId} not found or already deleted` });
   }
-
-  // Remove AGE edge (sanitize all interpolated values)
-  const safeDelType = sanitizeCypherLabel(type);
-  const safeDelTenant = sanitizeCypherValue(ctx.tenantId, 'tenantId');
-  const safeDelId = sanitizeCypherValue(linkId, 'linkId');
-  await ageQuery(
-    q,
-    `MATCH ()-[e:${safeDelType} {tenant_id: '${safeDelTenant}', id: '${safeDelId}'}]->() DELETE e`,
-  );
 }
 
 /**

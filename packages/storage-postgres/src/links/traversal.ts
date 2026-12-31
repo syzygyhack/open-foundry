@@ -1,6 +1,5 @@
 /**
- * Graph traversal over the link and object tables (SQL). The AGE graph is a
- * best-effort mirror and is not read here.
+ * Graph traversal over the link and object tables (SQL).
  *
  * Every traversal:
  * - Enforces tenant isolation

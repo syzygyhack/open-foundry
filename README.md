@@ -134,8 +134,8 @@ GraphQL playground at `http://localhost:4000/graphql`, REST at
 - **History, audit and provenance.** Version history and temporal queries on
   every object; an audit record for every completed action and every
   authorization or consent refusal.
-- **Swap the storage.** Everything persists through a storage SPI; PostgreSQL +
-  Apache AGE for production, in-memory for tests, both pass the same
+- **Swap the storage.** Everything persists through a storage SPI; PostgreSQL
+  for production, in-memory for tests, both pass the same
   conformance suite in CI (any divergence still open would be declared in
   `tests/spi-conformance/src/postgres-provider.test.ts`; none is).
 - **Standard operational surface.** OpenTelemetry traces, Prometheus metrics,
@@ -165,7 +165,7 @@ in each package is in the [repository map](docs/repository-map.md).
 |    (schema registry, object store, relationship index)  |
 +---------------------------------------------------------+
 |               Storage Provider Interface                |
-|               (PostgreSQL+AGE | Memory)                 |
+|                  (PostgreSQL | Memory)                  |
 +---------------------------------------------------------+
 ```
 

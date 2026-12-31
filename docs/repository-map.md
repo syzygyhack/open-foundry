@@ -20,7 +20,7 @@ The monorepo is organised across four workspace roots:
 | `@openfoundry/api` | GraphQL (Apollo), REST, FHIR R4, WebSocket subscriptions, governance |
 | `@openfoundry/security` | OIDC auth, OpenFGA ReBAC, consent manager, audit trail |
 | `@openfoundry/storage-memory` | In-memory SPI implementation (tests and development) |
-| `@openfoundry/storage-postgres` | PostgreSQL 17 + Apache AGE SPI implementation |
+| `@openfoundry/storage-postgres` | PostgreSQL 17 SPI implementation |
 | `@openfoundry/sync` | JDBC connectors, Debezium CDC, overlay mode, conflict resolution (a library; no service runs it yet) |
 | `@openfoundry/observability` | OpenTelemetry traces, metrics, and structured logging |
 | `@openfoundry/cel-evaluator` | Evaluates the CEL rules of the packs inside the gateway: Go, compiled to WebAssembly, on worker threads |
@@ -57,7 +57,7 @@ All persistence goes through a pluggable SPI. The platform ships two implementat
 
 | Provider | Use Case | Conformance |
 |----------|----------|-------------|
-| PostgreSQL 17 + Apache AGE | Production | Live integration suite + SPI conformance |
+| PostgreSQL 17 | Production | Live integration suite + SPI conformance |
 | In-memory | Tests and development | SPI conformance suite (10 categories) |
 
 ### PostgreSQL Capabilities
@@ -65,7 +65,7 @@ All persistence goes through a pluggable SPI. The platform ships two implementat
 | Capability | Status |
 |-----------|--------|
 | Full-text search | Supported |
-| Graph traversal | Supported over the relational link tables (max depth 10, max nodes 10,000); AGE holds a graph mirror |
+| Graph traversal | Supported over the relational link tables (max depth 10, max nodes 10,000) |
 | Transactions | Supported (configurable isolation level) |
 | Temporal queries | Supported |
 | Bulk mutations | Supported (with idempotency cache) |
@@ -82,7 +82,7 @@ Tests run at every layer:
 |-------|----------|--------------|
 | Unit tests | Per-package behaviour across all packages | Always |
 | SPI conformance suite | Storage-provider contract (10 categories), shared by the in-memory and Postgres providers | Always (in-memory); with `PG_TEST_URL` (Postgres) |
-| Postgres integration | Live PostgreSQL + Apache AGE provider — DDL, graph traversal, multi-tenancy | When `PG_TEST_URL` is set |
+| Postgres integration | Live PostgreSQL provider — DDL, graph traversal, multi-tenancy | When `PG_TEST_URL` is set |
 | Docker-stack integration | Full Compose stack — governed action pipeline, REST/GraphQL/FHIR, subscriptions | Against a running stack |
 | Enforcement E2E | Production-mode security (real OIDC + OpenFGA), capability gating, and a pack with its own data subjects | Env-gated (`SECURITY_E2E` / `CAPABILITY_E2E` / `CONSENT_VOCAB_E2E`); a dedicated CI job |
 | Upgrade check (`tests/upgrade`) | A saved, filled v0.4.5 deployment is restored and started on the current build: no row is lost, every user sees what they saw but for listed changes, and actions work | `node tests/upgrade/check.mjs` with built images; part of the enforcement CI job |

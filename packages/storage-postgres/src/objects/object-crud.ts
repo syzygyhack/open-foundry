@@ -1,10 +1,9 @@
 /**
- * Object CRUD operations for PostgreSQL + Apache AGE.
+ * Object CRUD operations for PostgreSQL.
  *
  * Every operation:
  * - Enforces tenant isolation via _tenant_id
  * - Maintains version history in the *_history table
- * - Maintains an AGE graph vertex for graph traversal
  * - Accepts an optional PgTransaction for transactional batching
  */
 
@@ -23,37 +22,10 @@ import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 
 import { filterToSql } from './filter-to-sql.js';
 import { PgTransaction, resolveQueryable, withTransaction } from '../transactions/index.js';
-import { ageQuery } from '../graph/age-query.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-
-/**
- * Sanitize a value for inclusion in an AGE Cypher string literal.
- * Apache AGE does not support parameterized Cypher queries, so we must
- * validate and escape values before interpolation.
- *
- * Rejects any value containing characters that could break out of a
- * Cypher string literal or label context.
- */
-function sanitizeCypherValue(value: string, context: string): string {
-  // Reject values with characters that could enable injection:
-  // single/double quotes, backslashes, backticks, dollar signs, braces
-  if (/['"`\\${}]/.test(value)) {
-    throw new Error(`Invalid ${context}: contains disallowed characters`);
-  }
-  // Labels must be valid identifiers (alphanumeric + underscore)
-  return value;
-}
-
-function sanitizeCypherLabel(label: string): string {
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(label)) {
-    throw new Error(`Invalid Cypher label: ${label}`);
-  }
-  return label;
-}
 
 let _counter = 0;
 function genId(): string {
@@ -118,7 +90,6 @@ function historyTableName(type: string, schema = 'public'): string {
  *
  * 1. INSERT into type table
  * 2. INSERT snapshot into history table
- * 3. CREATE vertex in AGE graph
  */
 export async function createObject(
   pool: Pool,
@@ -128,7 +99,7 @@ export async function createObject(
   schema = 'public',
   tx?: PgTransaction,
 ): Promise<OntologyObject> {
-  // The row, its history snapshot and its graph mirror in one transaction
+  // The row and its history snapshot in one transaction
   // (the caller's, or its own): a hard delete waiting on the row lock then
   // sees the history row, instead of one landing after it.
   return withTransaction(pool, tx, async (q) => {
@@ -156,9 +127,6 @@ export async function createObject(
 
     // Insert history snapshot
     await insertHistory(q, type, row, schema);
-
-    // Create AGE vertex
-    await createAgeVertex(q, type, ctx.tenantId, id);
 
     return obj;
   });
@@ -190,7 +158,6 @@ export async function getObject(
  *
  * 1. UPDATE type table, increment _version
  * 2. INSERT new snapshot into history table
- * 3. Update AGE vertex properties
  */
 export async function updateObject(
   pool: Pool,
@@ -202,7 +169,7 @@ export async function updateObject(
   tx?: PgTransaction,
   expectedVersion?: number,
 ): Promise<OntologyObject> {
-  // The row, its history snapshot and its graph mirror in one transaction
+  // The row and its history snapshot in one transaction
   // (the caller's, or its own): a hard delete waiting on the row lock then
   // sees the history row, instead of one landing after it.
   return withTransaction(pool, tx, async (q) => {
@@ -261,15 +228,12 @@ export async function updateObject(
     // Insert history snapshot
     await insertHistory(q, type, row, schema);
 
-    // Update AGE vertex
-    await updateAgeVertex(q, type, ctx.tenantId, id);
-
     return obj;
   });
 }
 
 /**
- * Soft-delete: SET _deleted_at = now(). Keeps AGE vertex (marks as deleted).
+ * Soft-delete: SET _deleted_at = now().
  */
 export async function softDeleteObject(
   pool: Pool,
@@ -279,7 +243,7 @@ export async function softDeleteObject(
   schema = 'public',
   tx?: PgTransaction,
 ): Promise<void> {
-  // The row, its history snapshot and its graph mirror in one transaction
+  // The row and its history snapshot in one transaction
   // (the caller's, or its own): a hard delete waiting on the row lock then
   // sees the history row, instead of one landing after it.
   return withTransaction(pool, tx, async (q) => {
@@ -299,9 +263,9 @@ export async function softDeleteObject(
 }
 
 /**
- * Hard delete (spec §3.3 rule 6): the object, its history, every link from or
- * to it (live or soft-deleted, in every link table of the data schema), and its
- * AGE vertex with its edges, in one transaction (the caller's, or its own).
+ * Hard delete (spec §3.3 rule 6): the object, its history, and every link from or
+ * to it (live or soft-deleted, in every link table of the data schema), in one
+ * transaction (the caller's, or its own).
  *
  * The object row is locked first. createLink takes a share lock on both
  * endpoints for its whole transaction, so a link being created to this object
@@ -371,12 +335,7 @@ export async function hardDeleteObject(
     await q.query(`DELETE FROM ${historyTable} WHERE "_tenant_id" = $1 AND "_id" = $2`, [ctx.tenantId, id]);
 
     // Delete from main table — idempotent (no-throw if missing, per SPI contract)
-    const result = await q.query(`DELETE FROM ${table} WHERE "_tenant_id" = $1 AND "_id" = $2`, [ctx.tenantId, id]);
-
-    // If object existed, also clean up AGE vertex (and all connected edges)
-    if (result.rowCount && result.rowCount > 0) {
-      await deleteAgeVertex(q, type, ctx.tenantId, id);
-    }
+    await q.query(`DELETE FROM ${table} WHERE "_tenant_id" = $1 AND "_id" = $2`, [ctx.tenantId, id]);
   });
 }
 
@@ -471,55 +430,5 @@ async function insertHistory(
   await q.query(
     `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders.join(', ')})`,
     vals,
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Apache AGE graph helpers
-// ---------------------------------------------------------------------------
-
-
-async function createAgeVertex(
-  q: Pool | import('pg').PoolClient,
-  type: string,
-  tenantId: string,
-  id: string,
-): Promise<void> {
-  const safeType = sanitizeCypherLabel(type);
-  const safeTenant = sanitizeCypherValue(tenantId, 'tenantId');
-  const safeId = sanitizeCypherValue(id, 'id');
-  await ageQuery(
-    q,
-    `CREATE (:${safeType} {tenant_id: '${safeTenant}', id: '${safeId}'})`,
-  );
-}
-
-async function updateAgeVertex(
-  q: Pool | import('pg').PoolClient,
-  type: string,
-  tenantId: string,
-  id: string,
-): Promise<void> {
-  const safeType = sanitizeCypherLabel(type);
-  const safeTenant = sanitizeCypherValue(tenantId, 'tenantId');
-  const safeId = sanitizeCypherValue(id, 'id');
-  await ageQuery(
-    q,
-    `MATCH (v:${safeType} {tenant_id: '${safeTenant}', id: '${safeId}'}) SET v.updated = true RETURN v`,
-  );
-}
-
-async function deleteAgeVertex(
-  q: Pool | import('pg').PoolClient,
-  type: string,
-  tenantId: string,
-  id: string,
-): Promise<void> {
-  const safeType = sanitizeCypherLabel(type);
-  const safeTenant = sanitizeCypherValue(tenantId, 'tenantId');
-  const safeId = sanitizeCypherValue(id, 'id');
-  await ageQuery(
-    q,
-    `MATCH (v:${safeType} {tenant_id: '${safeTenant}', id: '${safeId}'}) DETACH DELETE v`,
   );
 }

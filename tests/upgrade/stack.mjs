@@ -160,10 +160,3 @@ export async function permissions(store) {
   const [model] = (await get('/authorization-models?page_size=1')).authorization_models;
   return { model, tuples };
 }
-
-/** How many nodes the graph copy has for an object, and admissions leading from it. */
-export function graphCopy(type, id) {
-  const count = (pattern) => Number(sql(`LOAD 'age'; SET search_path = ag_catalog, public;
-    SELECT * FROM cypher('openfoundry', $$ MATCH ${pattern} RETURN count(*) $$) AS (n agtype)`));
-  return { nodes: count(`(o:${type} {id: '${id}'})`), admissions: count(`(o:${type} {id: '${id}'})-[a:AdmittedTo]->()`) };
-}

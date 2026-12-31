@@ -315,7 +315,7 @@ initJob:
       memory: 128Mi
 
 # -- DEPRECATED. The chart does not deploy PostgreSQL: it needs an external
-# PostgreSQL with Apache AGE (see deploy/README.md, "Database prerequisites").
+# PostgreSQL (see deploy/README.md, "Database prerequisites").
 # This only creates a PersistentVolumeClaim, kept for existing releases and
 # never deleted by Helm (resource-policy: keep). It will be removed.
 postgresql:

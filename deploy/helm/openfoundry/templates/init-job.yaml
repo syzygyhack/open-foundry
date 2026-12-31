@@ -6,9 +6,7 @@ metadata:
   labels:
     {{- include "openfoundry.labels" . | nindent 4 }}
   annotations:
-    # Pre-, not post-install: the gateway migrates the schema on start-up and
-    # needs the AGE extension and graph that this job creates. As a post hook
-    # it ran after the gateway (after readiness, under --wait).
+    # Pre-, not post-install: the gateway writes to these tables when it starts.
     helm.sh/hook: pre-install,pre-upgrade
     helm.sh/hook-weight: "-5"
     helm.sh/hook-delete-policy: hook-succeeded
@@ -52,14 +50,8 @@ spec:
               set -e
               echo "[init] Waiting for PostgreSQL..."
               until pg_isready -q; do sleep 2; done
-              echo "[init] PostgreSQL ready. Initializing AGE extension..."
+              echo "[init] PostgreSQL ready. Creating the tables for the list of packs..."
               psql -q -v ON_ERROR_STOP=1 <<'SQL'
-              CREATE EXTENSION IF NOT EXISTS age;
-              LOAD 'age';
-              SET search_path = ag_catalog, "$user", public;
-              SELECT create_graph('openfoundry') WHERE NOT EXISTS (
-                SELECT 1 FROM ag_catalog.ag_graph WHERE name = 'openfoundry'
-              );
               CREATE TABLE IF NOT EXISTS _domain_packs (
                 name TEXT PRIMARY KEY, version TEXT NOT NULL,
                 namespace TEXT NOT NULL, loaded_at TIMESTAMPTZ DEFAULT NOW()

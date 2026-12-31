@@ -7,7 +7,7 @@
  * createLink now holds a share lock on both endpoints for its transaction, and
  * hard delete locks the object row before removing links.
  *
- * Requires PostgreSQL with Apache AGE. Set PG_TEST_URL or these tests are
+ * Requires PostgreSQL. Set PG_TEST_URL or these tests are
  * skipped.
  */
 

@@ -11,7 +11,7 @@
  * Every shipped action runs that way, against the real audit and consent stores;
  * a new action without a case here fails the run.
  *
- * Requires PostgreSQL with Apache AGE; set PG_TEST_URL or they are skipped.
+ * Requires PostgreSQL; set PG_TEST_URL or they are skipped.
  */
 
 import { resolve } from 'node:path';

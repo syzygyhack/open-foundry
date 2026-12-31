@@ -1,15 +1,7 @@
 /**
- * DDL generation for Apache AGE graph setup.
- *
- * Uses a shared graph with tenant labeling:
- * - Single graph named 'openfoundry' (created once)
- * - Node labels per ObjectType
- * - Edge labels per LinkType
- *
- * AGE requires the extension to be loaded and a graph to be created
- * before labels can be used. Labels are created implicitly when
- * first used in Cypher queries, but we generate explicit CREATE
- * statements for clarity and schema documentation.
+ * The statements with which releases up to v0.4.5 made a copy of all objects and links as
+ * an Apache AGE graph. Nothing read it. They are not run any more: their text is part of the
+ * checksum by which such a database is recognised.
  */
 
 import type { ObjectTypeDefinition, LinkTypeDefinition } from '@openfoundry/spi';
@@ -19,7 +11,7 @@ const GRAPH_NAME = 'openfoundry';
 /**
  * Generate DDL for AGE extension and graph setup.
  */
-export function generateGraphSetupDDL(): string[] {
+function generateGraphSetupDDL(): string[] {
   return [
     `CREATE EXTENSION IF NOT EXISTS age;`,
     `LOAD 'age';`,
@@ -31,14 +23,14 @@ export function generateGraphSetupDDL(): string[] {
 /**
  * Generate DDL to create a node label for an ObjectType.
  */
-export function generateNodeLabelDDL(objectType: ObjectTypeDefinition): string {
+function generateNodeLabelDDL(objectType: ObjectTypeDefinition): string {
   return `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM ag_catalog.ag_label WHERE name = '${objectType.name}' AND graph = (SELECT graphid FROM ag_catalog.ag_graph WHERE name = '${GRAPH_NAME}')) THEN PERFORM create_vlabel('${GRAPH_NAME}', '${objectType.name}'); END IF; END $$;`;
 }
 
 /**
  * Generate DDL to create an edge label for a LinkType.
  */
-export function generateEdgeLabelDDL(linkType: LinkTypeDefinition): string {
+function generateEdgeLabelDDL(linkType: LinkTypeDefinition): string {
   return `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM ag_catalog.ag_label WHERE name = '${linkType.name}' AND graph = (SELECT graphid FROM ag_catalog.ag_graph WHERE name = '${GRAPH_NAME}')) THEN PERFORM create_elabel('${GRAPH_NAME}', '${linkType.name}'); END IF; END $$;`;
 }
 

@@ -6,7 +6,7 @@
  * A cursor built from the returned timestamp would re-read or skip links in
  * either case; the cursor carries the column's exact value instead.
  *
- * Requires PostgreSQL with Apache AGE. Set PG_TEST_URL or these tests are
+ * Requires PostgreSQL. Set PG_TEST_URL or these tests are
  * skipped.
  */
 

@@ -10,7 +10,7 @@
  * names against the catalog: names that work keep working, and the rest are
  * VALIDATION_ERROR naming them.
  *
- * Requires PostgreSQL with Apache AGE. Set PG_TEST_URL or these tests are
+ * Requires PostgreSQL. Set PG_TEST_URL or these tests are
  * skipped.
  */
 

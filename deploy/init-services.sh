@@ -44,22 +44,7 @@ wait_for_postgres() {
   log "PostgreSQL is ready."
 }
 
-# ─── 2. Initialize Apache AGE extension ────────────────────────────
-
-init_age() {
-  log "Initializing Apache AGE extension..."
-  dc_psql <<'SQL'
-CREATE EXTENSION IF NOT EXISTS age;
-LOAD 'age';
-SET search_path = ag_catalog, "$user", public;
-SELECT create_graph('openfoundry') WHERE NOT EXISTS (
-  SELECT 1 FROM ag_catalog.ag_graph WHERE name = 'openfoundry'
-);
-SQL
-  log "AGE extension initialized."
-}
-
-# ─── 3. Wait for OpenFGA ──────────────────────────────────────────
+# ─── 2. Wait for OpenFGA ──────────────────────────────────────────
 
 wait_for_openfga() {
   log "Waiting for OpenFGA on ${OPENFGA_HOST}:${OPENFGA_PORT}..."
@@ -76,7 +61,7 @@ wait_for_openfga() {
   log "OpenFGA is ready."
 }
 
-# ─── 4. Load OpenFGA authorization model ──────────────────────────
+# ─── 3. Load OpenFGA authorization model ──────────────────────────
 
 load_openfga_model() {
   log "Creating OpenFGA store and loading authorization model..."
@@ -147,7 +132,7 @@ load_openfga_model() {
   fi
 }
 
-# ─── 5. Create domain pack registry tables ────────────────────────
+# ─── 4. Create domain pack registry tables ────────────────────────
 
 load_domain_schema() {
   log "Creating domain pack registry tables..."
@@ -204,7 +189,6 @@ main() {
   log ""
 
   wait_for_postgres
-  init_age
   wait_for_openfga
   load_openfga_model
   load_domain_schema

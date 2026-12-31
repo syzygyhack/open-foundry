@@ -41,7 +41,7 @@ import { assertObjectType, assertLinkType, assertFilterFields } from '@openfound
 
 // ─── Module imports ───
 import { createLogger } from '@openfoundry/observability';
-import { generateDDL } from './schema/index.js';
+import { generateAllGraphDDL, generateDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
 import { planColumns, reconcileColumns } from './schema/ddl-reconcile.js';
 import {
@@ -283,10 +283,11 @@ export class PostgresStorageProvider implements StorageProvider {
 
     // Compute DDL checksum from ontology-specific DDL only.
     // Platform DDL (consent) is excluded because it's applied idempotently
-    // and wasn't part of earlier schema versions' checksums.
+    // and wasn't part of earlier schema versions' checksums. The graph is not
+    // made any more, but was part of them.
     const checksumParts = [
       ...ddl.audit, ...ddl.lineage,
-      ...ddl.objectTables, ...ddl.linkTables, ...ddl.graph,
+      ...ddl.objectTables, ...ddl.linkTables, ...generateAllGraphDDL(schema.objectTypes, schema.linkTypes),
     ];
     const ddlText = checksumParts.join('\n');
     const checksum = createHash('sha256').update(ddlText).digest('hex').slice(0, 16);
@@ -400,20 +401,6 @@ export class PostgresStorageProvider implements StorageProvider {
       }
       throw err;
     } finally {
-      // The graph setup DDL runs `SET search_path = ag_catalog, ...`, and a
-      // session-level SET survives COMMIT. Its text is part of the migration
-      // checksum, so it cannot become SET LOCAL without failing the checksum of
-      // every database it already ran on; reset the session instead, before the
-      // connection goes back to the pool. Pool connections belong to the
-      // provider and run on the default path, so RESET restores what was there.
-      // If even that fails, discard the connection.
-      if (!broken) {
-        try {
-          await client.query('RESET search_path');
-        } catch {
-          broken = true;
-        }
-      }
       client.release(broken);
     }
 
@@ -854,28 +841,15 @@ export class PostgresStorageProvider implements StorageProvider {
       // Basic connectivity
       await this._pool.query('SELECT 1');
 
-      // Check AGE extension (required for graph/link traversal)
-      const extResult = await this._pool.query(
-        `SELECT extname FROM pg_extension WHERE extname = 'age'`,
-      );
-      const ageLoaded = extResult.rows.length > 0;
-
-      // AGE is required when link types are registered (graph features active)
-      const hasGraphFeatures = this._currentSchemaVersion > 0 &&
-        [...this._schemas.values()].some(s => s.linkTypes.length > 0);
-      const healthy = !hasGraphFeatures || ageLoaded;
-
       const latencyMs = Date.now() - start;
       return {
-        healthy,
+        healthy: true,
         provider: 'postgres',
         latencyMs,
         details: {
-          ageExtension: ageLoaded,
           poolTotal: this._pool.totalCount,
           poolIdle: this._pool.idleCount,
           poolWaiting: this._pool.waitingCount,
-          ...(hasGraphFeatures && !ageLoaded ? { degraded: 'AGE extension required for link traversal' } : {}),
         },
       };
     } catch (err) {

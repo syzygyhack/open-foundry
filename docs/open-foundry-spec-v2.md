@@ -46,7 +46,7 @@ This is an engineering specification. It defines the components, interfaces, dat
 │    (schema registry, object store, relationship index)   │
 ├─────────────────────────────────────────────────────────┤
 │               Storage Provider Interface                 │
-│          (TypeDB | Neo4j | PostgreSQL+AGE | …)           │
+│            (TypeDB | Neo4j | PostgreSQL | …)             │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -821,7 +821,7 @@ interface Transaction {
 
 The reads see the transaction's own uncommitted writes and use its connection. While a caller holds a transaction it MUST read through it rather than through the `StorageProvider`: with a connection pool, a second connection per caller deadlocks the pool as soon as there are as many callers as connections.
 
-On PostgreSQL, an object's row and its version history are written in one transaction. Object create, update and hard delete, and link create, run their AGE graph-mirror operation in the same transaction under a savepoint, so a mirror failure does not fail the write. A link delete does too inside a caller's transaction; standalone, it updates the link row and then runs the mirror operation separately, best effort. An object soft delete issues no mirror operation. A hard delete runs at `READ COMMITTED`: standalone it opens its own transaction; inside a caller's transaction it requires that isolation level and fails with `VALIDATION_ERROR` otherwise.
+On PostgreSQL, an object's row and its version history are written in one transaction. A hard delete runs at `READ COMMITTED`: standalone it opens its own transaction; inside a caller's transaction it requires that isolation level and fails with `VALIDATION_ERROR` otherwise.
 
 ### 3.5 Optimistic Concurrency
 
@@ -856,7 +856,7 @@ The project maintains reference implementations for the following backends. Thir
 |----------|--------|-------|
 | TypeDB | Planned | Best ontological fit. Native polymorphism, rule inference, strong typing. Not in this repository yet. |
 | Neo4j | Planned | Mature graph DB. Needs schema enforcement wrapper. Community edition for OSS. Not in this repository yet. |
-| PostgreSQL + Apache AGE | Reference (shipped) | Lowest barrier to entry. SPI traversal runs over the relational link tables; AGE holds a best-effort graph mirror of objects and links. Best for teams already on PostgreSQL. |
+| PostgreSQL | Reference (shipped) | Lowest barrier to entry. SPI traversal runs over the relational link tables. Best for teams already on PostgreSQL. |
 | In-Memory | Testing (shipped) | For unit/integration tests. Not for production. |
 
 Each provider MUST pass the SPI conformance test suite (see Section 11).
@@ -3212,7 +3212,7 @@ Open Foundry ships as a set of OCI-compliant container images.
 
 > **Partly built.** To run a single replica without a broker, lower the replica count and turn off autoscaling in the chart values.
 
-A Helm chart provides production-grade deployment. It needs an external PostgreSQL 17 server with Apache AGE (the chart does not run a database server), an OIDC issuer, an OpenFGA store, a Kafka-compatible broker (the gateway starts without one, but then delivers subscriptions only within each replica, so run a single replica), and a source-system (PAS) database URL, which the chart requires. `deploy/README.md` ("Installing a released version", "Database prerequisites") explains each value used here; `values.yaml` documents every value.
+A Helm chart provides production-grade deployment. It needs an external PostgreSQL 17 server (the chart does not run a database server), an OIDC issuer, an OpenFGA store, a Kafka-compatible broker (the gateway starts without one, but then delivers subscriptions only within each replica, so run a single replica), and a source-system (PAS) database URL, which the chart requires. `deploy/README.md` ("Installing a released version", "Database prerequisites") explains each value used here; `values.yaml` documents every value.
 
 ```bash
 # PG_PASSWORD must be URI-safe (letters, digits, - . _ ~): the gateway reads
@@ -3241,7 +3241,7 @@ Domain packs are chosen by name, from the packs built into the gateway image and
 
 ### 12.3 Minimal Development Deployment
 
-For local development, a single Docker Compose file (`deploy/docker-compose.yaml`) starts the entire stack, with PostgreSQL 17 + Apache AGE as the storage provider. `deploy/README.md` has the full quick start:
+For local development, a single Docker Compose file (`deploy/docker-compose.yaml`) starts the entire stack, with PostgreSQL 17 as the storage provider. `deploy/README.md` has the full quick start:
 
 ```bash
 cd deploy
@@ -3356,7 +3356,7 @@ Degraded mode requirements:
 - **Federation transport** — gRPC with Protobuf payloads. Performance and strong typing outweigh the convenience of GraphQL Federation. The federation gateway exposes a gRPC service definition; the API layer translates federated GraphQL queries to gRPC calls internally.
 - **Schema storage** — Git-backed (GitOps) as primary, with database-backed registry as runtime cache. ODL files live in Git repositories and are applied via CI/CD pipelines. The schema registry stores compiled snapshots for runtime access.
 - **FHIR API implementation** — Custom TypeScript facade (sidecar). Avoids Java dependency (HAPI) while allowing rapid iteration. The facade translates between FHIR R4 and the GraphQL API, using Domain Pack FHIR mappings.
-- **v1 storage provider** — PostgreSQL + Apache AGE as sole reference provider. Lowest barrier to entry, best operational familiarity for NHS infrastructure teams. TypeDB and Neo4j providers are deferred to post-v1. The SPI conformance suite ships with v1 to enable third-party providers.
+- **v1 storage provider** — PostgreSQL as sole reference provider. Lowest barrier to entry, best operational familiarity for NHS infrastructure teams. TypeDB and Neo4j providers are deferred to post-v1. The SPI conformance suite ships with v1 to enable third-party providers.
 
 ---
 
@@ -3458,7 +3458,7 @@ openfoundry/
 │   │   └── package.json
 │   ├── storage-typedb/          # TypeDB storage provider
 │   ├── storage-neo4j/           # Neo4j storage provider
-│   ├── storage-postgres/        # PostgreSQL+AGE storage provider
+│   ├── storage-postgres/        # PostgreSQL storage provider
 │   ├── storage-memory/          # In-memory provider (testing)
 │   ├── sync/                    # Sync Engine
 │   │   ├── src/

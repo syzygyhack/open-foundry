@@ -317,6 +317,9 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **Any PostgreSQL 17 will do, with an ordinary role.** The extension Apache AGE is not needed any more, and neither is a
+  superuser. A database that began with v0.4 keeps the graph as it is; see "Database prerequisites" in `deploy/README.md`
+  before you remove anything.
 - **Roles and tenant can come from other claims of the login:** `OIDC_ROLES_CLAIM` and `OIDC_TENANT_CLAIM`, also nested, such as
   `realm_access.roles` of Keycloak.
 - **Limits and the database pool can be set:** `RATE_LIMIT_USER`, `RATE_LIMIT_ADDRESS`, `RATE_LIMIT_TENANT` and
@@ -340,9 +343,6 @@ are called out under **Breaking changes**.
 - **Backup and restore for the Compose stack**: `deploy/backup.sh`,
   `deploy/restore.sh` and a guide in `deploy/README.md`, covering data,
   permissions and logins together. A restore keeps the previous database.
-- **`deploy/repair-graph-after-restore.sql`**, for those who restore a dump with
-  their own commands. Without it every write to the graph copy fails, with only a
-  warning in the log. Objects, permissions, consent and audit are not affected.
 
 ### Security
 
@@ -431,6 +431,9 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **Writes no longer slow down as the database grows.** Every write also went to a copy of all objects as a graph, which
+  nothing read, and which was searched from end to end each time. With 100,000
+  objects of a type an update took 22 ms on our test machine, and takes 4 now.
 - **Changed settings of the chart reach the gateways.** `helm upgrade` changed the ConfigMap, and gateways that were
   running kept the old values until something else restarted them.
 - **With Redis, requests that are refused to one user no longer count for the tenant.** One client that went on

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import {
-  HERE, OPENFGA, USERS, call, contents, deployScript, down, gatewayReady, graphCopy, observe, permissions, rowCounts, sql, startGateway, until, up, useImages,
+  HERE, OPENFGA, USERS, call, contents, deployScript, down, gatewayReady, observe, permissions, rowCounts, sql, startGateway, until, up, useImages,
 } from './stack.mjs';
 
 const FIXTURE = `${HERE}/v0.4.5`;
@@ -29,11 +29,11 @@ if (released) {
 
 /**
  * Tables a start must not change: all but OpenFGA's own, which are compared through
- * its API, the graph copy, and the two that every start writes to: the schema
- * registry and the list of loaded packs.
+ * its API, and the two that every start writes to: the schema registry and the list of
+ * loaded packs. The graph that v0.4.5 kept stays as it was.
  */
 function ours(tables) {
-  const theirs = /^public\.(assertion|authorization_model|changelog|goose_db_version|store|tuple)$|^openfoundry\.(?!_object_sets$)/;
+  const theirs = /^public\.(assertion|authorization_model|changelog|goose_db_version|store|tuple)$|^openfoundry\._(schema_registry|domain_packs)$/;
   return Object.fromEntries(Object.entries(tables).filter(([table]) => !theirs.test(table)));
 }
 async function samePermissions() {
@@ -92,14 +92,10 @@ try {
   // It is a working system, not only a readable one.
   const { clinicianA } = USERS;
   const patient = objects.patients.stays;
-  assert.deepEqual(graphCopy('Patient', patient), { nodes: 1, admissions: 1 });
   const { status, body } = await call(clinicianA, 'POST', '/actions/DischargePatient', { patient, destination: 'HOME' });
   assert.equal(body?.data?.success, true, `a discharge works: ${status} ${JSON.stringify(body)}`);
   assert.equal((await call(clinicianA, 'GET', `/patients/${patient}`)).status, 403, 'and ends the ward\'s access');
   assert.equal(sql(`SELECT count(*) FROM audit.audit_records WHERE op_action_type = 'DischargePatient'`), '2', 'and is audited');
-  assert.deepEqual(graphCopy('Patient', patient), { nodes: 1, admissions: 0 }, 'and reaches the graph copy');
-  const record = body.data.affectedObjects.find((o) => o.typeName === 'DischargeRecord').id;
-  assert.deepEqual(graphCopy('DischargeRecord', record), { nodes: 1, admissions: 0 });
 
   // Its own backup restores to the same state, and the services come back.
   const before = contents();
