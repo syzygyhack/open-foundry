@@ -82,11 +82,18 @@ spec:
             {{- end }}
             - configMapRef:
                 name: {{ include "openfoundry.fullname" . }}-config
+          # When a pack has changed, the gateway changes its tables before it answers. With
+          # millions of objects that takes minutes; a restart would begin again.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 360
           livenessProbe:
             httpGet:
               path: /healthz
               port: http
-            initialDelaySeconds: 15
             periodSeconds: 10
           readinessProbe:
             httpGet:

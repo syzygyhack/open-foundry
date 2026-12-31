@@ -473,6 +473,29 @@ checked, and has no effect so far:
 | `emergencyAccess: can_...` under `dataSubjects` | The permission to see somebody who refused, in an emergency |
 | `@objectType(auditReads: true)` | Whether reads are audited, if it should not depend on whether the type is about somebody |
 
+## Changing a Pack
+
+Raise the `version` in `pack.yaml` and start the gateway with the new pack. It makes the tables what
+the pack says, if no data gets lost by it. `odl diff old/schema new/schema` tells you beforehand.
+
+| Change | What happens |
+|--------|--------------|
+| New type, new field that may be empty, new enum value, new index | Made |
+| Field made optional; `@unique` removed; more links allowed | Made |
+| Type or field removed | It is gone from the API. The data stays in the database, and is there again if you put it back |
+| Field made required; `@unique`; fewer links allowed; enum value removed; `String` to an enum | Made if all objects fit. Deleted ones need not |
+| New required field | Needs a `@default`, which the objects that are there get |
+| `Int` to `Float`; an enum, or a field that refers to an object, to `String` | Made |
+| Any other change of a type, or of the ends of a link | Only if there is no value, or no link. Otherwise add a new field or link type |
+
+If something does not fit, the gateway does not start and nothing is changed: correct the objects
+with the old pack, and start again. Removing personal data from the API does not erase it.
+
+**Versions matter.** A gateway whose pack has a lower version than the last one, or the types of an earlier
+one without a higher version, counts as one that is out of date: it changes no table, and starts only if it can
+work with those of the newer pack and with what is in them, such as the values of an enum. That is what happens to an old gateway that restarts during an update, or when you go
+back. To really return to earlier types, give them a new version.
+
 ## Configuration
 
 ### Environment Variables

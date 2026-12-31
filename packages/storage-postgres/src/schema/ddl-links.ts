@@ -8,6 +8,7 @@
  */
 
 import type { LinkTypeDefinition, PropertyDefinition } from '@openfoundry/spi';
+import { pgLiteral } from './ddl-objects.js';
 import { pgType, pgIdent, snakeCase } from './type-mapping.js';
 
 /**
@@ -78,5 +79,6 @@ function propertyColumn(prop: PropertyDefinition): string {
   const colName = pgIdent(snakeCase(prop.name));
   const colType = pgType(prop.type);
   const notNull = prop.required ? ' NOT NULL' : '';
-  return `${colName} ${colType}${notNull}`;
+  const defaultVal = prop.defaultValue !== undefined ? ` DEFAULT ${pgLiteral(prop.defaultValue)}` : '';
+  return `${colName} ${colType}${notNull}${defaultVal}`;
 }

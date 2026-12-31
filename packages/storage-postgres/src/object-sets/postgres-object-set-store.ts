@@ -52,7 +52,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
   private async ensureSchema(): Promise<void> {
     if (this.initialized) return;
     await this.pool.query(`
-      CREATE TABLE IF NOT EXISTS "_object_sets" (
+      CREATE TABLE IF NOT EXISTS "public"."_object_sets" (
         "id" TEXT PRIMARY KEY,
         "tenant_id" TEXT NOT NULL,
         "name" TEXT NOT NULL,
@@ -70,7 +70,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
     `);
     await this.pool.query(
       `CREATE INDEX IF NOT EXISTS "_object_sets_tenant_name_idx"
-         ON "_object_sets" ("tenant_id", "name")`,
+         ON "public"."_object_sets" ("tenant_id", "name")`,
     );
     this.initialized = true;
   }
@@ -91,7 +91,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
 
     const id = randomUUID();
     const result = await this.pool.query(
-      `INSERT INTO "_object_sets"
+      `INSERT INTO "public"."_object_sets"
         ("id", "tenant_id", "name", "description", "object_type",
          "filter", "order_by", "limit", "aggregation",
          "created_by", "is_public")
@@ -117,7 +117,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
   async get(ctx: RequestContext, id: string): Promise<ObjectSetDefinition | null> {
     await this.ensureSchema();
     const result = await this.pool.query(
-      `SELECT * FROM "_object_sets"
+      `SELECT * FROM "public"."_object_sets"
        WHERE "id" = $1 AND "tenant_id" = $2 AND ${visibilitySql(ctx, 3)}`,
       [id, ctx.tenantId, ...visibilityParams(ctx)],
     );
@@ -128,7 +128,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
   async getByName(ctx: RequestContext, name: string): Promise<ObjectSetDefinition | null> {
     await this.ensureSchema();
     const result = await this.pool.query(
-      `SELECT * FROM "_object_sets"
+      `SELECT * FROM "public"."_object_sets"
        WHERE "name" = $1 AND "tenant_id" = $2 AND ${visibilitySql(ctx, 3)}
        ORDER BY "created_at" ASC LIMIT 1`,
       [name, ctx.tenantId, ...visibilityParams(ctx)],
@@ -150,7 +150,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
     params.push(...visibilityParams(ctx));
 
     const result = await this.pool.query(
-      `SELECT * FROM "_object_sets"
+      `SELECT * FROM "public"."_object_sets"
        WHERE ${conditions.join(' AND ')}
        ORDER BY "created_at" ASC`,
       params,
@@ -193,7 +193,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
 
     params.push(id);
     const result = await this.pool.query(
-      `UPDATE "_object_sets" SET ${sets.join(', ')} WHERE "id" = $${idx} RETURNING *`,
+      `UPDATE "public"."_object_sets" SET ${sets.join(', ')} WHERE "id" = $${idx} RETURNING *`,
       params,
     );
     return rowToDefinition(result.rows[0]);
@@ -202,7 +202,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
   async delete(ctx: RequestContext, id: string): Promise<void> {
     await this.ensureSchema();
     await this.loadForMutation(ctx, id, 'delete');
-    await this.pool.query(`DELETE FROM "_object_sets" WHERE "id" = $1`, [id]);
+    await this.pool.query(`DELETE FROM "public"."_object_sets" WHERE "id" = $1`, [id]);
   }
 
   /**
@@ -215,7 +215,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
     verb: 'update' | 'delete',
   ): Promise<ObjectSetDefinition> {
     const result = await this.pool.query(
-      `SELECT * FROM "_object_sets" WHERE "id" = $1 AND "tenant_id" = $2`,
+      `SELECT * FROM "public"."_object_sets" WHERE "id" = $1 AND "tenant_id" = $2`,
       [id, ctx.tenantId],
     );
     if (result.rows.length === 0) notFoundError(id);

@@ -18,7 +18,6 @@ import { generateLineageDDL } from './ddl-lineage.js';
 
 export { generateObjectTableDDL } from './ddl-objects.js';
 export { generateLinkTableDDL } from './ddl-links.js';
-export { generateAllGraphDDL } from './ddl-graph.js';
 export { generateAuditDDL } from './ddl-audit.js';
 export { generateConsentDDL } from './ddl-consent.js';
 export { generateLineageDDL } from './ddl-lineage.js';

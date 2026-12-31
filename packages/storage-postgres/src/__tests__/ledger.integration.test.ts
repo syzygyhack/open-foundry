@@ -102,87 +102,14 @@ describeWithPg('the migration ledger of a data schema (PostgreSQL integration)',
     expect(tx.isOpen).toBe(false);
   });
 
-  /**
-   * Run fn with a legacy ledger, holding `rows`, where the old unqualified
-   * name resolved: the "$user" schema. That is the compose/Helm case (there
-   * "$user" names the AGE graph's schema). Only what this helper created is
-   * dropped; an existing ledger there belongs to someone else, so the test
-   * refuses to run rather than write into it.
-   */
-  async function withLegacyLedger(
-    p: PostgresStorageProvider,
-    rows: Array<{ version: number; checksum: string }>,
-    fn: () => Promise<void>,
-  ): Promise<void> {
-    const { rows: who } = await p.pool.query<{ u: string }>('SELECT current_user AS u');
-    const userSchema = who[0]!.u;
-    let createdSchema = false;
-    let createdLedger = false;
-    try {
-      try {
-        await p.pool.query(`CREATE SCHEMA "${userSchema}"`);
-        createdSchema = true;
-      } catch (err) {
-        if ((err as { code?: string }).code !== '42P06') throw err; // duplicate_schema
-      }
-      // No IF NOT EXISTS: if another session owns a ledger here, fail.
-      await p.pool.query(`CREATE TABLE "${userSchema}"."_schema_migrations" (
-        version INT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), checksum TEXT)`);
-      createdLedger = true;
-      for (const r of rows) {
-        await p.pool.query(
-          `INSERT INTO "${userSchema}"."_schema_migrations" (version, checksum) VALUES ($1, $2)`,
-          [r.version, r.checksum],
-        );
-      }
-      await fn();
-    } finally {
-      if (createdLedger) await p.pool.query(`DROP TABLE IF EXISTS "${userSchema}"."_schema_migrations"`);
-      // RESTRICT: anything another session put in the schema meanwhile stays,
-      // and so does the schema.
-      if (createdSchema) await p.pool.query(`DROP SCHEMA IF EXISTS "${userSchema}" RESTRICT`).catch(() => undefined);
-    }
-  }
-
-  it('adopts the history of the ledger the unqualified name resolved to', async () => {
+  it('keeps v0.4.5 from starting on a database that this release has used', async () => {
     const { provider: p, schema } = await provider();
-    await withLegacyLedger(p, [{ version: 1, checksum: 'legacy-checksum' }], async () => {
-      // A data schema the old code migrated. Its table is named for none of
-      // the current types (a later version may rename them all); the
-      // provider's system columns are the evidence.
-      await p.pool.query(
-        `CREATE TABLE "${schema}"."sp_leg_renamed_ward" ("_tenant_id" TEXT, "_id" TEXT, "_version" INTEGER)`,
-      );
-      // The old code would have read version 1 from that ledger and rejected
-      // a different DDL for it; so must the new one.
-      await expect(p.applySchema(ctx, schemaWith('SpLeg'))).rejects.toThrow(/checksum differs/);
-      const ledger = await p.pool.query(`SELECT version, checksum FROM "${schema}"."_schema_migrations"`);
-      expect(ledger.rows).toEqual([{ version: 1, checksum: 'legacy-checksum' }]);
-    });
-  });
-
-  it('a fresh data schema does not inherit an old ledger it never used', async () => {
-    const { provider: p, schema } = await provider();
-    await withLegacyLedger(p, [{ version: 1, checksum: 'other-schema' }], async () => {
-      // Another component's table is no evidence of a migration here.
-      await p.pool.query(`CREATE TABLE "${schema}"."sp_unrelated" (tenant_id TEXT, id TEXT)`);
-      // That ledger describes some other data schema, not this one.
-      await expect(p.applySchema(ctx, schemaWith('SpFresh'))).resolves.toMatchObject({ success: true });
-      const ledger = await p.pool.query(`SELECT checksum FROM "${schema}"."_schema_migrations"`);
-      expect(ledger.rows).toHaveLength(1);
-      expect(ledger.rows[0].checksum).not.toBe('other-schema');
-    });
-  });
-
-  it('re-applying a version against a changed DDL is still rejected', async () => {
-    const { provider: p, schema } = await provider();
+    // What v0.4.5 had written: a checksum of its statements.
+    await p.pool.query(`CREATE TABLE "${schema}"."_schema_migrations" (version INT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), checksum TEXT)`);
+    await p.pool.query(`INSERT INTO "${schema}"."_schema_migrations" (version, checksum) VALUES (1, '099ddb53a7c877c3')`);
     await p.applySchema(ctx, schemaWith('SpC'));
-    // A second provider on the same data schema sees the ledger the first wrote.
-    const again = new PostgresStorageProvider(configFor(schema));
-    try {
-      await expect(again.applySchema(ctx, schemaWith('SpD'))).rejects.toThrow(/checksum differs/);
-    } finally {
-      await again.close();
-    }
+    const { rows } = await p.pool.query(`SELECT version, checksum FROM "${schema}"."_schema_migrations"`);
+    // It compares this with sixteen hexadecimal digits, and stops.
+    expect(rows).toEqual([{ version: 1, checksum: 'v0.5' }]);
   });
 });

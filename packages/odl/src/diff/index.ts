@@ -91,19 +91,6 @@ export function classify(schemaDiff: SchemaDiff): MigrationClass {
   return 'SAFE';
 }
 
-/**
- * Generate a reverse diff that undoes the given diff (Section 2.5.1).
- *
- * Additions become removals and vice versa. Modifications are inverted.
- */
-export function reverseDiff(schemaDiff: SchemaDiff): SchemaDiff {
-  return {
-    additions: schemaDiff.removals.map(reverseChange),
-    modifications: schemaDiff.modifications.map(reverseModification),
-    removals: schemaDiff.additions.map(reverseChange),
-  };
-}
-
 // ─── Diff helpers ───
 
 type TypeKind = 'objectType' | 'linkType' | 'actionType' | 'enum';
@@ -386,59 +373,6 @@ function isBreakingAddition(change: SchemaChange): boolean {
     }
     default:
       return false;
-  }
-}
-
-// ─── Reverse diff helpers ───
-
-/**
- * Reverse an addition/removal change: additions become removals and vice versa.
- */
-function reverseChange(change: SchemaChange): SchemaChange {
-  switch (change.kind) {
-    case 'type_addition':
-      return { ...change, kind: 'type_removal' };
-    case 'type_removal':
-      return { ...change, kind: 'type_addition' };
-    case 'field_addition':
-      return { ...change, kind: 'field_removal' };
-    case 'field_removal':
-      return { ...change, kind: 'field_addition' };
-    case 'enum_value_addition':
-      return { ...change, kind: 'enum_value_removal' };
-    case 'enum_value_removal':
-      return { ...change, kind: 'enum_value_addition' };
-    default:
-      // Modifications stay in their bucket but get inverted in reverseModification
-      return change;
-  }
-}
-
-/**
- * Reverse a modification change by swapping old/new values.
- */
-function reverseModification(change: SchemaChange): SchemaChange {
-  switch (change.kind) {
-    case 'field_modification':
-      return {
-        ...change,
-        oldType: change.newType,
-        newType: change.oldType,
-        oldDirectives: change.newDirectives,
-        newDirectives: change.oldDirectives,
-      };
-    case 'link_modification':
-      return {
-        ...change,
-        oldFrom: change.newFrom,
-        newFrom: change.oldFrom,
-        oldTo: change.newTo,
-        newTo: change.oldTo,
-        oldCardinality: change.newCardinality,
-        newCardinality: change.oldCardinality,
-      };
-    default:
-      return change;
   }
 }
 

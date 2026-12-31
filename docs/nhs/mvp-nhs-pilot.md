@@ -109,7 +109,7 @@ openfoundry/
 │   │   │   ├── codegen/          # GraphQL API schema generator, SDK generator, OpenFGA model generator
 │   │   │   ├── diff/             # Schema diff, migration classifier, reverse diff
 │   │   │   └── registry/         # Schema version storage (Git + DB cache)
-│   │   ├── cli/                  # `odl` CLI (validate, diff, apply, rollback, generate)
+│   │   ├── cli/                  # `odl` CLI (validate, migrate, diff, generate)
 │   │   └── package.json
 │   ├── engine/                   # Ontology Engine
 │   │   ├── src/
@@ -768,7 +768,7 @@ This is the sequence for onboarding an NHS trust as a pilot.
 1. Deploy Open Foundry stack into trust's infrastructure (Kubernetes or Docker Compose for evaluation).
 2. Configure OIDC integration with NHS CIS2 (or Keycloak for sandbox).
 3. Deploy JDBC connector pointing at the trust's PAS database in **overlay mode**.
-4. Run `odl validate` + `odl apply` to load the NHS Acute Domain Pack schema.
+4. Run `odl validate` on the NHS Acute Domain Pack. The gateway loads it when it starts.
 5. Load OpenFGA model with ward-to-user assignments based on existing staff rosters.
 6. **Demo:** Query patients and ward occupancy via GraphQL. Data is live, read-through from PAS. No data migration has occurred.
 
@@ -1005,7 +1005,7 @@ The MVP is designed so that every deferred feature slots in without architectura
 | Temporal side-effects | Replace inline webhook executor with Temporal client. Interface is identical. |
 | Full-text search | Add search index to PostgreSQL provider (pg_trgm or external). `@searchable` directive already parsed. |
 | Bulk action async jobs | Add job queue (Redis/PostgreSQL). API signature is unchanged. |
-| Additional ObjectTypes | Add ODL files to Domain Pack. Run `odl diff` + `odl apply`. |
+| Additional ObjectTypes | Add ODL files to Domain Pack. Run `odl diff`, and start the gateway with it. |
 
 ---
 

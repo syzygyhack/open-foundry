@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { parseOdl } from '../parser/index.js';
 import { validateSchema } from '../validator/index.js';
 import { generateGraphQLSchema } from '../codegen/index.js';
-import { diff, classify, reverseDiff } from '../diff/index.js';
+import { diff, classify } from '../diff/index.js';
 
 /**
  * Integration tests for the `odl` CLI.
@@ -349,32 +349,6 @@ type Thing @objectType {
     expect(schemaDiff.modifications).toHaveLength(0);
     expect(schemaDiff.removals).toHaveLength(0);
   });
-
-  it('generates reverse diff for rollback', () => {
-    const v1 = `
-type Thing @objectType {
-  id: ID! @primary
-  name: String!
-}
-`;
-    const v2 = `
-type Thing @objectType {
-  id: ID! @primary
-  name: String!
-  label: String
-}
-`;
-    const oldSchema = parseOdl(v1);
-    const newSchema = parseOdl(v2);
-    const schemaDiff = diff(oldSchema, newSchema);
-    const reversed = reverseDiff(schemaDiff);
-
-    // Forward: addition of label. Reverse: removal of label.
-    expect(reversed.removals.length).toBeGreaterThan(0);
-    expect(reversed.removals.some(c =>
-      c.kind === 'field_removal' && c.field.name === 'label',
-    )).toBe(true);
-  });
 });
 
 // ─── Tests: CLI entry point import ───
@@ -385,13 +359,12 @@ describe('odl CLI module', () => {
     const { parseOdl: p } = await import('../parser/index.js');
     const { validateSchema: v } = await import('../validator/index.js');
     const { generateGraphQLSchema: g } = await import('../codegen/index.js');
-    const { diff: d, classify: c, reverseDiff: r } = await import('../diff/index.js');
+    const { diff: d, classify: c } = await import('../diff/index.js');
 
     expect(typeof p).toBe('function');
     expect(typeof v).toBe('function');
     expect(typeof g).toBe('function');
     expect(typeof d).toBe('function');
     expect(typeof c).toBe('function');
-    expect(typeof r).toBe('function');
   });
 });

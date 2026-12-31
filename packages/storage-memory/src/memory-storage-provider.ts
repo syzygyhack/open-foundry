@@ -40,6 +40,8 @@ import {
   assertObjectType,
   assertLinkType,
   assertFilterFields,
+  assertFields,
+  aggregateFields,
   systemFilterKey,
   SchemaGuardError,
   encodeLinkCursor,
@@ -707,6 +709,7 @@ export class MemoryStorageProvider implements StorageProvider {
   async queryObjects(ctx: RequestContext, type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage> {
     this._guardObject(type);
     this._guardFilter('object', type, filter);
+    this._guardFields('object', type, (options?.orderBy ?? []).map((o) => o.field));
     let items = Array.from(this._objects.values()).filter((obj) => {
       if (obj._tenantId !== ctx.tenantId) return false;
       if (obj._type !== type) return false;
@@ -747,6 +750,7 @@ export class MemoryStorageProvider implements StorageProvider {
   async aggregateObjects(ctx: RequestContext, type: string, query: AggregateQuery): Promise<AggregateResult> {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
+    this._guardFields('object', type, aggregateFields(query));
     if (!query.fields || query.fields.length === 0) {
       throw new Error('Aggregate query must specify at least one field');
     }
@@ -1228,6 +1232,11 @@ export class MemoryStorageProvider implements StorageProvider {
   /** @internal Throws INVALID_FILTER for a filter naming an undeclared field. */
   _guardFilter(kind: 'object' | 'link', type: string, filter: FilterExpression | undefined): void {
     assertFilterFields(this._guardSchema(), kind, type, filter);
+  }
+
+  /** @internal Throws VALIDATION_ERROR for a sort or an aggregate by an undeclared field. */
+  _guardFields(kind: 'object' | 'link', type: string, fields: readonly string[]): void {
+    assertFields(this._guardSchema(), kind, type, fields);
   }
 
   /** Each step's link type, and its filter against the step's target type. */

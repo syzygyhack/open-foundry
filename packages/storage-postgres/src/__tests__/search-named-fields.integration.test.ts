@@ -105,12 +105,12 @@ describeWithPg('search on named fields (PostgreSQL integration)', () => {
     expect(await names(['_label'])).toEqual(['North']);
   });
 
-  it('names that searched before still do: aliases, system fields, enums, long, legacy and fixed-width columns', async () => {
-    for (const f of ['label', 'familyName', 'family_name', 'status', LONG, 'legacy_note', 'legacyNote', 'code']) {
+  it('finds a field by the names that it had before, and system fields and enums', async () => {
+    for (const f of ['label', 'familyName', 'family_name', 'status', LONG]) {
       expect(await names([f]), f).toEqual(['North']);
     }
-    expect(await names(['flag'], 'q')).toEqual(['North']);
-    expect(await names(['nested_flag'], 'q')).toEqual(['North']);
+    // Columns that nothing declares, as those of removed fields are.
+    for (const f of ['legacy_note', 'legacyNote', 'code', 'flag', 'nested_flag']) await expect(names([f]), f).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     expect(await names(['_type'], 'sfward')).toHaveLength(2);
     expect(await names(['_tenantId'], 'search-fields')).toHaveLength(2);
     const north = (await provider.searchObjects(ctx, 'SfWard', { query: 'north', fields: ['name'] })).hits[0]!.object;

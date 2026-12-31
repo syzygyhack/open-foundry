@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * ODL CLI — validate, diff, apply, generate, rollback commands.
+ * ODL CLI — validate, migrate, diff and generate commands.
  *
  * Entry point for the `odl` command-line tool.
  */
@@ -10,9 +10,10 @@ import { Command } from 'commander';
 import { readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
-  InMemorySchemaRegistry, classify, diff, generateGraphQLSchema, parseOdl, reverseDiff, validateSchema,
+  classify, diff, generateGraphQLSchema, parseOdl,
 } from '@openfoundry/odl';
-import type { MigrationPlan, SchemaChange } from '@openfoundry/odl';
+import type { SchemaChange } from '@openfoundry/odl';
+import { atStart } from './at-start.js';
 import { PackError, compilePacks, findPacks, migratePack } from './index.js';
 
 // ─── Helpers ───
@@ -99,7 +100,7 @@ program
 program
   .command('diff <old-path> <new-path>')
   .description(
-    'Show diff between two schema versions with SAFE/COMPATIBLE/BREAKING classification.',
+    'Show what differs between two versions of a schema, whether clients of the API have to change, and what the gateway does with the data when it starts.',
   )
   .action((oldPath: string, newPath: string) => {
     try {
@@ -112,11 +113,15 @@ program
       const classification = classify(schemaDiff);
 
       process.stdout.write(`Classification: ${classification}\n\n`);
+      const print = (sign: string, change: SchemaChange): void => {
+        const start = atStart(change, newSchema);
+        process.stdout.write(`  ${sign} ${formatChange(change)}\n${start ? `      at the start: ${start}\n` : ''}`);
+      };
 
       if (schemaDiff.additions.length > 0) {
         process.stdout.write(`Additions (${schemaDiff.additions.length}):\n`);
         for (const change of schemaDiff.additions) {
-          process.stdout.write(`  + ${formatChange(change)}\n`);
+          print('+', change);
         }
         process.stdout.write('\n');
       }
@@ -126,7 +131,7 @@ program
           `Modifications (${schemaDiff.modifications.length}):\n`,
         );
         for (const change of schemaDiff.modifications) {
-          process.stdout.write(`  ~ ${formatChange(change)}\n`);
+          print('~', change);
         }
         process.stdout.write('\n');
       }
@@ -134,7 +139,7 @@ program
       if (schemaDiff.removals.length > 0) {
         process.stdout.write(`Removals (${schemaDiff.removals.length}):\n`);
         for (const change of schemaDiff.removals) {
-          process.stdout.write(`  - ${formatChange(change)}\n`);
+          print('-', change);
         }
         process.stdout.write('\n');
       }
@@ -146,56 +151,6 @@ program
       ) {
         process.stdout.write('No changes detected.\n');
       }
-    } catch (err) {
-      process.stderr.write(
-        `ERROR: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
-      process.exitCode = 1;
-    }
-  });
-
-// ─── apply ───
-
-program
-  .command('apply <path>')
-  .description(
-    'Apply schema to registry. Validates first. Rejects BREAKING changes without --force or --migration.',
-  )
-  .option('--force', 'Force apply even if changes are BREAKING')
-  .option('--migration <path>', 'Path to migration plan file (JSON)')
-  .action(async (filePath: string, opts: { force?: boolean; migration?: string }) => {
-    try {
-      const source = readOdlSource(filePath);
-      const schema = parseOdl(source);
-      const result = validateSchema(schema);
-
-      if (!result.valid) {
-        for (const error of result.errors) {
-          process.stderr.write(`ERROR [${error.code}]: ${error.message}\n`);
-        }
-        process.stderr.write('\nValidation failed. Cannot apply.\n');
-        process.exitCode = 1;
-        return;
-      }
-
-      const registry = new InMemorySchemaRegistry();
-
-      let migrationPlan: MigrationPlan | undefined;
-      if (opts.force) {
-        migrationPlan = {
-          description: 'Forced apply via --force flag',
-          approved: true,
-        };
-      } else if (opts.migration) {
-        const planSource = readFileSync(resolve(opts.migration), 'utf-8');
-        migrationPlan = JSON.parse(planSource) as MigrationPlan;
-      }
-
-      const { version } = await registry.applySchema(schema, {
-        migrationPlan,
-      });
-
-      process.stdout.write(`Schema applied as version ${version}\n`);
     } catch (err) {
       process.stderr.write(
         `ERROR: ${err instanceof Error ? err.message : String(err)}\n`,
@@ -225,72 +180,6 @@ generate
         process.stderr.write(`GraphQL schema written to ${opts.output}\n`);
       } else {
         process.stdout.write(graphql);
-      }
-    } catch (err) {
-      process.stderr.write(
-        `ERROR: ${err instanceof Error ? err.message : String(err)}\n`,
-      );
-      process.exitCode = 1;
-    }
-  });
-
-// ─── rollback ───
-
-program
-  .command('rollback')
-  .description('Generate reverse diff migration between schema versions (Section 2.5.1).')
-  .requiredOption('--from-version <N>', 'Source version number', parseInt)
-  .requiredOption('--to-version <M>', 'Target version number', parseInt)
-  .option('--old-path <path>', 'Path to the source version ODL schema')
-  .option('--new-path <path>', 'Path to the target version ODL schema')
-  .action((opts: { fromVersion: number; toVersion: number; oldPath?: string; newPath?: string }) => {
-    try {
-      if (!opts.oldPath || !opts.newPath) {
-        process.stderr.write(
-          'ERROR: --old-path and --new-path are required to compute the reverse diff.\n',
-        );
-        process.exitCode = 1;
-        return;
-      }
-
-      const oldSource = readOdlSource(opts.oldPath);
-      const newSource = readOdlSource(opts.newPath);
-      const oldSchema = parseOdl(oldSource);
-      const newSchema = parseOdl(newSource);
-
-      const schemaDiff = diff(oldSchema, newSchema);
-      const reversed = reverseDiff(schemaDiff);
-      const classification = classify(reversed);
-
-      process.stdout.write(
-        `Rollback from version ${opts.fromVersion} to version ${opts.toVersion}\n`,
-      );
-      process.stdout.write(`Reverse diff classification: ${classification}\n\n`);
-
-      if (reversed.additions.length > 0) {
-        process.stdout.write(`Additions (${reversed.additions.length}):\n`);
-        for (const change of reversed.additions) {
-          process.stdout.write(`  + ${formatChange(change)}\n`);
-        }
-        process.stdout.write('\n');
-      }
-
-      if (reversed.modifications.length > 0) {
-        process.stdout.write(
-          `Modifications (${reversed.modifications.length}):\n`,
-        );
-        for (const change of reversed.modifications) {
-          process.stdout.write(`  ~ ${formatChange(change)}\n`);
-        }
-        process.stdout.write('\n');
-      }
-
-      if (reversed.removals.length > 0) {
-        process.stdout.write(`Removals (${reversed.removals.length}):\n`);
-        for (const change of reversed.removals) {
-          process.stdout.write(`  - ${formatChange(change)}\n`);
-        }
-        process.stdout.write('\n');
       }
     } catch (err) {
       process.stderr.write(

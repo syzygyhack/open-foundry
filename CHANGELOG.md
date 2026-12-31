@@ -12,6 +12,8 @@ are called out under **Breaking changes**.
 
 ### Breaking changes
 
+- **`odl apply` and `odl rollback` are gone.** They worked on a registry in memory, and changed nothing.
+- **v0.4 does not start on a database that this release has used.** Make a backup before you upgrade.
 - **The gateway runs in production mode unless `NODE_ENV` is `development`.** Without the setting, or
   with another value such as `staging`, it was in development mode: no login was needed, every permission was
   granted, and with `POSTGRES_URL` set that was the real database. The Compose stack and
@@ -317,6 +319,9 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **A pack can change its types.** The gateway makes the tables what the pack says when it starts, if no data gets lost, and otherwise
+  changes nothing and says what is in the way. Until now any new field or type kept it from starting for good. See "Changing a Pack" in
+  `docs/external-domain-packs.md`. `odl diff` tells you beforehand.
 - **Any PostgreSQL 17 will do, with an ordinary role.** The extension Apache AGE is not needed any more, and neither is a
   superuser. A database that began with v0.4 keeps the graph as it is; see "Database prerequisites" in `deploy/README.md`
   before you remove anything.
@@ -431,6 +436,11 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **A sort or an aggregate by a field that does not exist** gives `VALIDATION_ERROR` everywhere. In storage it was a database error, which is
+  retryable.
+- **Saved sets no longer depend on the graph.** In the Compose stack their table was in the same schema as the graph of Apache AGE, and
+  would have gone with it. The first start moves it to `public`.
+- **Kubernetes leaves a gateway the time to start.** It was restarted after about 45 seconds.
 - **Writes no longer slow down as the database grows.** Every write also went to a copy of all objects as a graph, which
   nothing read, and which was searched from end to end each time. With 100,000
   objects of a type an update took 22 ms on our test machine, and takes 4 now.

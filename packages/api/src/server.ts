@@ -27,6 +27,7 @@ import http from 'node:http';
 import { WebSocketServer } from 'ws';
 import { useServer } from 'graphql-ws/use/ws';
 import express from 'express';
+import { buildSchema } from 'graphql';
 import cors from 'cors';
 import helmet from 'helmet';
 import { expressMiddleware } from '@as-integrations/express5';
@@ -77,7 +78,7 @@ import { settleMode } from './environment.js';
 import { fgaDslToJson } from './fga-model.js';
 import { isExternal, loadPacks, packsRoute } from './packs.js';
 import { toOntologySchema } from './storage-schema.js';
-import { InMemorySchemaRegistry } from '@openfoundry/odl';
+import { InMemorySchemaRegistry, generateGraphQLSchema } from '@openfoundry/odl';
 import type { SchemaRegistry } from '@openfoundry/odl';
 import { recordSchemaVersion } from './schema-registry-boot.js';
 import { applySeeds, findLink } from './seeds.js';
@@ -187,10 +188,12 @@ async function main(): Promise<void> {
   // ── Rules ──
   // Compiled before anything is written: packs with a rule that cannot be used do not start.
   const rules = await RuleEvaluator.start(allRules, { log: (message) => logger.warn(message) });
+  // So are packs of which no API can be made.
+  buildSchema(generateGraphQLSchema(schema));
 
   // Apply schema to storage (creates tables/indexes in Postgres, registers types in memory)
   const bootCtx: RequestContext = { tenantId: 'system', actorId: 'boot' };
-  await storage.applySchema(bootCtx, toOntologySchema(schema));
+  const { outdated } = await storage.applySchema(bootCtx, { ...toOntologySchema(schema), packs: Object.fromEntries(packs.map(({ name, version }) => [name, version])) });
 
   // Tenant for bootstrap seed data. Defaults to 'system' (isolated from ordinary
   // request tenants); set SEED_TENANT to the request tenant (e.g. 'default') when
@@ -209,17 +212,16 @@ async function main(): Promise<void> {
   // ── Schema registry (versioned ODL schema history) ──
   // Records the merged ParsedSchema as a new version when it differs from the
   // latest stored one. PostgreSQL-backed when available (durable, shared across
-  // pods); in-memory otherwise. Recording is non-blocking and auto-approves the
-  // migration plan: a breaking pack change is *recorded* (with a warning) rather
-  // than blocking startup — enforcement of breaking changes is a governance-time
-  // concern (a future schema-management API), not a boot gate.
+  // pods); in-memory otherwise. This is a record only: whether the change fits the
+  // data was settled by applySchema above.
+  // A gateway with older packs, as in the middle of an update, leaves it alone.
   const schemaRegistry: SchemaRegistry = storage instanceof PostgresStorageProvider
     ? new PostgresSchemaRegistry(storage.pool)
     : new InMemorySchemaRegistry();
-  try {
+  if (!outdated) try {
     const result = await recordSchemaVersion(schemaRegistry, schema);
     if (result.breaking) {
-      logger.warn('Schema registry: BREAKING schema change detected at boot — recorded under an auto-approved migration plan. Review schema history before promoting.');
+      logger.warn('The types of the packs have changed in a way that clients of the API may notice. "odl diff" says how');
     }
     if (result.recorded) {
       const backend = storage instanceof PostgresStorageProvider ? 'PostgreSQL' : 'in-memory';
@@ -231,11 +233,11 @@ async function main(): Promise<void> {
   }
 
   // ── Register loaded packs in _domain_packs table (Postgres only) ──
-  if (storage instanceof PostgresStorageProvider) {
+  if (storage instanceof PostgresStorageProvider && !outdated) {
     try {
       for (const pack of packs) {
         await storage.pool.query(
-          `INSERT INTO _domain_packs (name, version, namespace)
+          `INSERT INTO public._domain_packs (name, version, namespace)
            VALUES ($1, $2, $3)
            ON CONFLICT (name) DO UPDATE SET version = EXCLUDED.version, loaded_at = NOW()`,
           [pack.name, pack.version, pack.namespace],

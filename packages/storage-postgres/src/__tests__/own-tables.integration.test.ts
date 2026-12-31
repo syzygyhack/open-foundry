@@ -1,0 +1,63 @@
+/**
+ * Saved sets, the history of the types and the list of packs are in "public". Up to v0.4.5 they were
+ * wherever the search_path led, in the default stack into the schema of the graph, and went with it
+ * when somebody dropped the graph. Set PG_TEST_URL or this is skipped.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import type { RequestContext } from '@openfoundry/spi';
+import { PostgresObjectSetStore } from '../object-sets/postgres-object-set-store.js';
+import { PostgresStorageProvider } from '../postgres-storage-provider.js';
+import { PostgresSchemaRegistry } from '../schema-registry/postgres-schema-registry.js';
+
+const PG_TEST_URL = process.env['PG_TEST_URL'];
+
+describe.skipIf(!PG_TEST_URL)('the tables of the platform itself', () => {
+  const name = `of_own_${process.pid}`;
+  const ctx: RequestContext = { tenantId: 't', actorId: 'a' };
+  let admin: Client;
+  let made = false;
+  let provider: PostgresStorageProvider;
+
+  beforeAll(async () => {
+    admin = new Client({ connectionString: PG_TEST_URL });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE ${name} TEMPLATE template0`);
+    made = true;
+    const url = new URL(PG_TEST_URL!);
+    provider = new PostgresStorageProvider({ host: url.hostname, port: Number(url.port || 5432), database: name, user: decodeURIComponent(url.username), password: decodeURIComponent(url.password) });
+  }, 200_000);
+  afterAll(async () => {
+    await provider?.close();
+    if (made) await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await admin.end();
+  }, 200_000);
+
+  it('move out of the schema of the role, with what is in them', async () => {
+    // As v0.4.5 left them.
+    await provider.pool.query(`
+      CREATE SCHEMA AUTHORIZATION CURRENT_USER;
+      CREATE TABLE _object_sets (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT, object_type TEXT NOT NULL, filter JSONB, order_by JSONB,
+        "limit" INT, aggregation JSONB, created_by TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), is_public BOOLEAN NOT NULL DEFAULT false);
+      INSERT INTO _object_sets (id, tenant_id, name, object_type, created_by) VALUES ('s', 't', 'mine', 'X', 'a');
+      CREATE TABLE _domain_packs (name TEXT PRIMARY KEY, version TEXT NOT NULL, namespace TEXT NOT NULL, loaded_at TIMESTAMPTZ DEFAULT now());
+      CREATE TABLE _object_types (pack_name TEXT REFERENCES _domain_packs(name), type_name TEXT);
+      CREATE TABLE _schema_registry (version INT PRIMARY KEY, schema JSONB NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), diff JSONB, classification TEXT);
+      INSERT INTO _domain_packs VALUES ('core', '1.0.0', 'core'); INSERT INTO _object_types VALUES ('core', 'X'); INSERT INTO _schema_registry (version, schema) VALUES (1, '{}')`);
+    const where = async () => (await provider.pool.query(
+      "SELECT schemaname || '.' || tablename t FROM pg_tables WHERE tablename IN ('_object_sets', '_domain_packs', '_schema_registry') ORDER BY 1")).rows.map(({ t }) => t);
+    expect((await where()).some((table) => table.startsWith('public.'))).toBe(false);
+
+    const schema = { version: 1, objectTypes: [], linkTypes: [] };
+    await provider.applySchema(ctx, schema);
+    expect(await where()).toEqual(['public._domain_packs', 'public._object_sets', 'public._schema_registry']);
+    expect((await provider.pool.query('SELECT name FROM public._domain_packs')).rows).toEqual([{ name: 'core' }]);
+    await provider.applySchema(ctx, schema);
+
+    // Whatever else is in that schema can go.
+    const { rows: [{ role }] } = await provider.pool.query('SELECT quote_ident(current_user) role');
+    await provider.pool.query(`DROP SCHEMA ${role} CASCADE`);
+    expect(await new PostgresObjectSetStore(provider.pool).list(ctx)).toMatchObject([{ id: 's', name: 'mine' }]);
+    expect(await new PostgresSchemaRegistry(provider.pool).getCurrentVersion()).toBe(1);
+  });
+});

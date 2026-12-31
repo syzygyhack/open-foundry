@@ -40,7 +40,7 @@ export class PostgresSchemaRegistry implements SchemaRegistry {
   private async ensureSchema(): Promise<void> {
     if (this.initialized) return;
     await this.pool.query(`
-      CREATE TABLE IF NOT EXISTS "_schema_registry" (
+      CREATE TABLE IF NOT EXISTS "public"."_schema_registry" (
         "version" INT PRIMARY KEY,
         "schema" JSONB NOT NULL,
         "applied_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -56,7 +56,7 @@ export class PostgresSchemaRegistry implements SchemaRegistry {
 
     if (version === undefined) {
       const r = await this.pool.query(
-        `SELECT "schema" FROM "_schema_registry" ORDER BY "version" DESC LIMIT 1`,
+        `SELECT "schema" FROM "public"."_schema_registry" ORDER BY "version" DESC LIMIT 1`,
       );
       if (r.rows.length === 0) {
         throw new Error('No schema versions exist in the registry');
@@ -65,7 +65,7 @@ export class PostgresSchemaRegistry implements SchemaRegistry {
     }
 
     const r = await this.pool.query(
-      `SELECT "schema" FROM "_schema_registry" WHERE "version" = $1`,
+      `SELECT "schema" FROM "public"."_schema_registry" WHERE "version" = $1`,
       [version],
     );
     if (r.rows.length === 0) {
@@ -87,7 +87,7 @@ export class PostgresSchemaRegistry implements SchemaRegistry {
       await client.query('SELECT pg_advisory_xact_lock($1)', [ADVISORY_LOCK_KEY]);
 
       const cur = await client.query(
-        `SELECT "version", "schema" FROM "_schema_registry" ORDER BY "version" DESC LIMIT 1`,
+        `SELECT "version", "schema" FROM "public"."_schema_registry" ORDER BY "version" DESC LIMIT 1`,
       );
 
       const prevVersion: number = cur.rows[0]?.version ?? 0;
@@ -118,7 +118,7 @@ export class PostgresSchemaRegistry implements SchemaRegistry {
       }
 
       await client.query(
-        `INSERT INTO "_schema_registry" ("version", "schema", "diff", "classification")
+        `INSERT INTO "public"."_schema_registry" ("version", "schema", "diff", "classification")
          VALUES ($1, $2, $3, $4)`,
         [nextVersion, JSON.stringify(schema), diffJson, classification],
       );
@@ -137,7 +137,7 @@ export class PostgresSchemaRegistry implements SchemaRegistry {
     await this.ensureSchema();
     const r = await this.pool.query(
       `SELECT "version", "schema", "applied_at", "diff", "classification"
-       FROM "_schema_registry" ORDER BY "version" ASC`,
+       FROM "public"."_schema_registry" ORDER BY "version" ASC`,
     );
     return r.rows.map(rowToSchemaVersion);
   }
@@ -145,7 +145,7 @@ export class PostgresSchemaRegistry implements SchemaRegistry {
   async getCurrentVersion(): Promise<number> {
     await this.ensureSchema();
     const r = await this.pool.query(
-      `SELECT COALESCE(MAX("version"), 0) AS v FROM "_schema_registry"`,
+      `SELECT COALESCE(MAX("version"), 0) AS v FROM "public"."_schema_registry"`,
     );
     return Number(r.rows[0].v);
   }

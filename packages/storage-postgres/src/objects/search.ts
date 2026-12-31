@@ -133,7 +133,7 @@ function columnOf(
  * database error before. With no fields named, the table's text columns are
  * searched, as before.
  *
- * @param declared the declared property names of the type, when a schema is
+ * @param given the declared property names of the type, when a schema is
  *   applied (used to find a declared property's column).
  */
 export async function searchObjects(
@@ -143,8 +143,11 @@ export async function searchObjects(
   query: SearchQuery,
   schema = 'public',
   tx?: PgTransaction,
-  declared: readonly string[] = [],
+  given?: readonly string[],
 ): Promise<SearchResult> {
+  const declared = given ?? [];
+  // The column of a field that no pack declares any more is still there. It is not searched.
+  const searchable = (column: string): boolean => given === undefined || column.startsWith('_') || given.some((name) => physicalName(snakeCase(name)) === column);
   const q = resolveQueryable(pool, tx);
   const table = tableName(type, schema);
 
@@ -192,7 +195,7 @@ export async function searchObjects(
       [physicalName(schema), physicalName(snakeCase(type))],
     );
     const columns = new Map<string, ColumnInfo>(
-      (colResult.rows as Array<{ column_name: string; category: string; to_text: boolean }>).map((r) => [
+      (colResult.rows as Array<{ column_name: string; category: string; to_text: boolean }>).filter((r) => searchable(r.column_name)).map((r) => [
         r.column_name,
         { category: r.category, toText: r.to_text },
       ]),
@@ -246,6 +249,7 @@ export async function searchObjects(
       [physicalName(schema), physicalName(snakeCase(type))],
     );
     searchCols = (colResult.rows as Array<{ column_name: string }>)
+      .filter((r) => searchable(r.column_name))
       .map((r) => r.column_name.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()))
       .map((field) => fieldCol(field));
   }

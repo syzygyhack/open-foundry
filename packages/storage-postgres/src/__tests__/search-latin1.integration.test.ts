@@ -13,6 +13,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import pg from 'pg';
 import type { OntologySchema, RequestContext } from '@openfoundry/spi';
+import { searchObjects } from '../objects/search.js';
 import { PostgresStorageProvider } from '../postgres-storage-provider.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
@@ -65,7 +66,7 @@ describeWithPg('named search on a LATIN1 database (PostgreSQL integration)', () 
 
   it('a long non-ASCII field name reaches the column PostgreSQL stored for it', async () => {
     const hits = async (field: string, query: string) =>
-      (await provider.searchObjects(ctx, 'L1Ward', { query, fields: [field] })).hits.length;
+      (await searchObjects(provider.pool, ctx, 'L1Ward', { query, fields: [field] })).hits.length;
     expect(await hits(LONG, 'needle')).toBe(1);
     expect(await hits(SHORT, 'needle')).toBe(0);
     expect(await hits(SHORT, 'other')).toBe(1);

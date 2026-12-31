@@ -129,31 +129,6 @@ describeWithPg('catalog lookups by physical name (PostgreSQL integration)', () =
     expect(await count()).toBe(0);
   });
 
-  it('keeps starting a version that was applied before the check existed', async () => {
-    // Ward and _Ward with the same columns shared one table under the old
-    // DDL. Record such a version as applied, the way an older release did.
-    const legacy = {
-      version: 7,
-      objectTypes: [
-        { name: 'PnWard', properties: [{ name: 'name', type: 'String' }] },
-        { name: '_PnWard', properties: [{ name: 'name', type: 'String' }] },
-      ],
-      linkTypes: [],
-    } as OntologySchema;
-    const refused = provider.applySchema(ctx, legacy);
-    await expect(refused).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
-    // Apply it with the check bypassed, as an older release would have.
-    const typeMapping = await import('../schema/type-mapping.js');
-    const spy = (await import('vitest')).vi.spyOn(typeMapping, 'assertDistinctPhysicalNames').mockImplementation(() => {});
-    try {
-      await provider.applySchema(ctx, legacy);
-    } finally {
-      spy.mockRestore();
-    }
-    // A restart applying the same version again succeeds.
-    await expect(provider.applySchema(ctx, legacy)).resolves.toMatchObject({ success: true, toVersion: 7 });
-  });
-
   it('refuses a schema whose tables would share a stored name', async () => {
     const tooLong = { version: 2, objectTypes: [...schema.objectTypes, { name: LONG, properties: [] }], linkTypes: [] };
     await expect(provider.applySchema(ctx, tooLong as OntologySchema)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });

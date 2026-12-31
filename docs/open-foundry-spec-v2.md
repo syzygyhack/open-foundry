@@ -471,7 +471,7 @@ Namespaces are dot-separated. The `openfoundry.core` namespace is always availab
 
 ### 2.5 Schema Lifecycle
 
-> **Partly built.** Once PostgreSQL holds the tables of a schema, the gateway does not start with one that needs different tables. Earlier versions are stored but cannot be queried.
+> **Works differently.** There is no approval and there are no migration plans. At its start the gateway makes the tables what the packs say if no data gets lost, and otherwise changes nothing and does not start; see "Changing a Pack" in `docs/external-domain-packs.md`. Earlier versions are stored but cannot be queried.
 
 1. **Author** — write or modify `.odl` files (which are valid `.graphql` files).
 2. **Validate** — the ODL compiler checks type consistency, directive correctness, link cardinality coherence, and constraint expressions.
@@ -484,7 +484,7 @@ Schema versions are monotonic. Clients MAY query the ontology at any historical 
 
 #### 2.5.1 Schema Rollback
 
-> **Not built.** `odl rollback` compares two local files and prints the difference.
+> **Not built.** To return to earlier types, load them with a higher version of the pack.
 
 Schema versions are forward-only — there is no "undo" operation. To roll back a problematic schema change, the operator generates a reverse diff from the failed version and applies it as a new, higher-numbered version. The ODL compiler provides a command for this:
 
@@ -3521,7 +3521,7 @@ openfoundry/
 │   │   │   ├── traces/          # Span definitions and context propagation
 │   │   │   └── metrics/         # Metric definitions and exporters
 │   │   └── package.json
-│   └── cli/                     # Command-line tool (includes odl rollback)
+│   └── cli/                     # Command-line tool (`odl`)
 ├── domain-packs/
 │   ├── core/                    # openfoundry.core (always installed)
 │   └── nhs-acute/               # NHS acute healthcare domain pack

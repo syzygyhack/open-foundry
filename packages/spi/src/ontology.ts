@@ -178,6 +178,8 @@ export interface TraversalResult {
 /** Parsed representation of an ODL ontology schema (Section 2). */
 export interface OntologySchema {
   version: number;
+  /** The packs that it is made of, with their versions, by which an older one is told from a changed one. */
+  packs?: Record<string, string>;
   objectTypes: ObjectTypeDefinition[];
   linkTypes: LinkTypeDefinition[];
 }
@@ -202,6 +204,8 @@ export interface PropertyDefinition {
   required?: boolean;
   defaultValue?: unknown;
   description?: string;
+  /** If the type is an enum, the values that it has. */
+  values?: string[];
 }
 
 export interface IndexDefinition {
@@ -223,6 +227,8 @@ export interface MigrationResult {
   toVersion: number;
   appliedAt: DateTime;
   details?: string;
+  /** The packs are older than the last ones, so that nothing was changed. */
+  outdated?: boolean;
 }
 
 export interface HealthStatus {

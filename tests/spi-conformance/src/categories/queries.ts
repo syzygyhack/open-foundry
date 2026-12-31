@@ -110,6 +110,13 @@ export function registerQueryTests(name: string, factory: ProviderFactory): void
         ).rejects.toMatchObject({ code: 'INVALID_FILTER' });
       });
 
+      it('rejects a sort or an aggregate by an undeclared field with VALIDATION_ERROR', async () => {
+        const refused = { code: 'VALIDATION_ERROR' };
+        await expect(provider.queryObjects(tenantA, 'Patient', { and: [] }, { orderBy: [{ field: 'nonexistent', direction: 'asc' }] })).rejects.toMatchObject(refused);
+        await expect(provider.aggregateObjects(tenantA, 'Patient', { fields: [{ field: '*', fn: 'count' }], groupBy: ['nonexistent'] })).rejects.toMatchObject(refused);
+        await expect(provider.aggregateObjects(tenantA, 'Patient', { fields: [{ field: 'nonexistent', fn: 'max' }] })).rejects.toMatchObject(refused);
+      });
+
       it('rejects inherited JavaScript names as undeclared fields', async () => {
         for (const field of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
           await expect(

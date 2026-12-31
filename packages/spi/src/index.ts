@@ -115,5 +115,7 @@ export {
   assertObjectType,
   assertLinkType,
   assertFilterFields,
+  assertFields,
+  aggregateFields,
   filterFields,
 } from './schema-guards.js';

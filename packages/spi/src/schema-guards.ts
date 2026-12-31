@@ -15,7 +15,7 @@
  * one (some unit tests do) keeps accepting any type. The form of a filter always is.
  */
 
-import type { FieldPredicate, FilterExpression, OntologySchema } from './ontology.js';
+import type { AggregateQuery, FieldPredicate, FilterExpression, OntologySchema } from './ontology.js';
 import type { ErrorCategory, ErrorCode } from './errors.js';
 
 /** An Error carrying a platform error code, as the API's error mapping reads it. */
@@ -142,6 +142,30 @@ function filterProblem(filter: unknown): string | undefined {
   return undefined;
 }
 
+/** Those that are neither declared properties of the type nor system fields. */
+function undeclared(schema: OntologySchema, kind: 'object' | 'link', type: string, fields: readonly string[]): string[] {
+  const def = (kind === 'object' ? schema.objectTypes : schema.linkTypes).find((t) => t.name === type);
+  if (!def) return [];
+  const declared = new Set((def.properties ?? []).map((p) => p.name));
+  const system = kind === 'object' ? SYSTEM_FILTER_FIELDS : LINK_SYSTEM_FILTER_FIELDS;
+  // Own keys only: `in` would accept inherited names such as constructor,
+  // toString or __proto__.
+  return [...new Set(fields)].filter((f) => !declared.has(f) && !Object.hasOwn(system, f));
+}
+
+/**
+ * Throws VALIDATION_ERROR if a sort or an aggregate names a field that the type does not have. The
+ * column of a field that was taken out of a pack is still there, with its data.
+ */
+export function assertFields(schema: OntologySchema | undefined, kind: 'object' | 'link', type: string, fields: readonly string[]): void {
+  if (!hasSchema(schema)) return;
+  const unknown = undeclared(schema, kind, type, fields);
+  if (unknown.length > 0) throw new SchemaGuardError('VALIDATION_ERROR', `${type} has no field ${unknown.join(', ')}`);
+}
+
+/** The fields that an aggregate reads, but for its filter. */
+export const aggregateFields = ({ fields, groupBy }: AggregateQuery): string[] => [...(groupBy ?? []), ...(fields ?? []).map((f) => f.field).filter((f) => f !== '*')];
+
 /**
  * Throws INVALID_FILTER if a part of the filter cannot be understood, or names a field that is
  * neither a declared property of the type nor a system field. Assumes the type itself is known.
@@ -156,16 +180,7 @@ export function assertFilterFields(
   const problem = filterProblem(filter);
   if (problem) throw new SchemaGuardError('INVALID_FILTER', `Filter on ${type}: ${problem}`);
   if (!hasSchema(schema)) return;
-  const def =
-    kind === 'object'
-      ? schema.objectTypes.find((t) => t.name === type)
-      : schema.linkTypes.find((t) => t.name === type);
-  if (!def) return;
-  const declared = new Set((def.properties ?? []).map((p) => p.name));
-  const system = kind === 'object' ? SYSTEM_FILTER_FIELDS : LINK_SYSTEM_FILTER_FIELDS;
-  // Own keys only: `in` would accept inherited names such as constructor,
-  // toString or __proto__.
-  const unknown = [...new Set(filterFields(filter))].filter((f) => !declared.has(f) && !Object.hasOwn(system, f));
+  const unknown = undeclared(schema, kind, type, filterFields(filter));
   if (unknown.length > 0) {
     throw new SchemaGuardError(
       'INVALID_FILTER',

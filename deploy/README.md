@@ -135,21 +135,19 @@ Monitor those warnings and `openfoundry_rate_limiter_redis_up` (1 when ready, 0
 when unavailable) if distributed limits are an operational requirement.
 Authorization and other security controls do not rely on this fail-open path.
 
-### Schema-checksum drift on re-deploy with persisted volumes
+### Changing a pack that is in use
 
-Re-deploying after a domain-pack DDL change against an **existing** PostgreSQL
-volume fails hard at boot:
+The gateway makes the tables what the packs say when it starts, if no data gets lost by it. Otherwise
+it does not start, changes nothing, and says in the log what is in the way, with the number of objects and up to ten IDs.
+"Changing a Pack" in [the guide for packs](../docs/external-domain-packs.md#changing-a-pack) says what is
+possible. For the operator:
 
-```
-Schema migration: version 1 already applied but DDL checksum differs.
-Expected <a>, got <b>.
-```
-
-This is a safety check in `storage-postgres` `applySchema` — it refuses to
-silently diverge from the persisted schema. Recovery options:
-
-- **Bump the schema version** in your domain pack (preferred for real migrations).
-- **Wipe the volume** for throwaway/dev data: `docker compose down -v`.
+- **Make a backup first.** v0.4 does not start on a database that this release has used.
+- **Writes wait while an index is made:** about a second for a million objects, and ten for one for search. Do
+  it when that does no harm.
+- **During a rolling update the old gateways go on** with the old packs, for some seconds beside the new
+  ones. They can still write what the new pack has just ruled out: a value taken out of an enum, or a field or
+  link that refers to another type since. If a pack changes one of these, stop them first.
 
 ### Boot seeds land in the `system` tenant unless you set `SEED_TENANT`
 

@@ -1,20 +1,20 @@
 /** What the storage has to know of a schema. */
 
-import type { LinkType, ObjectType, ParsedSchema } from '@openfoundry/odl';
+import type { FieldDefinition, LinkType, ObjectType, ParsedSchema } from '@openfoundry/odl';
 import type { IndexDefinition, LinkTypeDefinition, ObjectTypeDefinition, OntologySchema, PropertyDefinition } from '@openfoundry/spi';
 
-/** Map ODL FieldTypeRef.name to SPI property type (capitalized for pgType compatibility). */
-function mapFieldType(typeName: string): string {
-  // ODL uses GraphQL scalar names which are already capitalized
-  // and match what pgType() expects.
-  return typeName;
+/** What is stored of a field: its default for objects that are there already, and the values of an enum. */
+function propertyOf({ name, type, directives }: FieldDefinition, enums: ReadonlyMap<string, string[]>): PropertyDefinition {
+  const given = directives.find((d) => d.kind === 'default');
+  const values = enums.get(type.name);
+  return { name, type: type.name, required: type.nonNull, ...(given ? { defaultValue: given.value } : {}), ...(values ? { values } : {}) };
 }
 
 /**
  * Convert a ParsedSchema ObjectType to an SPI ObjectTypeDefinition.
  * Strips the 'id' field (handled by system columns) and extracts indexes.
  */
-function convertObjectType(objType: ObjectType): ObjectTypeDefinition {
+function convertObjectType(objType: ObjectType, enums: ReadonlyMap<string, string[]>): ObjectTypeDefinition {
   const properties: PropertyDefinition[] = [];
   const indexes: IndexDefinition[] = [];
 
@@ -26,11 +26,7 @@ function convertObjectType(objType: ObjectType): ObjectTypeDefinition {
     // Skip @link virtual fields — resolved at query time
     if (field.directives.some(d => d.kind === 'link')) continue;
 
-    properties.push({
-      name: field.name,
-      type: mapFieldType(field.type.name),
-      required: field.type.nonNull,
-    });
+    properties.push(propertyOf(field, enums));
 
     // Extract index definitions from directives
     const hasUnique = field.directives.some(d => d.kind === 'unique');
@@ -57,12 +53,8 @@ function convertObjectType(objType: ObjectType): ObjectTypeDefinition {
 /**
  * Convert a ParsedSchema LinkType to an SPI LinkTypeDefinition.
  */
-function convertLinkType(linkType: LinkType): LinkTypeDefinition {
-  const properties: PropertyDefinition[] = linkType.fields.map(f => ({
-    name: f.name,
-    type: mapFieldType(f.type.name),
-    required: f.type.nonNull,
-  }));
+function convertLinkType(linkType: LinkType, enums: ReadonlyMap<string, string[]>): LinkTypeDefinition {
+  const properties = linkType.fields.map((field) => propertyOf(field, enums));
 
   return {
     name: linkType.name,
@@ -77,9 +69,10 @@ function convertLinkType(linkType: LinkType): LinkTypeDefinition {
  * Convert a ParsedSchema to an OntologySchema suitable for storage.applySchema().
  */
 export function toOntologySchema(parsed: ParsedSchema): OntologySchema {
+  const enums = new Map(parsed.enums.map(({ name, values }) => [name, values.map((v) => v.name)]));
   return {
     version: 1,
-    objectTypes: parsed.objectTypes.map(convertObjectType),
-    linkTypes: parsed.linkTypes.map(convertLinkType),
+    objectTypes: parsed.objectTypes.map((type) => convertObjectType(type, enums)),
+    linkTypes: parsed.linkTypes.map((type) => convertLinkType(type, enums)),
   };
 }

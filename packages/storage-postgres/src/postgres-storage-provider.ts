@@ -37,13 +37,15 @@ import type {
   SearchQuery,
   SearchResult,
 } from '@openfoundry/spi';
-import { assertObjectType, assertLinkType, assertFilterFields } from '@openfoundry/spi';
+import { SchemaGuardError, aggregateFields, assertFields, assertObjectType, assertLinkType, assertFilterFields } from '@openfoundry/spi';
 
 // ─── Module imports ───
 import { createLogger } from '@openfoundry/observability';
-import { generateAllGraphDDL, generateDDL } from './schema/index.js';
+import { generateAuditDDL, generateConsentDDL, generateLineageDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
-import { planColumns, reconcileColumns } from './schema/ddl-reconcile.js';
+import { moveOwnTables, typesUnderV04 } from './schema/own-tables.js';
+import { columnOf, declarationOf, isOlder, noLongerAllowed, planChanges } from './schema/pack-changes.js';
+import type { Declared } from './schema/pack-changes.js';
 import {
   createObject as pgCreateObject,
   getObject as pgGetObject,
@@ -66,7 +68,8 @@ import {
   getObjectAtVersion as pgGetObjectAtVersion,
   getObjectAtTime as pgGetObjectAtTime,
 } from './temporal/index.js';
-import { PgTransaction } from './transactions/index.js';
+import { PgTransaction, withTransaction } from './transactions/index.js';
+import type { Queryable } from './transactions/index.js';
 import { registerSpiTransaction } from './transactions/spi-transactions.js';
 import { withRetry } from './retry.js';
 
@@ -110,6 +113,8 @@ class PgSpiTransaction implements Transaction {
       _guardObject(type: string): void;
       _guardLink(type: string): void;
       _guardFilter(kind: 'object' | 'link', type: string, filter: FilterExpression | undefined): void;
+      _guardFields(kind: 'object' | 'link', type: string, fields: readonly string[]): void;
+      _only<T extends OntologyObject | OntologyLink>(row: T): T;
     },
   ) {
     registerSpiTransaction(this, _pool, _tx);
@@ -117,12 +122,12 @@ class PgSpiTransaction implements Transaction {
 
   async createObject(type: string, properties: Record<string, unknown>): Promise<OntologyObject> {
     this._guard._guardObject(type);
-    return pgCreateObject(this._pool, this._ctx, type, properties, this._schema, this._tx);
+    return this._guard._only(await pgCreateObject(this._pool, this._ctx, type, properties, this._schema, this._tx));
   }
 
   async updateObject(type: string, id: string, properties: Record<string, unknown>, expectedVersion?: number): Promise<OntologyObject> {
     this._guard._guardObject(type);
-    return pgUpdateObject(this._pool, this._ctx, type, id, properties, this._schema, this._tx, expectedVersion);
+    return this._guard._only(await pgUpdateObject(this._pool, this._ctx, type, id, properties, this._schema, this._tx, expectedVersion));
   }
 
   async deleteObject(type: string, id: string, mode: 'soft' | 'hard'): Promise<void> {
@@ -140,7 +145,7 @@ class PgSpiTransaction implements Transaction {
     const fromType = def?.fromType ?? 'unknown';
     const toType = def?.toType ?? 'unknown';
     const cardinality = def?.cardinality ?? 'MANY_TO_MANY';
-    return pgCreateLink(
+    return this._guard._only(await pgCreateLink(
       this._pool, this._ctx, type,
       fromType, fromId,
       toType, toId,
@@ -148,12 +153,12 @@ class PgSpiTransaction implements Transaction {
       cardinality,
       this._schema,
       this._tx,
-    );
+    ));
   }
 
   async updateLink(type: string, linkId: string, properties: Record<string, unknown>, expectedVersion?: number): Promise<OntologyLink> {
     this._guard._guardLink(type);
-    return pgUpdateLink(this._pool, this._ctx, type, linkId, properties, this._schema, this._tx, expectedVersion);
+    return this._guard._only(await pgUpdateLink(this._pool, this._ctx, type, linkId, properties, this._schema, this._tx, expectedVersion));
   }
 
   async deleteLink(type: string, linkId: string): Promise<void> {
@@ -167,20 +172,25 @@ class PgSpiTransaction implements Transaction {
   async getObject(type: string, id: string): Promise<OntologyObject | null> {
     this._guard._guardObject(type);
     const obj = await pgGetObject(this._pool, this._ctx, type, id, this._schema, this._tx);
-    return obj && !obj._deletedAt ? obj : null;
+    return obj && !obj._deletedAt ? this._guard._only(obj) : null;
   }
 
   async queryObjects(type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage> {
     this._guard._guardObject(type);
     this._guard._guardFilter('object', type, filter);
-    return pgQueryObjects(this._pool, this._ctx, type, filter, options, this._schema, this._tx);
+    this._guard._guardFields('object', type, (options?.orderBy ?? []).map((o) => o.field));
+    const page = await pgQueryObjects(this._pool, this._ctx, type, filter, options, this._schema, this._tx);
+    page.items.forEach((item) => this._guard._only(item));
+    return page;
   }
 
   async getLinks(objectId: string, linkType: string, direction: 'inbound' | 'outbound', options?: QueryOptions): Promise<LinkPage> {
     this._guard._guardLink(linkType);
     const def = this._resolveLink(linkType);
     const endpoints = def ? { fromType: def.fromType, toType: def.toType } : undefined;
-    return pgGetLinks(this._pool, this._ctx, objectId, linkType, direction, options, this._schema, this._tx, endpoints);
+    const page = await pgGetLinks(this._pool, this._ctx, objectId, linkType, direction, options, this._schema, this._tx, endpoints);
+    page.items.forEach((item) => this._guard._only(item));
+    return page;
   }
 
   async commit(): Promise<void> {
@@ -221,6 +231,8 @@ export class PostgresStorageProvider implements StorageProvider {
   private _dataSchema: string;
   private _schemas = new Map<number, OntologySchema>();
   private _currentSchemaVersion = 0;
+  /** The names under which the declared fields of each type come out of a row. */
+  private _shown = new Map<string, Set<string>>();
   private _idempotencyCache = new Map<string, { result: BulkMutationResult; expiresAt: number }>();
   private _idempotencyCacheTimer: ReturnType<typeof setInterval> | null = null;
   /** Idempotency cache TTL in milliseconds. Entries older than this are evicted. */
@@ -270,250 +282,94 @@ export class PostgresStorageProvider implements StorageProvider {
 
   async applySchema(_ctx: RequestContext, schema: OntologySchema): Promise<MigrationResult> {
     const fromVersion = this._currentSchemaVersion;
-    const ddl = generateDDL(schema, { dataSchema: this._dataSchema });
-
-    // The migration ledger lives in the data schema it describes, named
-    // explicitly. Left unqualified it resolved through each connection's
-    // search_path: two providers on different data schemas shared one ledger
-    // (and failed each other's checksums), and a connection whose search_path
-    // had been pointed at ag_catalog created and read a second, empty ledger
-    // there. _ensureLedger carries the old ledger's history across.
-    const ledger = `${pgIdent(this._dataSchema)}."_schema_migrations"`;
-    await this._ensureLedger(ledger);
-
-    // Compute DDL checksum from ontology-specific DDL only.
-    // Platform DDL (consent) is excluded because it's applied idempotently
-    // and wasn't part of earlier schema versions' checksums. The graph is not
-    // made any more, but was part of them.
-    const checksumParts = [
-      ...ddl.audit, ...ddl.lineage,
-      ...ddl.objectTables, ...ddl.linkTables, ...generateAllGraphDDL(schema.objectTypes, schema.linkTypes),
-    ];
-    const ddlText = checksumParts.join('\n');
-    const checksum = createHash('sha256').update(ddlText).digest('hex').slice(0, 16);
-
-    // Check if this version is already applied (cheap check before acquiring lock)
-    const existing = await this._pool.query(
-      `SELECT checksum FROM ${ledger} WHERE version = $1`,
-      [schema.version],
-    );
-    if (existing.rows.length > 0) {
-      const storedChecksum = existing.rows[0].checksum;
-      if (storedChecksum && storedChecksum !== checksum) {
-        throw new Error(
-          `Schema migration: version ${schema.version} already applied but DDL checksum differs. ` +
-          `Expected ${storedChecksum}, got ${checksum}. ` +
-          `Increment schema version or resolve the drift before deploying.`,
-        );
-      }
-      // Schema version already applied — still run platform DDL (consent)
-      // for upgrades that add new platform tables/columns. These statements
-      // are idempotent (IF NOT EXISTS, ADD COLUMN IF NOT EXISTS).
-      for (const stmt of ddl.consent) {
-        await this._pool.query(stmt);
-      }
-      // Columns of properties added after their table was created (including
-      // by versions applied before reconciliation existed). Nothing missing is
-      // the usual start-up: return without the lock. Otherwise go on to the
-      // locked path, which re-checks and adds them in one transaction.
-      if ((await planColumns(this._pool, schema, this._dataSchema)).length === 0) {
-        this._currentSchemaVersion = schema.version;
-        this._schemas.set(schema.version, schema);
-        const now = new Date().toISOString() as DateTime;
-        return { success: true, fromVersion, toVersion: schema.version, appliedAt: now };
-      }
-    } else {
-      // A new version may not give two tables one stored name. Checked only
-      // here: a version already applied keeps starting, even if it has such
-      // a pair (two types differing by a leading underscore shared one table,
-      // which worked while their columns matched).
-      assertDistinctPhysicalNames(schema);
-    }
-
-    // Use a dedicated client for the entire migration to ensure advisory lock
-    // is held on the same session. pg_advisory_xact_lock auto-releases on COMMIT.
-    const client = await this._pool.connect();
-    let broken = false;
-    try {
-      // READ COMMITTED whatever the database default: the re-check below must
-      // see what a pod that held the lock before us committed.
-      await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
-      // Transaction-scoped advisory lock — released automatically on COMMIT/ROLLBACK
-      await client.query('SELECT pg_advisory_xact_lock($1)', [0x4F46]);
-
-      // Re-check after acquiring lock (another instance may have applied it)
-      const recheck = await client.query(
-        `SELECT checksum FROM ${ledger} WHERE version = $1`,
-        [schema.version],
-      );
-      if (recheck.rows.length > 0) {
-        const storedChecksum = recheck.rows[0].checksum;
-        if (storedChecksum && storedChecksum !== checksum) {
-          throw new Error(
-            `Schema migration: version ${schema.version} already applied but DDL checksum differs. ` +
-            `Expected ${storedChecksum}, got ${checksum}. ` +
-            `Increment schema version or resolve the drift before deploying.`,
-          );
-        }
-        // Platform DDL under advisory lock for concurrent startup safety
-        for (const stmt of ddl.consent) {
-          await client.query(stmt);
-        }
-        await reconcileColumns(client, schema, this._dataSchema);
-        await client.query('COMMIT');
-        this._currentSchemaVersion = schema.version;
-        this._schemas.set(schema.version, schema);
-        const now = new Date().toISOString() as DateTime;
-        return { success: true, fromVersion, toVersion: schema.version, appliedAt: now };
-      }
-
-      // Apply platform DDL (consent) under the advisory lock before ontology DDL.
-      // Serializes concurrent startup so only one pod creates the schema/tables.
-      for (const stmt of ddl.consent) {
-        await client.query(stmt);
-      }
-
-      // CREATE TABLE IF NOT EXISTS leaves an existing type's table as it was:
-      // add the columns of properties this version declares for the first
-      // time, before the DDL below, whose indexes may name them.
-      await reconcileColumns(client, schema, this._dataSchema);
-
-      // Execute ontology DDL statements (ddl.all includes consent which is
-      // idempotent, so running it again is harmless)
-      for (const stmt of ddl.all) {
-        await client.query(stmt);
-      }
-
-      // Record migration
-      await client.query(
-        `INSERT INTO ${ledger} (version, checksum) VALUES ($1, $2) ON CONFLICT (version) DO NOTHING`,
-        [schema.version, checksum],
-      );
-
-      await client.query('COMMIT');
-    } catch (err) {
-      // Keep the migration's own error: a failed ROLLBACK means the connection
-      // is unusable, so discard it rather than report that instead.
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        broken = true;
-      }
-      throw err;
-    } finally {
-      client.release(broken);
-    }
-
-    this._currentSchemaVersion = schema.version;
-    this._schemas.set(schema.version, schema);
-
-    const now = new Date().toISOString() as DateTime;
-    return {
-      success: true,
-      fromVersion,
-      toVersion: schema.version,
-      appliedAt: now,
+    // Two types in one table would each take the other's fields for removed ones.
+    assertDistinctPhysicalNames(schema);
+    const now: Declared = { declaration: declarationOf(schema), packs: schema.packs ?? {} };
+    const table = `${pgIdent(this._dataSchema)}."_declared_types"`;
+    const past = async (q: Queryable): Promise<Declared[]> => {
+      if (!(await q.query<{ there: boolean }>('SELECT to_regclass($1) IS NOT NULL there', [table])).rows[0]!.there) return [];
+      return (await q.query<Declared>(`SELECT declaration, packs FROM ${table} ORDER BY n`)).rows;
     };
+    /** What is to be done, or nothing if these packs are older than the last. Throws if they cannot be used with the data. */
+    const plan = async (q: Queryable, lock = false): Promise<{ statements: string[]; record: boolean; outdated?: true }> => {
+      const all = await past(q);
+      const last = all.at(-1);
+      const { statements, problems } = await planChanges(q, schema, this._dataSchema, [...await typesUnderV04(q), ...all.map((d) => d.declaration)], lock);
+      const refuse = (why: string, what: string[]): never => {
+        throw new SchemaGuardError('VALIDATION_ERROR', `${why} Nothing was changed.\n${what.map((w) => `- ${w}`).join('\n')}`);
+      };
+      if (last && isOlder(now, all)) {
+        const why = [...problems, ...statements].filter(({ holds }) => holds).map(({ text }) => text);
+        why.push(...noLongerAllowed(now.declaration, last.declaration));
+        if (why.length > 0) refuse('These packs are older than those that this database was used with last, and cannot work with it any more. If you mean to go back, raise their version.', why);
+        logger.warn('These packs are older than those that this database was used with last. The tables stay as they are');
+        return { statements: [], record: false, outdated: true };
+      }
+      if (problems.length > 0) refuse('The data does not fit the packs.', problems.map(({ text }) => text));
+      const samePacks = last !== undefined && JSON.stringify(Object.entries(last.packs).sort()) === JSON.stringify(Object.entries(now.packs).sort());
+      if (samePacks && last.declaration !== now.declaration) {
+        logger.warn('The types of the packs have changed, and no version has. Raise it, so that a gateway with the old packs is known as such');
+      }
+      return { statements: statements.map(({ text }) => text), record: !samePacks || last.declaration !== now.declaration };
+    };
+
+    // The usual start: nothing has changed, and no lock is needed.
+    const isLast = (await past(this._pool)).at(-1)?.declaration === now.declaration;
+    if (isLast) {
+      const { statements, record, outdated } = await plan(this._pool);
+      if (statements.length === 0 && !record) {
+        for (const stmt of generateConsentDDL()) await this._pool.query(stmt);
+        return this._applied(schema, fromVersion, outdated);
+      }
+    }
+
+    let old: true | undefined;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        // READ COMMITTED whatever the default is: what a gateway that held the lock before has done must be seen.
+        await withTransaction(this._pool, undefined, async (q) => {
+          await q.query(`SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '5s'`);
+          await q.query('SELECT pg_advisory_xact_lock($1)', [0x4F46]);
+          const { statements, record, outdated } = await plan(q, true);
+          old = outdated;
+          await moveOwnTables(q);
+          for (const stmt of [...generateAuditDDL(), ...generateConsentDDL(), ...generateLineageDDL(), ...statements]) await q.query(stmt);
+          if (record) await this._record(q, schema, now);
+        });
+        break;
+      } catch (err) {
+        // A long query held a table. Writes that wait behind us must get through in between.
+        if ((err as { code?: string }).code !== '55P03' || attempt === 5) throw err;
+        logger.warn({ attempt }, 'The tables are in use, so that the changes of the packs have to wait');
+        await new Promise((done) => { setTimeout(done, attempt * 500); });
+      }
+    }
+    return this._applied(schema, fromVersion, old);
   }
 
-  /**
-   * Create this data schema's migration ledger on first use, and adopt the
-   * history of the ledger the provider used before the name was qualified.
-   *
-   * That ledger was whatever `_schema_migrations` resolved to through the
-   * session's default search_path, `"$user", public`. With the compose and Helm
-   * defaults (role `openfoundry`, AGE graph `openfoundry` created before the
-   * first boot) "$user" names the graph's schema, so the old ledger lives in
-   * `openfoundry._schema_migrations`, not in public. Without adoption, an
-   * upgraded database would look unmigrated: its DDL would be replayed, and the
-   * checksum drift check skipped, for every version it already applied.
-   *
-   * Only a data schema the old code migrated has history to adopt, so a data
-   * schema holding none of this provider's object or link tables starts with
-   * an empty ledger. (An ontology with no types leaves no such table; its
-   * history is not adopted, and its DDL, which creates no data tables, runs
-   * again.) Without that check, every new data schema in a database with an
-   * old ledger (for example public's) would inherit that ledger's versions and
-   * fail their checksums, which is the sharing this change removes. A data
-   * schema with such tables in it adopts whatever the old name resolves to, which is
-   * the ledger the old code read for it; where that is the data schema's own
-   * ledger (no "$user" schema, data in public), it is used as it is.
-   *
-   * Rows are copied, not moved; the old table is left in place. A legacy
-   * ledger shared by several migrated data schemas is copied into each, which
-   * keeps exactly the history each one saw before.
-   */
-  private async _ensureLedger(ledger: string): Promise<void> {
-    const exists = await this._pool.query<{ oid: number | null }>(
-      'SELECT to_regclass($1)::oid AS oid',
-      [ledger],
-    );
-    if (exists.rows[0]?.oid) return;
+  private _applied(schema: OntologySchema, fromVersion: number, outdated?: true): MigrationResult {
+    this._currentSchemaVersion = schema.version;
+    this._schemas.set(schema.version, schema);
+    this._shown = new Map([...schema.objectTypes, ...schema.linkTypes].map(({ name, properties = [] }) => (
+      [name, new Set(properties.map((p) => columnOf(p.name).replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())))])));
+    return { success: true, fromVersion, toVersion: schema.version, appliedAt: new Date().toISOString() as DateTime, ...(outdated ? { outdated } : {}) };
+  }
 
-    const client = await this._pool.connect();
-    let broken = false;
-    try {
-      await client.query('BEGIN');
-      await client.query('SELECT pg_advisory_xact_lock($1)', [0x4F46]);
-      await client.query(`
-        CREATE TABLE IF NOT EXISTS ${ledger} (
-          version INT PRIMARY KEY,
-          applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          checksum TEXT
-        )
-      `);
-      // Resolve the old, unqualified name as the old code did on a clean
-      // connection; SET LOCAL ends with this transaction.
-      await client.query('SET LOCAL search_path TO DEFAULT');
-      const found = await client.query<{ legacy: string | null; same: boolean | null }>(
-        `SELECT to_regclass('_schema_migrations')::text AS legacy,
-                to_regclass('_schema_migrations') = to_regclass($1) AS same`,
-        [ledger],
-      );
-      const { legacy, same } = found.rows[0] ?? { legacy: null, same: null };
-      // Evidence of an earlier migration: a table this provider creates, which
-      // every object and link table is, recognised by its system columns
-      // (_tenant_id, _id, _version), not by name, since a later version may
-      // rename every type. Tables other code keeps in the schema do not count.
-      // The schema is looked up by the same quoted identifier the DDL uses, so
-      // its physical name matches.
-      const migrated = legacy && !same
-        ? ((await client.query(
-            `SELECT 1 FROM pg_class c
-              WHERE c.relnamespace = to_regnamespace($1)
-                AND c.relkind IN ('r', 'p')
-                AND (SELECT count(*) FROM pg_attribute a
-                      WHERE a.attrelid = c.oid AND NOT a.attisdropped
-                        AND a.attname IN ('_tenant_id', '_id', '_version')) = 3
-              LIMIT 1`,
-            [pgIdent(this._dataSchema)],
-          )).rowCount ?? 0) > 0
-        : false;
-      if (legacy && !same && migrated) {
-        // regclass::text renders a name that is valid in this session.
-        const copied = await client.query(
-          `INSERT INTO ${ledger} (version, applied_at, checksum)
-           SELECT version, applied_at, checksum FROM ${legacy}
-           ON CONFLICT (version) DO NOTHING`,
-        );
-        if ((copied.rowCount ?? 0) > 0) {
-          logger.info(
-            { from: legacy, to: ledger, records: copied.rowCount },
-            'Adopted migration records from the legacy ledger',
-          );
-        }
-      }
-      await client.query('COMMIT');
-    } catch (err) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        broken = true;
-      }
-      throw err;
-    } finally {
-      client.release(broken);
-    }
+  /** What the packs declare, for the next start; and a checksum that v0.4 does not have, so that it does not start here. */
+  private async _record(q: Queryable, schema: OntologySchema, { declaration, packs }: Declared): Promise<void> {
+    const own = pgIdent(this._dataSchema);
+    await q.query(`CREATE TABLE IF NOT EXISTS ${own}."_declared_types" (n INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, declaration TEXT NOT NULL, packs JSONB NOT NULL, changed_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
+    await q.query(`INSERT INTO ${own}."_declared_types" (declaration, packs) VALUES ($1, $2)`, [declaration, JSON.stringify(packs)]);
+    await q.query(`CREATE TABLE IF NOT EXISTS ${own}."_schema_migrations" (version INT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), checksum TEXT)`);
+    await q.query(`INSERT INTO ${own}."_schema_migrations" (version, checksum) VALUES ($1, 'v0.5') ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum`, [schema.version]);
+  }
+
+  /** @internal Without the fields that no pack declares any more: their columns stay in the tables. */
+  _only<T extends OntologyObject | OntologyLink>(row: T): T {
+    const shown = this._shown.get(row._type);
+    if (!shown) return row;
+    for (const field of Object.keys(row)) if (!field.startsWith('_') && !shown.has(field)) delete (row as Record<string, unknown>)[field];
+    return row;
   }
 
   async getSchema(_ctx: RequestContext, version?: number): Promise<OntologySchema> {
@@ -529,7 +385,7 @@ export class PostgresStorageProvider implements StorageProvider {
 
   async createObject(ctx: RequestContext, type: string, properties: Record<string, unknown>): Promise<OntologyObject> {
     this._guardObject(type);
-    return pgCreateObject(this._pool, ctx, type, properties, this._dataSchema);
+    return this._only(await pgCreateObject(this._pool, ctx, type, properties, this._dataSchema));
   }
 
   async getObject(ctx: RequestContext, type: string, id: string): Promise<OntologyObject | null> {
@@ -538,12 +394,12 @@ export class PostgresStorageProvider implements StorageProvider {
     if (!obj) return null;
     // Follow SPI convention: return null for soft-deleted (like memory provider)
     if (obj._deletedAt) return null;
-    return obj;
+    return this._only(obj);
   }
 
   async updateObject(ctx: RequestContext, type: string, id: string, properties: Record<string, unknown>, expectedVersion?: number): Promise<OntologyObject> {
     this._guardObject(type);
-    return pgUpdateObject(this._pool, ctx, type, id, properties, this._dataSchema, undefined, expectedVersion);
+    return this._only(await pgUpdateObject(this._pool, ctx, type, id, properties, this._dataSchema, undefined, expectedVersion));
   }
 
   async deleteObject(ctx: RequestContext, type: string, id: string, mode: 'soft' | 'hard'): Promise<void> {
@@ -558,20 +414,26 @@ export class PostgresStorageProvider implements StorageProvider {
   async queryObjects(ctx: RequestContext, type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage> {
     this._guardObject(type);
     this._guardFilter('object', type, filter);
-    return withRetry(() => pgQueryObjects(this._pool, ctx, type, filter, options, this._dataSchema));
+    this._guardFields('object', type, (options?.orderBy ?? []).map((o) => o.field));
+    const page = await withRetry(() => pgQueryObjects(this._pool, ctx, type, filter, options, this._dataSchema));
+    page.items.forEach((item) => this._only(item));
+    return page;
   }
 
   async aggregateObjects(ctx: RequestContext, type: string, query: AggregateQuery): Promise<AggregateResult> {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
+    this._guardFields('object', type, aggregateFields(query));
     return withRetry(() => pgAggregateObjects(this._pool, ctx, type, query, this._dataSchema));
   }
 
   async searchObjects(ctx: RequestContext, type: string, query: SearchQuery): Promise<SearchResult> {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
-    const declared = this._guardSchema()?.objectTypes.find((t) => t.name === type)?.properties.map((p) => p.name) ?? [];
-    return withRetry(() => pgSearchObjects(this._pool, ctx, type, query, this._dataSchema, undefined, declared));
+    const declared = this._guardSchema()?.objectTypes.find((t) => t.name === type)?.properties.map((p) => p.name);
+    const found = await withRetry(() => pgSearchObjects(this._pool, ctx, type, query, this._dataSchema, undefined, declared));
+    found.hits.forEach(({ object }) => this._only(object));
+    return found;
   }
 
   async bulkMutate(ctx: RequestContext, request: BulkMutationRequest): Promise<BulkMutationResult> {
@@ -635,14 +497,14 @@ export class PostgresStorageProvider implements StorageProvider {
     const fromType = def?.fromType ?? 'unknown';
     const toType = def?.toType ?? 'unknown';
     const cardinality = def?.cardinality ?? 'MANY_TO_MANY';
-    return pgCreateLink(
+    return this._only(await pgCreateLink(
       this._pool, ctx, type,
       fromType, fromId,
       toType, toId,
       properties,
       cardinality,
       this._dataSchema,
-    );
+    ));
   }
 
   async getLink(ctx: RequestContext, type: string, linkId: string): Promise<OntologyLink | null> {
@@ -650,12 +512,12 @@ export class PostgresStorageProvider implements StorageProvider {
     const link = await withRetry(() => pgGetLink(this._pool, ctx, type, linkId, this._dataSchema));
     if (!link) return null;
     if (link._deletedAt) return null;
-    return link;
+    return this._only(link);
   }
 
   async updateLink(ctx: RequestContext, type: string, linkId: string, properties: Record<string, unknown>, expectedVersion?: number): Promise<OntologyLink> {
     this._guardLink(type);
-    return pgUpdateLink(this._pool, ctx, type, linkId, properties, this._dataSchema, undefined, expectedVersion);
+    return this._only(await pgUpdateLink(this._pool, ctx, type, linkId, properties, this._dataSchema, undefined, expectedVersion));
   }
 
   async deleteLink(ctx: RequestContext, type: string, linkId: string): Promise<void> {
@@ -673,9 +535,11 @@ export class PostgresStorageProvider implements StorageProvider {
     this._guardLink(linkType);
     const def = this._getLinkTypeDef(linkType);
     const endpoints = def ? { fromType: def.fromType, toType: def.toType } : undefined;
-    return withRetry(() =>
+    const page = await withRetry(() =>
       pgGetLinks(this._pool, ctx, objectId, linkType, direction, options, this._dataSchema, undefined, endpoints),
     );
+    page.items.forEach((item) => this._only(item));
+    return page;
   }
 
   async traverse(
@@ -685,7 +549,9 @@ export class PostgresStorageProvider implements StorageProvider {
     options?: TraversalOptions,
   ): Promise<TraversalResult> {
     this._guardPath(path);
-    return withRetry(() => pgTraverse(this._pool, ctx, startId, path, options, this._dataSchema));
+    const found = await withRetry(() => pgTraverse(this._pool, ctx, startId, path, options, this._dataSchema));
+    for (const row of [...found.nodes, ...found.edges]) this._only(row);
+    return found;
   }
 
   // ─── Schema guards (unknown type / filter field) ───
@@ -707,6 +573,11 @@ export class PostgresStorageProvider implements StorageProvider {
   /** @internal Throws INVALID_FILTER for a filter naming an undeclared field. */
   _guardFilter(kind: 'object' | 'link', type: string, filter: FilterExpression | undefined): void {
     assertFilterFields(this._guardSchema(), kind, type, filter);
+  }
+
+  /** @internal Throws VALIDATION_ERROR for a sort or an aggregate by an undeclared field. */
+  _guardFields(kind: 'object' | 'link', type: string, fields: readonly string[]): void {
+    assertFields(this._guardSchema(), kind, type, fields);
   }
 
   /** Each step's link type, and its filter against the step's target type. */
@@ -739,12 +610,14 @@ export class PostgresStorageProvider implements StorageProvider {
 
   async getObjectAtVersion(ctx: RequestContext, type: string, id: string, version: number): Promise<OntologyObject | null> {
     this._guardObject(type);
-    return withRetry(() => pgGetObjectAtVersion(this._pool, ctx, type, id, version, this._dataSchema));
+    const obj = await withRetry(() => pgGetObjectAtVersion(this._pool, ctx, type, id, version, this._dataSchema));
+    return obj && this._only(obj);
   }
 
   async getObjectAtTime(ctx: RequestContext, type: string, id: string, timestamp: DateTime): Promise<OntologyObject | null> {
     this._guardObject(type);
-    return withRetry(() => pgGetObjectAtTime(this._pool, ctx, type, id, timestamp, this._dataSchema));
+    const obj = await withRetry(() => pgGetObjectAtTime(this._pool, ctx, type, id, timestamp, this._dataSchema));
+    return obj && this._only(obj);
   }
 
   // ─── Indices ───

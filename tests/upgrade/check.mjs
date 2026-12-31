@@ -29,12 +29,14 @@ if (released) {
 
 /**
  * Tables a start must not change: all but OpenFGA's own, which are compared through
- * its API, and the two that every start writes to: the schema registry and the list of
- * loaded packs. The graph that v0.4.5 kept stays as it was.
+ * its API, and those that a start writes to: the schema registry, the list of loaded packs, and
+ * what the packs declared last. The graph that v0.4.5 kept stays as it was.
  */
 function ours(tables) {
-  const theirs = /^public\.(assertion|authorization_model|changelog|goose_db_version|store|tuple)$|^openfoundry\._(schema_registry|domain_packs)$/;
-  return Object.fromEntries(Object.entries(tables).filter(([table]) => !theirs.test(table)));
+  const theirs = /^public\.(assertion|authorization_model|changelog|goose_db_version|store|tuple)$|^(openfoundry|public)\._(schema_registry|domain_packs|schema_migrations|declared_types)$/;
+  // Saved sets have moved out of the schema of the graph.
+  const now = (table) => table.replace(/^openfoundry\._object_sets$/, 'public._object_sets');
+  return Object.fromEntries(Object.entries(tables).filter(([table]) => !theirs.test(table)).map(([table, digest]) => [now(table), digest]));
 }
 async function samePermissions() {
   const { model, tuples } = await permissions(openfgaStore);
