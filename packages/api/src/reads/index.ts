@@ -272,6 +272,11 @@ export function readsFor(deps: ApiDependencies, request: Pick<ResolverContext, '
   return reads;
 }
 
+/** To be called at each event of a subscription, all of which have one context: each is a request of its own. */
+export function forgetReads(request: object): void {
+  made.delete(request);
+}
+
 /** The form of an object in GraphQL and REST. One that is withheld has its ID and says so. */
 export function toJson(type: ObjectType, found: Shown | Withheld): Record<string, unknown> {
   const { hidden } = found;

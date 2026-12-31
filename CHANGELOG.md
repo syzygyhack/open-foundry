@@ -378,6 +378,8 @@ are called out under **Breaking changes**.
 
 ### Security
 
+- **An open subscription keeps to consent.** The first answer was kept for as long as it was open, so it went on giving the ward, bed and
+  consultant of a patient who had refused in the meantime.
 - **An answer no longer shows that somebody has refused consent.** If all that a caller had permission for was withheld, counts, later pages and
   errors were not quite those of a caller for whom there is nothing, in GraphQL, REST and saved sets. Where more than 1,000 records match, totals, `truncated` and pages can still differ.
 - **Links are only given out as those of the right type.** `GET /beds/{id}/links/AdmittedTo` with the ID of a patient gave that patient's admissions

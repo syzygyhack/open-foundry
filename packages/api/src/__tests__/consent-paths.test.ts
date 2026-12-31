@@ -144,6 +144,21 @@ describe('consent on the NHS pack', () => {
     expect((await env.rest('GET', '/api/v1/consultants/:id/links/:linkType', { id: consultant, linkType: 'Leads' }, undefined, { limit: '1' })).pagination).toMatchObject({ totalCount: 1, hasNextPage: true });
   });
 
+  it('asks for consent again at each event of an open subscription', async () => {
+    const pubsub = new PubSub();
+    const [ctx, { subscribe, resolve: resolveEvent }] = [env.context(), createIdFilteredSubscription(pubsub, 'patientChanged')];
+    const events = subscribe(null, { id: yes }, ctx);
+    const wardAfterEvent = async () => {
+      const next = events.next();
+      await pubsub.publish('patientChanged', { patientChanged: { changeType: 'UPDATED', object: { id: yes, _type: 'Patient' }, previousValues: null, causedBy: null, timestamp: '' } });
+      const { object } = await resolveEvent((await next).value, {}, ctx) as { object: Record<string, unknown> };
+      return (await env.resolvers.Patient.currentWard(object, {}, ctx))?.id ?? null;
+    };
+    expect(await wardAfterEvent()).toBe(ward);
+    await env.decide(yes, 'DENY');
+    expect(await wardAfterEvent()).toBeNull();
+  });
+
   it('refuses an aggregate over more subjects than it can check, rather than guess', async () => {
     const more = async (n: number) => {
       for (let i = 0; i < n; i++) await env.create('Patient', { nhsNumber: `n${i}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' });

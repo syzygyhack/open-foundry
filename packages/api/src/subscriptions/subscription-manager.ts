@@ -12,6 +12,7 @@ import type { ObjectEventData, LinkEventData } from '@openfoundry/engine';
 import type { EventBus } from '@openfoundry/engine';
 import { subjectFields } from '@openfoundry/engine';
 import { consentGateForType } from '../consent/subjects.js';
+import { forgetReads } from '../reads/index.js';
 import { wrapError } from '../graphql/errors.js';
 import type { AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { lowerFirst, toSnakeCase } from '../utils.js';
@@ -264,6 +265,8 @@ export class SubscriptionManager {
  * who that is.
  */
 async function eventFor(payload: unknown, topic: string, ctx: ResolverContext | undefined): Promise<ChangeEvent | undefined> {
+  // Consent can have changed since the event before.
+  if (ctx) forgetReads(ctx);
   const event = (payload as Record<string, ChangeEvent | undefined> | undefined)?.[topic];
   if (!event?.previousValues) return event;
   const { object: { id, _type: type }, previousValues } = event;
