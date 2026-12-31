@@ -118,7 +118,7 @@ function createMockDeps(): ApiDependencies {
     consentService: undefined,
     dataSubjects: new Map(),
     consentPurposes: [],
-    auditWriter: undefined,
+    auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
     storage: {} as unknown as ApiDependencies['storage'],
   };
 }

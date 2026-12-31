@@ -43,7 +43,8 @@ import { SchemaGuardError, assertAggregate, decimalFields, assertFields, assertO
 import { createLogger } from '@openfoundry/observability';
 import { generateAuditDDL, generateConsentDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
-import { auditIsSettled, moveOwnTables, settleOldAudit, settleSavedSets, typesUnderV04 } from './schema/own-tables.js';
+import { generateAccessDDL } from './access/index.js';
+import { moveOwnTables, ownTablesAreSettled, settleOldAudit, settleSavedSets, typesUnderV04 } from './schema/own-tables.js';
 import { columnTypes } from './column-value.js';
 import { columnOf, declarationOf, isOlder, noLongerAllowed, planChanges } from './schema/pack-changes.js';
 import type { Declared } from './schema/pack-changes.js';
@@ -319,12 +320,9 @@ export class PostgresStorageProvider implements StorageProvider {
 
     // The usual start: nothing has changed, and no lock is needed.
     const isLast = (await past(this._pool)).at(-1)?.declaration === now.declaration;
-    if (isLast && await auditIsSettled(this._pool)) {
+    if (isLast && await ownTablesAreSettled(this._pool)) {
       const { statements, record, outdated } = await plan(this._pool);
-      if (statements.length === 0 && !record) {
-        for (const stmt of generateConsentDDL()) await this._pool.query(stmt);
-        return this._applied(schema, fromVersion, outdated);
-      }
+      if (statements.length === 0 && !record) return this._applied(schema, fromVersion, outdated);
     }
 
     let old: true | undefined;
@@ -337,8 +335,12 @@ export class PostgresStorageProvider implements StorageProvider {
           const { statements, record, outdated } = await plan(q, true);
           old = outdated;
           await moveOwnTables(q);
-          await settleOldAudit(q);
-          for (const stmt of [...generateAuditDDL(), ...generateConsentDDL(), ...statements]) await q.query(stmt);
+          // Even a statement that finds nothing to do locks its table, against a request that has written there and goes on to an object.
+          if (!(await ownTablesAreSettled(q))) {
+            await settleOldAudit(q);
+            for (const stmt of [...generateAuditDDL(), ...generateConsentDDL(), ...generateAccessDDL()]) await q.query(stmt);
+          }
+          for (const stmt of statements) await q.query(stmt);
           if (!outdated) await settleSavedSets(q, schema);
           if (record) await this._record(q, schema, now);
         });

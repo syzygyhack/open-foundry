@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { applyConsentRecord, generateConsentRoutes } from '../consent/router.js';
 import { checkConsentSettings } from '../consent/settings.js';
 import { logger } from '../logger.js';
+import { fakeTransactions } from './fake-transactions.js';
 import type { ApiDependencies } from '../graphql/types.js';
 
 type Packs = Pick<ApiDependencies, 'dataSubjects' | 'consentPurposes'>;
@@ -13,7 +14,9 @@ function mockDeps(withConsent = true, recorderRoles?: readonly string[], packs: 
   const auditWrite = vi.fn().mockResolvedValue(undefined);
   const deps = {
     consentService: withConsent ? { recordConsent } : undefined,
-    auditWriter: { write: auditWrite },
+    ...fakeTransactions(auditWrite),
+    schema: { objectTypes: ['Patient', 'Customer'].map((name) => ({ name })) },
+    objectManager: { query: async (_type: string, { value }: { value: string }) => ({ items: [{ _id: value }] }) },
     ...(recorderRoles ? { consentRecorderRoles: recorderRoles } : {}),
     ...packs,
   } as unknown as ApiDependencies;
@@ -32,7 +35,7 @@ describe('applyConsentRecord', () => {
     const r = await applyConsentRecord(d.deps, { subject: 'p-1', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(true);
     expect(r.data).toMatchObject({ subject: 'p-1', purpose: 'DIRECT_CARE', decision: 'GRANT', recorded: true });
-    expect(d.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default');
+    expect(d.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default', expect.anything(), 'u1');
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
       // No check of consent, which `consentDecision` is about.
       detail: { result: 'success', subjectType: 'Patient', purpose: 'DIRECT_CARE', decision: 'GRANT' },
@@ -44,7 +47,7 @@ describe('applyConsentRecord', () => {
       d.deps, { subject: 'p-1', purpose: 'RESEARCH', decision: 'deny', evidence: 'verbal' }, ADMIN, 'default', 't1',
     );
     expect(r.ok).toBe(true);
-    expect(d.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'RESEARCH', 'DENY', 'verbal', 'default');
+    expect(d.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'RESEARCH', 'DENY', 'verbal', 'default', expect.anything(), 'u1');
   });
 
   it('denies a non-recorder role (403) and audits the denial', async () => {
@@ -68,7 +71,7 @@ describe('applyConsentRecord', () => {
     const nd = mockDeps(true, ['admin', 'nurse_in_charge', 'clinician']);
     const r = await applyConsentRecord(nd.deps, { subject: 'p-1', decision: 'GRANT' }, NURSE, 'default', 't1');
     expect(r.ok).toBe(true);
-    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default');
+    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default', expect.anything(), 'u3');
   });
 
   it('audits consent as a pack-agnostic "consent" object, not "patient"', async () => {
@@ -116,7 +119,7 @@ describe('applyConsentRecord', () => {
     const nd = mockDeps(true, undefined, BANK);
     const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'KYC', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(true);
-    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'cust-1' }, 'KYC', 'GRANT', undefined, 'default');
+    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'cust-1' }, 'KYC', 'GRANT', undefined, 'default', expect.anything(), 'u1');
   });
 
   it('rejects an NHS purpose that no pack names', async () => {
@@ -130,7 +133,7 @@ describe('applyConsentRecord', () => {
   it('takes the only type of person, and that type\'s purpose, if none is given', async () => {
     const nd = mockDeps(true, undefined, BANK);
     expect((await applyConsentRecord(nd.deps, { subject: 'c-1', decision: 'GRANT' }, ADMIN, 'default', 't1')).data).toMatchObject({ purpose: 'KYC' });
-    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'c-1' }, 'KYC', 'GRANT', undefined, 'default');
+    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'c-1' }, 'KYC', 'GRANT', undefined, 'default', expect.anything(), 'u1');
   });
 
   it('asks for the type if there are several', async () => {
@@ -141,7 +144,7 @@ describe('applyConsentRecord', () => {
     for (const subjectType of ['Ward', 'constructor', 7]) expect(await record({ subjectType })).toMatchObject({ ok: false, code: 'INVALID_SUBJECT_TYPE' });
     expect(nd.recordConsent).not.toHaveBeenCalled();
     expect((await record({ subjectType: 'Customer' })).data).toMatchObject({ purpose: 'KYC' });
-    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'x-1' }, 'KYC', 'GRANT', undefined, 'default');
+    expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'x-1' }, 'KYC', 'GRANT', undefined, 'default', expect.anything(), 'u1');
     expect(nd.auditWrite).toHaveBeenLastCalledWith(expect.objectContaining({ detail: expect.objectContaining({ subjectType: 'Customer' }) }));
   });
 

@@ -63,9 +63,9 @@ export class ConsentError extends Error {
  * tests use the in-memory implementation.
  */
 export interface ConsentStore {
-  /** Store a consent record, within `txn` if the store can take part in it. */
+  /** Store a decision, within `txn` if the store can take part in it. */
   put(
-    record: import("@openfoundry/spi").ConsentRecord,
+    record: import("@openfoundry/spi").ConsentRecord & { subjectType: string },
     tenantId?: string,
     txn?: import("@openfoundry/spi").Transaction,
   ): Promise<void>;

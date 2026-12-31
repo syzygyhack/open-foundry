@@ -110,7 +110,7 @@ beforeAll(async () => {
   const linkManager = new LinkManager({ storage, schema, eventEmitter });
   const same = (data: object) => ({ data, _redactedFields: ['beds'] });
   deps = {
-    schema, storage, objectManager, linkManager, objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
+    schema, storage, auditWriter: { write: async () => undefined }, objectManager, linkManager, objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
     dataSubjects: new Map([['Nurse', { purpose: 'CARE' }]]), consentPurposes: ['CARE'],
     // Everybody consents.
     consentService: { checkConsentBatch: async (people: unknown[]) => people.map(() => ({ allowed: true })) },
@@ -229,6 +229,7 @@ describe('the OpenAPI document', () => {
     await ask('POST', '/api/v1/consent', 400, { body: {} });
     (deps as any).consentService = { recordConsent: async () => undefined };
     await ask('POST', '/api/v1/consent', 200, { body: { subject: nurse, decision: 'GRANT' } });
+    await ask('POST', '/api/v1/consent', 404, { body: { subject: 'nobody', decision: 'GRANT' } });
   });
 });
 

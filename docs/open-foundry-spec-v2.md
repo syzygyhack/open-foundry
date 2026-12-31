@@ -2197,6 +2197,8 @@ An audit record MUST NOT hold the values of fields, evidence of consent, or text
 
 Audit records are stored in an append-only log, separate from the ontology store. The database refuses to modify or delete them. The one exception is that the values in a record of v0.4 can be taken out. Retention is configurable per deployment.
 
+A grant, a revocation or a decision about consent that is made through the API is stored in one transaction with its audit record. If the record cannot be stored, nothing has changed. The record of an action, which can also hold decisions, is written just after it commits.
+
 Audit records MUST include the OpenTelemetry `traceId` so that they can be correlated with distributed traces for debugging.
 
 #### 7.2.1 Audit Query API
@@ -2251,6 +2253,8 @@ Audit query access MUST be restricted to users with the `audit:read` permission.
 ### 7.3 Consent Management
 
 > **Partly built.** `restrictions` is not used. There is no API to read consent records or manage opt-outs.
+
+Every decision is kept, with the type and ID of the person, the purpose, the evidence, and who recorded it and when. The last one for a person and purpose counts. A decision is only taken for somebody whom the tenant has, deleted or not.
 
 The consent layer is **integrated into the Action and Query execution pipelines** (not a standalone bolt-on). When activated by a Domain Pack, consent checks run as part of every data access operation.
 

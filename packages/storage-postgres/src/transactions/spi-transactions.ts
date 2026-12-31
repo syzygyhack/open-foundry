@@ -16,8 +16,9 @@ export function registerSpiTransaction(txn: Transaction, pool: Pool, tx: PgTrans
   transactions.set(txn, { pool, tx });
 }
 
-/** The PgTransaction behind `txn`, if it belongs to `pool`. */
+/** The PgTransaction behind `txn`. One that is not on `pool` is refused: what is written beside it would stay when it is rolled back. */
 export function pgTransactionOf(pool: Pool, txn: Transaction | undefined): PgTransaction | undefined {
   const entry = txn && transactions.get(txn);
-  return entry?.pool === pool ? entry.tx : undefined;
+  if (txn && entry?.pool !== pool) throw new Error('The transaction is not on this database');
+  return entry?.tx;
 }

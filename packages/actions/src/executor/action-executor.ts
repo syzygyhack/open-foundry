@@ -892,6 +892,7 @@ export class ActionExecutor {
       evidence ?? undefined,
       reqCtx.tenantId,
       txn,
+      (context['actor'] as ActionActor).id,
     );
     // The evidence stays with the consent.
     written.consent.push({ subjectType: person._type, subject: person._id, purpose, decision });

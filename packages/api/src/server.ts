@@ -33,7 +33,7 @@ import helmet from 'helmet';
 import { expressMiddleware } from '@as-integrations/express5';
 import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresSchemaRegistry, PostgresObjectSetStore } from '@openfoundry/storage-postgres';
+import { PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore } from '@openfoundry/storage-postgres';
 import {
   ObjectManager,
   LinkManager,
@@ -530,6 +530,7 @@ async function main(): Promise<void> {
     manifestRegistry,
     objectSetManager,
     auditWriter: securityAuditWriter,
+    ...(storage instanceof PostgresStorageProvider && { grants: new PostgresGrantStore(storage.pool) }),
     grantAllowlist,
     granterRoles,
     consentRecorderRoles,

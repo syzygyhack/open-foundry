@@ -121,14 +121,17 @@ export class ConsentService implements ConsentManager {
     evidence?: string,
     tenantId?: string,
     txn?: Transaction,
+    recordedBy?: string,
   ): Promise<void> {
     return withSpan(tracer, "consent.record", {}, async () => {
-      const record: ConsentRecord = {
+      const record = {
+        subjectType: subject.type,
         subjectId: subject.id,
         purpose,
         decision,
         grantedAt: new Date().toISOString(),
         evidence,
+        recordedBy,
       };
       await this.store.put(record, tenantId, txn);
     });

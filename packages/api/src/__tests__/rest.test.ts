@@ -187,7 +187,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     consentService: undefined,
     dataSubjects: new Map(),
     consentPurposes: [],
-    auditWriter: undefined,
+    auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
     storage: {
       getObjectAtVersion: vi.fn(),
     } as unknown as ApiDependencies['storage'],

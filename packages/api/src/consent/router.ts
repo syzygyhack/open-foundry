@@ -12,12 +12,12 @@
  * the patient that was there before.
  */
 
-import type { ERROR_CODES } from '@openfoundry/spi';
-import type { ConsentSubject } from '@openfoundry/spi';
+import type { ConsentSubject, ERROR_CODES, Transaction } from '@openfoundry/spi';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import type { RestRoute, RestRequest, RestResponse } from '../rest/types.js';
 import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';
+import { auditFailure, isStored, together } from '../together.js';
 
 /**
  * Generic default roles permitted to record consent. `admin` is the universal
@@ -30,7 +30,7 @@ export const DEFAULT_CONSENT_RECORDER_ROLES = ['admin'] as const;
 export interface ConsentChangeResult {
   ok: boolean;
   code?: keyof typeof ERROR_CODES;
-  category?: 'validation' | 'authorization' | 'system';
+  category?: 'validation' | 'authorization' | 'not_found' | 'system';
   message?: string;
   data?: Record<string, unknown>;
 }
@@ -49,7 +49,8 @@ function callerCanRecord(roles: string[], recorderRoles: readonly string[]): boo
 
 /**
  * Core consent-record logic shared by REST and GraphQL: validate → authorize
- * (recorder role) → record → audit.
+ * (recorder role) → check that the tenant has the person → record, together with
+ * the audit.
  */
 export async function applyConsentRecord(
   deps: ApiDependencies,
@@ -82,14 +83,14 @@ export async function applyConsentRecord(
 
   // The audited object is the consent record itself, not one of a pack. The person is only named
   // once the caller may record it: until then the ID is what somebody typed, which can be anything.
-  const audit = (named: boolean, code: string | undefined, result: 'success' | 'denied' | 'error') => deps.auditWriter?.write({
+  const audit = (named: boolean, code: string | undefined, result: 'success' | 'denied' | 'error', txn?: Transaction) => deps.auditWriter.write({
     tenantId,
     actor: { type: 'user', id: actor.id, roles: actor.roles },
     operation: { type: 'update', objectType: 'consent', ...(named && { objectId: id }) },
     ...(code !== undefined && { code }),
     detail: { result, subjectType: type, purpose, decision },
     traceId,
-  });
+  }, txn);
 
   if (!callerCanRecord(actor.roles, recorderRoles)) {
     await audit(false, 'FORBIDDEN', 'denied');
@@ -100,13 +101,23 @@ export async function applyConsentRecord(
     return { ok: false, code: 'CONSENT_NOT_CONFIGURED', category: 'system', message: 'Consent service is not configured.' };
   }
 
+  // A decision for an ID that was mistyped would be lost, and nobody would know.
+  const ctx = { tenantId, actorId: actor.id, ...(traceId ? { traceId } : {}) };
+  if (!(await isStored(deps, deps.schema.objectTypes.find((o) => o.name === type)!, id, ctx))) {
+    await audit(false, 'OBJECT_NOT_FOUND', 'denied');
+    return { ok: false, code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `${type} ${id} not found` };
+  }
+
+  const { consentService } = deps;
   try {
-    await deps.consentService.recordConsent(subject, purpose, decision, evidence, tenantId);
-    await audit(true, undefined, 'success');
+    await together(deps, ctx, async (txn) => {
+      await consentService.recordConsent(subject, purpose, decision, evidence, tenantId, txn, actor.id);
+      await audit(true, undefined, 'success', txn);
+    });
     return { ok: true, data: { subject: id, purpose, decision, recorded: true } };
   } catch (err) {
     logger.error({ err, traceId }, 'Consent write failed');
-    await audit(true, 'CONSENT_WRITE_FAILED', 'error');
+    await auditFailure(() => audit(true, 'CONSENT_WRITE_FAILED', 'error'));
     // The log has the reason; the caller gets a general one, as an error of the database names hosts and ports.
     return { ok: false, code: 'CONSENT_WRITE_FAILED', category: 'system', message: 'Consent write failed' };
   }

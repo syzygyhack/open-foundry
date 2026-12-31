@@ -137,7 +137,7 @@ export async function observe() {
 
 const eachTable = (columns) => {
   const tables = sql(`SELECT quote_ident(schemaname) || '.' || quote_ident(tablename) FROM pg_tables
-    WHERE schemaname IN ('public', 'openfoundry', 'consent', 'audit', 'lineage') ORDER BY 1`).split('\n');
+    WHERE schemaname IN ('public', 'openfoundry', 'consent', 'audit', 'lineage', 'access') ORDER BY 1`).split('\n');
   return Object.fromEntries(sql(tables.map((t) => `SELECT '${t}', ${columns} FROM ${t} t`).join(' UNION ALL ') + ' ORDER BY 1')
     .split('\n').map((line) => line.split('|')));
 };
@@ -151,7 +151,7 @@ const digest = (row) => {
 export const contents = () => digest('to_jsonb(t)');
 /** Without the columns that v0.4 does not have. */
 export const contentsOfV04 = () => digest(`to_jsonb(t) - CASE WHEN t.tableoid = 'audit.audit_records'::regclass
-  THEN ARRAY['tenant_id', 'pack', 'pack_version', 'changes', 'code'] ELSE ARRAY['_written_by'] END`);
+  THEN ARRAY['tenant_id', 'pack', 'pack_version', 'changes', 'code'] ELSE ARRAY['_written_by', 'subject_type', 'recorded_by'] END`);
 /** Whom each table names as the writer of what it holds. */
 export const writers = () => eachTable(`coalesce(string_agg(DISTINCT to_jsonb(t) ->> '_written_by', ','), '')`);
 

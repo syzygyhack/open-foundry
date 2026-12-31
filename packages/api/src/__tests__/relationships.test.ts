@@ -6,6 +6,7 @@ import {
 } from '../relationships/router.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import { logger } from '../logger.js';
+import { fakeTransactions } from './fake-transactions.js';
 import type { ApiDependencies, ResolverContext, AuthenticatedUserInfo } from '../graphql/types.js';
 import type { RestRoute } from '../rest/types.js';
 
@@ -54,7 +55,7 @@ function mockDeps(granterRoles?: readonly string[]) {
     schema: { objectTypes: [{ name: 'Patient' }] },
     objectManager: { query },
     authorizationService: { writeRelationship, deleteRelationship },
-    auditWriter: { write: auditWrite },
+    ...fakeTransactions(auditWrite),
     ...(granterRoles ? { granterRoles } : {}),
   } as unknown as ApiDependencies;
   return { deps, query, writeRelationship, deleteRelationship, auditWrite };

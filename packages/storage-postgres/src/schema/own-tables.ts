@@ -4,6 +4,7 @@ import { assertFilterFields, isDecimal } from '@openfoundry/spi';
 import type { AggregateQuery, FilterExpression, OntologySchema } from '@openfoundry/spi';
 import type { Queryable } from '../transactions/index.js';
 import { NEW_AUDIT_COLUMNS } from './ddl-audit.js';
+import { NEW_CONSENT_COLUMNS } from './ddl-consent.js';
 
 /**
  * Moves them to "public" from wherever the search_path of this role leads: in the default stack
@@ -79,10 +80,12 @@ function withForms(node: FilterExpression, fields: ReadonlyMap<string, string>):
   return { ...(and ? { and: and.map((n) => withForms(n, fields)) } : {}), ...(or ? { or: or.map((n) => withForms(n, fields)) } : {}), ...(not ? { not: withForms(not, fields) } : {}) };
 }
 
-/** Whether the audit table has all that this release needs. */
-export async function auditIsSettled(q: Queryable): Promise<boolean> {
-  const { rows } = await q.query<{ name: string }>(`SELECT quote_ident(column_name) name FROM information_schema.columns WHERE table_schema = 'audit' AND table_name = 'audit_records'`);
-  return NEW_AUDIT_COLUMNS.every((column) => rows.some(({ name }) => column.replaceAll('"', '').startsWith(`${name} `)));
+/** Whether the tables for audit, consent and access have all that this release needs. */
+export async function ownTablesAreSettled(q: Queryable): Promise<boolean> {
+  const { rows } = await q.query<{ of: string; name: string }>(`SELECT table_schema || '.' || table_name AS "of", quote_ident(column_name) name FROM information_schema.columns WHERE table_schema IN ('audit', 'consent', 'access')`);
+  const has = (table: string, columns: readonly string[]): boolean => columns.every((column) => rows.some(({ of, name }) => of === table && column.replaceAll('"', '').startsWith(`${name} `)));
+  return has('audit.audit_records', NEW_AUDIT_COLUMNS) && has('consent.consent_records', NEW_CONSENT_COLUMNS)
+    && ['consent.opt_outs', 'access.grants', 'access.consent', 'access.opt_outs'].every((table) => rows.some(({ of }) => of === table));
 }
 
 /**

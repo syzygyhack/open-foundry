@@ -215,9 +215,10 @@ Two things worth knowing before you rely on the defaults:
   subject at one of them refuses consent.
 - **Audit covers governed actions**, plus relationship grants and consent
   records. It names fields and versions, not values, and the database refuses
-  to change a record. Bootstrap seeds run outside that pipeline and are not audited. The
-  record is written just after the action commits, so if the audit store is
-  down at that moment the action stands and the gap appears only in the log.
+  to change a record. Bootstrap seeds run outside that pipeline and are not audited. A grant or a decision about
+  consent through the API is stored together with its record, or not at all. The
+  record of an action is written just after it commits, so if the audit store is down at that moment
+  the action stands and the gap appears only in the log.
 
 Supply chain: releases carry a CycloneDX SBOM and a build provenance
 attestation; GitHub Actions are pinned to commit SHAs; CI fails on

@@ -37,6 +37,8 @@ are called out under **Breaking changes**.
   the chart set it, so they are not affected. If you run the image in another way, set it, and see *Security* below.
 - **In production `DOMAIN_PACKS` is required,** in the chart `domainPacks`. Without a name, every pack in the image was
   loaded. The `version` of a pack in the chart is gone; nothing read it.
+- **Consent can only be recorded for somebody who exists.** An ID that the tenant does not have is a 404 (`OBJECT_NOT_FOUND`). A mistyped one was accepted, so that the
+  refusal of a patient was lost and nobody was told.
 - **A consent request has to state its `decision`,** `GRANT` or `DENY`. In GraphQL it is the enum
   `ConsentDecision`: a variable for it alone is a `ConsentDecision!`, and it is written without quotes in a query.
 - **A filter on a field that refers to an object takes an ID:** `purchaseOrders(filter: { supplier: { eq: "..." } })`. It
@@ -347,6 +349,7 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **A recorded decision about consent says who recorded it,** and the type of the person: columns `recorded_by` and `subject_type` of `consent.consent_records`. They are empty in older records.
 - **The database says what wrote each version of an object,** in the column `_written_by` of its table and its history: the ID of the action, or the seed. A link has no history
   and names what changed it last. What v0.4 wrote stays without. Stop the gateways of v0.4 before the first start of this release: they do not know the column.
 - **The type `Decimal`,** for numbers that must be exact, with up to 29 digits before the point and 9 after it. It is exact in storage, filters, sorting,
@@ -474,6 +477,9 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **A grant, a revocation or a decision about consent through the API is stored together with its audit record,** or not at all. If the audit failed, the change stood without a record, and the caller got
+  an error.
+- **To take a permission away waits for a grant of the same one that is under way.** It could be confirmed first, and the access came after it.
 - **FHIR searches find patients in development mode.** They found nobody.
 - **FHIR and CDM lists no longer leave out patients because others refuse.** They took the first 100, or 1,000 for an export, and then removed those who
   refuse, so a search gave fewer than there are. `truncated` and `X-CDM-Export-Truncated` now speak only of what the caller may see, unless more than 1,000 match.

@@ -30,11 +30,15 @@ export interface FieldRestriction {
 }
 
 export interface ConsentRecord {
+  /** The name of the object type. Records of v0.4 do not have it. */
+  subjectType?: string;
   subjectId: string;
   purpose: DataPurpose;
   decision: 'GRANT' | 'DENY';
   grantedAt: string;
   evidence?: string;
+  /** The user who recorded it. Records of v0.4 do not have it. */
+  recordedBy?: string;
 }
 
 export interface ConsentManager {
@@ -52,6 +56,7 @@ export interface ConsentManager {
     evidence?: string,
     tenantId?: string,
     txn?: Transaction,
+    recordedBy?: string,
   ): Promise<void>;
   revokeConsent(subject: ConsentSubject, purpose: DataPurpose, reason: string, tenantId?: string): Promise<RevocationResult>;
   getConsentRecord(subject: ConsentSubject, tenantId?: string): Promise<ConsentRecord[]>;

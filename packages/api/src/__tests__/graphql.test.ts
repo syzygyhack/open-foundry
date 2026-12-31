@@ -16,6 +16,7 @@ import type { ParsedSchema } from '@openfoundry/odl';
 import type { OntologyObject, ObjectPage } from '@openfoundry/spi';
 import type { ActionResult } from '@openfoundry/actions';
 import { generateResolvers } from '../graphql/resolver-generator.js';
+import { fakeTransactions } from './fake-transactions.js';
 import { buildConnection, encodeCursor, decodeCursor, resolvePagination } from '../graphql/pagination.js';
 import { createOpenFoundryError, wrapError } from '../graphql/errors.js';
 import type { ApiDependencies, ResolverContext, AuthenticatedUserInfo } from '../graphql/types.js';
@@ -183,7 +184,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     consentService: undefined,
     dataSubjects: new Map(),
     consentPurposes: ['DIRECT_CARE'],
-    auditWriter: undefined,
+    auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
     storage: {} as unknown as ApiDependencies['storage'],
   };
 }
@@ -1182,7 +1183,7 @@ describe('GraphQL relationship resolvers', () => {
     deps.authorizationService = {
       ...deps.authorizationService, writeRelationship, deleteRelationship,
     } as unknown as ApiDependencies['authorizationService'];
-    deps.auditWriter = { write: vi.fn().mockResolvedValue(undefined) } as unknown as ApiDependencies['auditWriter'];
+    Object.assign(deps, fakeTransactions(async () => undefined));
     vi.mocked(deps.objectManager.query).mockResolvedValue(
       { items: [{ _id: 'p-1' }], totalCount: 1, hasNextPage: false } as never);
     deps.grantAllowlist = new Map([['patient', new Set(['clinician'])]]);
@@ -1229,7 +1230,8 @@ describe('GraphQL recordConsent resolver', () => {
     const recordConsent = vi.fn().mockResolvedValue(undefined);
     deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
     deps.consentService = { recordConsent } as unknown as ApiDependencies['consentService'];
-    deps.auditWriter = { write: vi.fn().mockResolvedValue(undefined) } as unknown as ApiDependencies['auditWriter'];
+    vi.mocked(deps.objectManager.query).mockResolvedValue({ items: [{ _id: 'p-1' }], totalCount: 1, hasNextPage: false } as never);
+    Object.assign(deps, fakeTransactions(async () => undefined));
     return { parsed, deps, recordConsent };
   }
 
@@ -1241,7 +1243,7 @@ describe('GraphQL recordConsent resolver', () => {
       null, { input: { subject: 'p-1', decision: 'GRANT' } }, ctx,
     );
     expect(res.recorded).toBe(true);
-    expect(recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'tenant-1');
+    expect(recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'tenant-1', expect.anything(), ctx.user.id);
   });
 
   it('throws for a non-recorder caller', async () => {

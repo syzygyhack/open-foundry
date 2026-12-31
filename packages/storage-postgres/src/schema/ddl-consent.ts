@@ -17,6 +17,9 @@
  * consent tables without tenant_id are upgraded in-place.
  */
 
+/** Not in v0.4. They may be null, as nobody can tell what an old record should have. */
+export const NEW_CONSENT_COLUMNS = ['"subject_type" TEXT', '"recorded_by" TEXT'] as const;
+
 /**
  * Generate DDL for the consent schema and tables.
  */
@@ -35,6 +38,7 @@ export function generateConsentDDL(): string[] {
   "decision" TEXT NOT NULL,
   "granted_at" TIMESTAMPTZ NOT NULL,
   "evidence" TEXT,
+${NEW_CONSENT_COLUMNS.map((column) => `  ${column}`).join(',\n')},
   PRIMARY KEY ("seq")
 );`);
 
@@ -42,6 +46,8 @@ export function generateConsentDDL(): string[] {
   statements.push(
     `ALTER TABLE "consent"."consent_records" ADD COLUMN IF NOT EXISTS "tenant_id" TEXT NOT NULL DEFAULT 'default';`
   );
+
+  statements.push(`ALTER TABLE "consent"."consent_records" ${NEW_CONSENT_COLUMNS.map((column) => `ADD COLUMN IF NOT EXISTS ${column}`).join(', ')};`);
 
   // Drop old non-tenant-scoped index (if it exists) and create tenant-scoped one
   statements.push(

@@ -224,7 +224,7 @@ function governancePaths(): Json {
         },
         responses: {
           '200': answer('Consent recorded', object({ data: object({ subject: { type: 'string' }, purpose: { type: 'string' }, decision: { type: 'string', enum: ['GRANT', 'DENY'] }, recorded: { type: 'boolean' } }) })),
-          ...refusals({ '400': 'Validation error (unknown purpose / missing or invalid decision / missing subject)', '403': 'Caller lacks a consent-recorder role' }), ...ALWAYS,
+          ...refusals({ '400': 'Validation error (unknown purpose / missing or invalid decision / missing subject)', '403': 'Caller lacks a consent-recorder role', '404': 'The tenant has nobody with this ID' }), ...ALWAYS,
         },
       },
     },

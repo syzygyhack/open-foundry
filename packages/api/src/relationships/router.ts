@@ -18,14 +18,16 @@
  *   `admin`; configurable per deployment via deps.granterRoles, e.g. an NHS
  *   deployment adds nurse_in_charge). Unauthorized callers are denied (403) and
  *   the denial is audited.
- * - audit: every grant/revoke (and every denial) emits an audit record — the
- *   underlying writeRelationship/deleteRelationship primitives do not.
+ * - audit: every grant/revoke (and every denial) has an audit record, and is not
+ *   made if that cannot be stored.
  */
 
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import type { RestRoute, RestRequest, RestResponse } from '../rest/types.js';
+import type { Transaction } from '@openfoundry/spi';
 import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';
+import { auditFailure, isStored, together } from '../together.js';
 import { toSnakeCase } from '../utils.js';
 
 /** objectType (snake_case) → set of directly-grantable `[user]` relations. */
@@ -116,7 +118,7 @@ export interface RelationshipChangeResult {
 /**
  * Core grant/revoke logic shared by the REST routes and the GraphQL resolvers:
  * parse → validate allowlist → authorize (granter role) → check the object is in
- * the caller's tenant → write → audit. Every grant/revoke and every denial is
+ * the caller's tenant → write, together with the audit. Every grant/revoke and every denial is
  * audited. OpenFGA tuples carry no tenant, so nothing after this would stop a
  * granter in one tenant from changing access to another's objects.
  */
@@ -139,7 +141,8 @@ export async function applyRelationshipChange(
   const grantable = allowlist.get(objectTypeSnake);
 
   // Validate the relation is directly grantable (never computed/link relations).
-  if (!grantable || !grantable.has(parsed.relation)) {
+  const objectType = deps.schema.objectTypes.find((o) => toSnakeCase(o.name) === objectTypeSnake);
+  if (!objectType || !grantable?.has(parsed.relation)) {
     return {
       ok: false, code: 'INVALID_RELATION', category: 'validation',
       message:
@@ -152,14 +155,14 @@ export async function applyRelationshipChange(
   const resource = `${objectTypeSnake}:${parsed.objectId}`;
   // Whom and what the caller names is only recorded once the object is found in their tenant.
   // Until then it is what somebody typed, which can be anything.
-  const audit = (found: boolean, code: string | undefined, result: 'success' | 'denied' | 'error') => deps.auditWriter?.write({
+  const audit = (found: boolean, code: string | undefined, result: 'success' | 'denied' | 'error', txn?: Transaction) => deps.auditWriter.write({
     tenantId: actor.tenantId,
     actor: { type: 'user', id: actor.id, roles: actor.roles },
     operation: { type: action === 'grant' ? 'link' : 'unlink', objectType: objectTypeSnake, ...(found && { objectId: parsed.objectId }) },
     ...(code !== undefined && { code }),
     detail: { result, relation: parsed.relation, ...(found && { subject }) },
     traceId,
-  });
+  }, txn);
 
   // Authorization gate: only granter roles may grant/revoke. Audit denials.
   if (!callerCanGrant(actor.roles, granterRoles)) {
@@ -170,38 +173,28 @@ export async function applyRelationshipChange(
     };
   }
 
-  // Soft-deleted objects count, so access to one can still be revoked. A type
-  // that exists only in the permission model has no stored object, or tenant.
-  const objectType = deps.schema.objectTypes.find((o) => toSnakeCase(o.name) === objectTypeSnake);
-  if (objectType) {
-    const found = await deps.objectManager.query(
-      objectType.name,
-      { field: '_id', operator: 'eq', value: parsed.objectId },
-      { limit: 1, offset: 0, includeDeleted: true },
-      { tenantId: actor.tenantId, actorId: actor.id, ...(traceId ? { traceId } : {}) },
-    );
-    if (found.items.length === 0) {
-      const message = `${objectType.name} ${parsed.objectId} not found`;
-      await audit(false, 'OBJECT_NOT_FOUND', 'denied');
-      return { ok: false, code: 'OBJECT_NOT_FOUND', category: 'not_found', message };
-    }
+  const ctx = { tenantId: actor.tenantId, actorId: actor.id, ...(traceId ? { traceId } : {}) };
+  if (!(await isStored(deps, objectType, parsed.objectId, ctx))) {
+    await audit(false, 'OBJECT_NOT_FOUND', 'denied');
+    return { ok: false, code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `${objectType.name} ${parsed.objectId} not found` };
   }
 
+  const grant = { tenantId: actor.tenantId, objectType: objectType.name, objectId: parsed.objectId, relation: parsed.relation, userId: subject.replace(/^user:/, '') };
   try {
-    if (action === 'grant') {
-      await deps.authorizationService.writeRelationship(subject, parsed.relation, resource);
-    } else {
-      await deps.authorizationService.deleteRelationship(subject, parsed.relation, resource);
-    }
-    await audit(true, undefined, 'success');
+    await together(deps, ctx, async (txn) => {
+      await (action === 'grant' ? deps.grants?.add(grant, actor.id, txn) : deps.grants?.remove(grant, txn));
+      await audit(true, undefined, 'success', txn);
+      // Last, so that nothing before it can fail once OpenFGA has it.
+      await (action === 'grant' ? deps.authorizationService.writeRelationship(subject, parsed.relation, resource) : deps.authorizationService.deleteRelationship(subject, parsed.relation, resource));
+    });
     return {
       ok: true,
       data: { subject, relation: parsed.relation, object: resource, [action === 'grant' ? 'granted' : 'revoked']: true },
     };
   } catch (err) {
     logger.error({ err, traceId }, 'Relationship write failed');
-    // It may have been written before it failed, so that the record says what.
-    await audit(true, 'RELATIONSHIP_WRITE_FAILED', 'error');
+    // OpenFGA may have taken it before it failed, so that the record says what.
+    await auditFailure(() => audit(true, 'RELATIONSHIP_WRITE_FAILED', 'error'));
     // The log has the reason; the caller gets a general one, as for consent.
     return { ok: false, code: 'RELATIONSHIP_WRITE_FAILED', category: 'system', message: 'Relationship write failed' };
   }

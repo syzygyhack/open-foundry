@@ -12,7 +12,9 @@
  */
 
 import type { Pool } from 'pg';
-import type { AuditRecord, AuditActor, AuditOperation, AuditDetail } from '@openfoundry/spi';
+import type { AuditRecord, AuditActor, AuditOperation, AuditDetail, Transaction } from '@openfoundry/spi';
+import { resolveQueryable } from '../transactions/index.js';
+import { pgTransactionOf } from '../transactions/spi-transactions.js';
 
 // ---------------------------------------------------------------------------
 // Filter type (structurally compatible with @openfoundry/security AuditQueryFilter)
@@ -42,13 +44,13 @@ export class PostgresAuditStore {
   }
 
   /**
-   * Append an audit record to the store.
+   * Append an audit record to the store, as part of `txn` if it is a transaction on this database.
    * Records are immutable — no updates or deletes are ever performed.
    */
-  async append(record: AuditRecord): Promise<void> {
+  async append(record: AuditRecord, txn?: Transaction): Promise<void> {
     const detail: AuditDetail = record.detail;
 
-    await this.pool.query(
+    await resolveQueryable(this.pool, pgTransactionOf(this.pool, txn)).query(
       `INSERT INTO "audit"."audit_records"
         ("id", "timestamp", "trace_id",
          "actor_type", "actor_id", "actor_roles", "actor_ip",

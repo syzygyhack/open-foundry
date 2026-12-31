@@ -43,6 +43,7 @@ function mockDeps(): ApiDependencies {
   return {
     schema: schema,
     dataSubjects: new Map(),
+    auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
     consentPurposes: [],
     authenticator: {} as ApiDependencies['authenticator'],
     storage: {} as ApiDependencies['storage'],

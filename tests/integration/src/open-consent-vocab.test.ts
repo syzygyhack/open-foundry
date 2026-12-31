@@ -62,6 +62,15 @@ async function postConsent(body: Record<string, unknown>): Promise<{ status: num
   return { status: res.status, json: (await res.json()) as ConsentResponse };
 }
 
+async function openFile(name: string): Promise<string> {
+  const opened = await fetch(`${CONFIG.restBaseUrl}/actions/OpenFile`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }),
+  });
+  const { data } = (await opened.json()) as { data: { success: boolean; affectedObjects: { id: string }[] } };
+  expect(data.success).toBe(true);
+  return data.affectedObjects[0]!.id;
+}
+
 describeMaybe('a pack with its own data subjects', () => {
   beforeAll(() => {
     compose('down -v --remove-orphans');
@@ -83,14 +92,11 @@ describeMaybe('a pack with its own data subjects', () => {
   });
 
   it('records a consent decision for the purpose of the pack', async () => {
-    const { status, json } = await postConsent({
-      subject: 'customer-1',
-      purpose: 'KYC',
-      decision: 'GRANT',
-    });
+    const subject = await openFile('Grace');
+    const { status, json } = await postConsent({ subject, purpose: 'KYC', decision: 'GRANT' });
     expect(status).toBe(200);
     expect(json.data).toMatchObject({
-      subject: 'customer-1',
+      subject,
       purpose: 'KYC',
       decision: 'GRANT',
       recorded: true,
@@ -98,13 +104,14 @@ describeMaybe('a pack with its own data subjects', () => {
   });
 
   it('records the other purpose of the pack with a DENY decision', async () => {
-    const { status, json } = await postConsent({
-      subject: 'customer-1',
-      purpose: 'AML_MONITORING',
-      decision: 'DENY',
-    });
+    const { status, json } = await postConsent({ subject: await openFile('Edsger'), purpose: 'AML_MONITORING', decision: 'DENY' });
     expect(status).toBe(200);
     expect(json.data).toMatchObject({ purpose: 'AML_MONITORING', decision: 'DENY', recorded: true });
+  });
+
+  it('takes no decision for a client who does not exist', async () => {
+    const { status, json } = await postConsent({ subject: 'customer-1', decision: 'DENY' });
+    expect([status, json.error?.code]).toEqual([404, 'OBJECT_NOT_FOUND']);
   });
 
   it('rejects a purpose that no loaded pack names (the NHS DIRECT_CARE)', async () => {
@@ -120,12 +127,7 @@ describeMaybe('a pack with its own data subjects', () => {
   });
 
   it('lets a client be read once they consent to what reads are for', async () => {
-    const opened = await fetch(`${CONFIG.restBaseUrl}/actions/OpenFile`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Ada' }),
-    });
-    const { data } = (await opened.json()) as { data: { success: boolean; affectedObjects: { id: string }[] } };
-    expect(data.success).toBe(true);
-    const id = data.affectedObjects[0]!.id;
+    const id = await openFile('Ada');
     const read = async () => ((await (await fetch(`${CONFIG.restBaseUrl}/clients/${id}`)).json()) as { data: { name: string | null; _consentRestricted: boolean } }).data;
 
     expect(await read()).toMatchObject({ name: null, _consentRestricted: true });

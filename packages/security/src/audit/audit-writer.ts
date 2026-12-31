@@ -16,6 +16,7 @@ import type {
   AuditActor,
   AuditOperation,
   AuditDetail,
+  Transaction,
 } from "@openfoundry/spi";
 import { newId } from "@openfoundry/spi";
 import { getTracer, getTraceId, withSpan } from "@openfoundry/observability";
@@ -55,8 +56,10 @@ export class AuditWriter {
    * @param input - Actor, operation, and detail for the audit record.
    *   A traceId can be provided explicitly; otherwise it is resolved
    *   from the active OTel context.
+   * @param txn - If given, the record commits or rolls back with it, if the
+   *   store shares its database.
    */
-  async write(input: AuditWriteInput): Promise<AuditRecord> {
+  async write(input: AuditWriteInput, txn?: Transaction): Promise<AuditRecord> {
     return withSpan(tracer, "audit.write", {}, async () => {
       const record: AuditRecord = {
         id: newId(),
@@ -71,7 +74,7 @@ export class AuditWriter {
         detail: input.detail,
       };
 
-      await this.store.append(record);
+      await this.store.append(record, txn);
       return record;
     });
   }

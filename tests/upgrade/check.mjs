@@ -99,7 +99,8 @@ try {
   up(['openfga', 'issuer', ...(released ? ['cel-evaluator'] : [])]);
   await until('OpenFGA', async () => (await fetch(`${OPENFGA}/healthz`)).ok);
   await startGateway({ OPENFGA_STORE_ID: openfgaStore });
-  assert.deepEqual(ours(contentsOfV04()), ours(restored), 'starting the gateway changes no record');
+  const isNew = ([table]) => table.startsWith('access.');
+  assert.deepEqual(Object.fromEntries(Object.entries(ours(contentsOfV04())).filter((entry) => !isNew(entry))), ours(restored), 'starting the gateway changes no record');
   const named = () => Object.entries(writers()).filter(([, writer]) => writer !== '');
   assert.deepEqual(named(), [], 'nobody is named for what v0.4 wrote');
   const has = (column) => sql(`SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = '${column}' ORDER BY 1`);
@@ -127,6 +128,17 @@ try {
   if (!released) {
     assert.match(sql(`SELECT concat_ws(' ', op_action_type, pack, pack_version, tenant_id) FROM audit.audit_records WHERE changes @> '[{"type": "Patient", "id": "${patient}"}]' AND changes @> '[{"from": {"type": "Patient", "id": "${patient}"}}]'`),
       /^DischargePatient nhs-acute \d+\.\d+\.\d+ trust-a$/, 'and found in the audit by the patient');
+  }
+
+  if (!released) {
+    // What the permission checks in SQL will read is written beside OpenFGA, with who did it.
+    const { adminA } = USERS;
+    assert.equal((await call(adminA, 'POST', '/relationships', { user: 'new-nurse', relation: 'clinician', objectType: 'Patient', objectId: patient })).status, 200);
+    assert.equal((await call(adminA, 'POST', '/consent', { subject: patient, decision: 'DENY', evidence: 'letter' })).status, 200);
+    assert.equal((await call(adminA, 'POST', '/consent', { subject: 'nobody', decision: 'DENY' })).status, 404);
+    assert.equal(sql(`SELECT concat_ws(' ', tenant_id, object_type, relation, user_id, granted_by) FROM access.grants`), 'trust-a Patient clinician new-nurse admin-a');
+    assert.equal(sql(`SELECT concat_ws(' ', tenant_id, subject_type, purpose, decision, recorded_by) FROM access.consent`), 'trust-a Patient DIRECT_CARE refused admin-a');
+    assert.equal(sql(`SELECT count(*), count(subject_type), count(recorded_by) FROM consent.consent_records`), '8|1|1', 'and older decisions stay as they are');
   }
 
   // Its own backup restores to the same state, and the services come back.

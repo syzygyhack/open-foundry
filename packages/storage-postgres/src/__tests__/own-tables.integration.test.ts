@@ -71,6 +71,39 @@ describe.skipIf(!PG_TEST_URL)('the tables of the platform itself', () => {
     await provider.pool.query('DROP TABLE public._object_sets, public._declared_types, public._domain_packs');
   });
 
+  it('are left alone by a start that has nothing to change in them, so that it stops no request', async () => {
+    const schema: OntologySchema = { version: 1, linkTypes: [], objectTypes: [{ name: 'Ward', properties: [{ name: 'name', type: 'String' }] }] };
+    await provider.applySchema(ctx, schema);
+    const audit = `INSERT INTO audit.audit_records (id, "timestamp", trace_id, actor_type, actor_id, op_type) VALUES (gen_random_uuid(), now(), 't', 'user', 'a', 'link')`;
+    const writes = [
+      `INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id) VALUES ('t', 'Ward', '1', 'r', 'u')`,
+      `INSERT INTO access.consent (tenant_id, subject_type, subject_id, purpose, decision) VALUES ('t', 'P', '1', 'X', 'granted')`,
+      `INSERT INTO consent.consent_records (subject_id, purpose, decision, granted_at) VALUES ('1', 'X', 'GRANT', now())`,
+      `INSERT INTO public.ward (_tenant_id, _id, _type) VALUES ('t', '1', 'Ward')`,
+    ];
+    for (const [n, write] of writes.entries()) {
+      const request = await provider.pool.connect();
+      try {
+        // Whom PostgreSQL stops when two wait for each other is luck, so that the request may not wait at all.
+        await request.query(`BEGIN; SET LOCAL lock_timeout = '300ms'`);
+        await request.query(write);
+        // Another gateway starts, with something to change.
+        schema.objectTypes[0]!.properties.push({ name: `more${n}`, type: 'String' });
+        const start = provider.applySchema(ctx, { ...schema }).then(() => 'started', (e: Error) => e.message);
+        const waits = `SELECT 1 FROM pg_stat_activity WHERE datname = '${name}' AND wait_event_type = 'Lock'`;
+        for (let tries = 0; tries < 200 && (await admin.query(waits)).rows.length === 0; tries++) await new Promise((done) => { setTimeout(done, 5); });
+        await request.query(`INSERT INTO public.ward (_tenant_id, _id, _type) VALUES ('t', 'later${n}', 'Ward')`);
+        await request.query(audit);
+        await request.query('COMMIT');
+        expect(await start, write).toBe('started');
+      } finally {
+        await request.query('ROLLBACK');
+        request.release();
+      }
+    }
+    await provider.pool.query('DROP TABLE public._declared_types, public._domain_packs, public.ward, public.ward_history');
+  }, 30_000);
+
   it('move out of the schema of the role, with what is in them', async () => {
     // As v0.4.5 left them.
     await provider.pool.query(`

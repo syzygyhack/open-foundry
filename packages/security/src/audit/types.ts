@@ -5,7 +5,7 @@
  * and the AuditQuery interface for retrieving them.
  */
 
-import type { AuditRecord } from "@openfoundry/spi";
+import type { AuditRecord, Transaction } from "@openfoundry/spi";
 
 /** Filter criteria for querying audit records. */
 export interface AuditQueryFilter {
@@ -45,8 +45,8 @@ export interface AuditQueryFilter {
  * uses a table with no UPDATE/DELETE grants.
  */
 export interface AuditStore {
-  /** Append an audit record to the store. */
-  append(record: AuditRecord): Promise<void>;
+  /** Append an audit record to the store, within `txn` if the store can take part in it. */
+  append(record: AuditRecord, txn?: Transaction): Promise<void>;
 
   /** Query audit records matching the given filter. */
   query(filter: AuditQueryFilter): Promise<AuditRecord[]>;

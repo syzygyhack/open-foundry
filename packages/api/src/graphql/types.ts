@@ -8,6 +8,7 @@ import type {
 } from '@openfoundry/security';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type { RequestContext, StorageProvider } from '@openfoundry/spi';
+import type { PostgresGrantStore } from '@openfoundry/storage-postgres';
 
 /**
  * Registry that resolves action names to parsed YAML manifests.
@@ -28,8 +29,10 @@ export interface ApiDependencies {
   authorizationService: AuthorizationService;
   authenticator: OidcAuthenticator;
   consentService?: ConsentService;
-  auditWriter?: AuditWriter;
+  auditWriter: AuditWriter;
   storage: StorageProvider;
+  /** Where grants are kept for the permission checks in SQL. Without PostgreSQL there is none. */
+  grants?: PostgresGrantStore;
   manifestRegistry?: ManifestRegistry;
   objectSetManager?: ObjectSetManager;
   /**

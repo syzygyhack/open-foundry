@@ -254,7 +254,8 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
 
     it('commits a consent record with the action, and rolls it back with it', async () => {
       const kept = await registered('1000000002');
-      expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: kept }, ctx.tenantId)).toMatchObject([{ decision: 'GRANT', evidence: 'Recorded at registration' }]);
+      expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: kept }, ctx.tenantId)).toMatchObject([{ decision: 'GRANT', evidence: 'Recorded at registration', subjectType: 'Patient', recordedBy: actor.id }]);
+      expect((await nhs.storage.pool.query('SELECT subject_type, decision, recorded_by FROM access.consent WHERE subject_id = $1', [kept])).rows).toEqual([{ subject_type: 'Patient', decision: 'granted', recorded_by: actor.id }]);
 
       // What nobody asked is not recorded, and a refusal is one.
       expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: await registered('1000000004', null) }, ctx.tenantId)).toEqual([]);
