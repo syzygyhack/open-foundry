@@ -40,18 +40,3 @@ export type {
   HttpRequestOptions,
   SideEffectExecutorConfig,
 } from './sideeffects/index.js';
-
-export { ToolRegistry } from './tools/index.js';
-export type { ToolRegistryConfig } from './tools/index.js';
-
-export type {
-  ToolDescriptor,
-  ToolKind,
-  ToolFilter,
-  JsonSchema,
-  AgentContext,
-  AgentExecutionResult,
-  PolicyGuard,
-  PolicyGuardResult,
-  RiskLevel,
-} from './tools/index.js';
