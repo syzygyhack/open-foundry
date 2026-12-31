@@ -66,7 +66,7 @@ describe('a setting that is a number', () => {
     const { status, stdout, stderr } = spawnSync(process.execPath, entry, { env: { ...env, RATE_LIMIT_TENANT: 'many' }, encoding: 'utf-8', timeout: 20_000 });
     expect([status, stdout + stderr]).toEqual([1, expect.stringMatching(/RATE_LIMIT_TENANT must be a whole number above 0/)]);
 
-    /** How many requests get through before one is refused, and by which limit. */
+    /** How many requests get through before one is refused, and by which limit. "localhost" can be two addresses, each with its own count. */
     const through = async (setting: object): Promise<unknown[]> => {
       const free = createServer().listen(0);
       await once(free, 'listening');
@@ -74,12 +74,12 @@ describe('a setting that is a number', () => {
       await new Promise((done) => { free.close(done); });
       const gateway = spawn(process.execPath, entry, { env: { ...env, ...setting, PORT: String(port) }, stdio: 'ignore' });
       try {
-        await vi.waitFor(async () => { await fetch(`http://localhost:${port}/healthz`); }, { timeout: 20_000, interval: 200 });
+        await vi.waitFor(async () => { await fetch(`http://127.0.0.1:${port}/healthz`); }, { timeout: 20_000, interval: 200 });
         for (let n = 0; n < 40; n += 1) {
-          const res = await fetch(`http://localhost:${port}/api/v1/customers`);
+          const res = await fetch(`http://127.0.0.1:${port}/api/v1/customers`);
           if (res.status !== 429) continue;
           // Kubernetes would take a gateway that refuses its probes for a broken one.
-          const probe = (headers = {}) => fetch(`http://localhost:${port}/healthz`, { headers }).then(({ status }) => status);
+          const probe = (headers = {}) => fetch(`http://127.0.0.1:${port}/healthz`, { headers }).then(({ status }) => status);
           return [n, ((await res.json()) as { error: { message: string } }).error.message, await probe(), await probe({ 'x-forwarded-for': '10.0.0.9' })];
         }
         return ['all'];
