@@ -98,7 +98,7 @@ export interface SideEffectResult {
 
 /** Writes audit records for completed actions. */
 export interface AuditWriter {
-  write(record: AuditRecord): Promise<void>;
+  write(record: AuditRecord & { tenantId: string }): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------

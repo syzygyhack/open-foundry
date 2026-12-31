@@ -3,6 +3,7 @@
 import { assertFilterFields, isDecimal } from '@openfoundry/spi';
 import type { AggregateQuery, FilterExpression, OntologySchema } from '@openfoundry/spi';
 import type { Queryable } from '../transactions/index.js';
+import { NEW_AUDIT_COLUMNS } from './ddl-audit.js';
 
 /**
  * Moves them to "public" from wherever the search_path of this role leads: in the default stack
@@ -76,4 +77,28 @@ function withForms(node: FilterExpression, fields: ReadonlyMap<string, string>):
   }
   const { and, or, not } = node;
   return { ...(and ? { and: and.map((n) => withForms(n, fields)) } : {}), ...(or ? { or: or.map((n) => withForms(n, fields)) } : {}), ...(not ? { not: withForms(not, fields) } : {}) };
+}
+
+/** Whether the audit table has all that this release needs. */
+export async function auditIsSettled(q: Queryable): Promise<boolean> {
+  const { rows } = await q.query<{ name: string }>(`SELECT quote_ident(column_name) name FROM information_schema.columns WHERE table_schema = 'audit' AND table_name = 'audit_records'`);
+  return NEW_AUDIT_COLUMNS.every((column) => rows.some(({ name }) => column.replaceAll('"', '').startsWith(`${name} `)));
+}
+
+/**
+ * Gives the audit table of an earlier release its new columns, and the tenant to those records of v0.4
+ * where it is certain: all that the action changed is in one tenant. A grant can be on an object of
+ * another tenant, which v0.4.3 did not check, and for a refusal or a consent nothing was looked at.
+ */
+export async function settleOldAudit(q: Queryable): Promise<void> {
+  const { rows: [table] } = await q.query<{ there: boolean; old: boolean }>(`SELECT count(*) > 0 there, NOT coalesce(bool_or(column_name = 'tenant_id'), false) old FROM information_schema.columns WHERE table_schema = 'audit' AND table_name = 'audit_records'`);
+  if (!table!.there) return;
+  await q.query(`ALTER TABLE audit.audit_records ${NEW_AUDIT_COLUMNS.map((column) => `ADD COLUMN IF NOT EXISTS ${column}`).join(', ')}`);
+  if (!table!.old) return;
+  await q.query(`
+    UPDATE audit.audit_records r SET tenant_id = t.tenant FROM (
+      SELECT id, min(s.tenant #>> '{}') tenant FROM audit.audit_records,
+        LATERAL (SELECT jsonb_path_query(detail, '$.before.*._tenantId') UNION ALL SELECT jsonb_path_query(detail, '$.after.*._tenantId')) s (tenant)
+      WHERE op_type = 'action' GROUP BY id HAVING count(DISTINCT s.tenant) = 1
+    ) t WHERE r.id = t.id`);
 }

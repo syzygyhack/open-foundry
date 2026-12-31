@@ -8,7 +8,7 @@
  * - Inserts records as single-row INSERTs (no batching, audit is low-volume)
  * - Queries with parameterized WHERE clauses for each filter field
  * - Orders by timestamp DESC by default
- * - Uses JSONB for the detail column (before/after state snapshots)
+ * - Uses JSONB for what was changed and for the detail
  */
 
 import type { Pool } from 'pg';
@@ -53,8 +53,8 @@ export class PostgresAuditStore {
         ("id", "timestamp", "trace_id",
          "actor_type", "actor_id", "actor_roles", "actor_ip",
          "op_type", "op_object_type", "op_object_id", "op_action_type", "op_action_id",
-         "detail")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+         "detail", "tenant_id", "pack", "pack_version", "changes", "code")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
       [
         record.id,
         record.timestamp,
@@ -69,6 +69,11 @@ export class PostgresAuditStore {
         record.operation.actionType ?? null,
         record.operation.actionId ?? null,
         JSON.stringify(detail),
+        record.tenantId ?? null,
+        record.pack?.name ?? null,
+        record.pack?.version ?? null,
+        record.changes ? JSON.stringify(record.changes) : null,
+        record.code ?? null,
       ],
     );
   }
@@ -155,8 +160,12 @@ function rowToAuditRecord(row: Record<string, unknown>): AuditRecord {
     id: row['id'] as string,
     timestamp: (row['timestamp'] as Date).toISOString(),
     traceId: row['trace_id'] as string,
+    ...(row['tenant_id'] !== null && { tenantId: row['tenant_id'] as string }),
     actor,
     operation,
+    ...(row['pack'] !== null && { pack: { name: row['pack'] as string, version: row['pack_version'] as string } }),
+    ...(row['changes'] !== null && { changes: row['changes'] as AuditRecord['changes'] & object }),
+    ...(row['code'] !== null && { code: row['code'] as string }),
     detail,
   };
 }

@@ -214,7 +214,8 @@ Two things worth knowing before you rely on the defaults:
   (admission dates, for example) are visible to a viewer of either end unless
   a data subject at one end refuses consent.
 - **Audit covers governed actions**, plus relationship grants and consent
-  records. Bootstrap seeds run outside that pipeline and are not audited. The
+  records. It names fields and versions, not values, and the database refuses
+  to change a record. Bootstrap seeds run outside that pipeline and are not audited. The
   record is written just after the action commits, so if the audit store is
   down at that moment the action stands and the gap appears only in the log.
 

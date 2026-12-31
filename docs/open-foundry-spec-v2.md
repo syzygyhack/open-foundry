@@ -2143,7 +2143,7 @@ Fail-closed policy:
 
 ### 7.2 Audit Trail
 
-> **Partly built.** Actions, relationship changes and consent records are audited. Reads, queries and some refused actions are not. The record of an action is written after it has been committed. Retention cannot be configured, and the database does not itself prevent changes to audit records.
+> **Partly built.** Actions, relationship changes and consent records are audited. Reads, queries and some refused actions are not. The record of an action is written after it has been committed. Retention cannot be configured.
 
 Every operation produces an immutable audit record.
 
@@ -2152,6 +2152,7 @@ interface AuditRecord {
   id: string;
   timestamp: DateTime;
   traceId: string;          // OpenTelemetry trace ID for correlation
+  tenantId?: string;        // Missing only in records of v0.4 whose tenant is not certain
   actor: {
     type: 'user' | 'system' | 'connector';
     id: string;
@@ -2165,18 +2166,34 @@ interface AuditRecord {
     actionType?: string;
     actionId?: string;
   };
+  pack?: { name: string; version: string };  // Whose action it was
+  changes?: {                                // What it wrote, one entry for each object and link
+    type: string;
+    id: string;
+    change: 'created' | 'updated' | 'deleted';
+    before: number | null;                   // Versions
+    after: number | null;
+    fields: string[];                        // Names of the fields that it wrote
+    from?: { type: string; id: string };     // The ends of a link
+    to?: { type: string; id: string };
+  }[];
+  code?: string;                             // Why it was refused or failed
   detail: {
-    before?: Record<string, any>;  // Previous state (for mutations)
-    after?: Record<string, any>;   // New state (for mutations)
-    query?: string;                // Query text (for reads)
     result?: 'success' | 'denied' | 'error';
-    denialReason?: string;
     consentDecision?: 'granted' | 'denied' | 'not_required';
+    subject?: string;                        // Of a grant
+    relation?: string;
+    subjectType?: string;                    // Of a consent
+    purpose?: string;
+    decision?: string;
+    consent?: { subjectType: string; subject: string; purpose: string; decision: string }[];  // That an action recorded
   };
 }
 ```
 
-Audit records are stored in an append-only log, separate from the ontology store. They are not modifiable or deletable. Retention is configurable per deployment.
+An audit record MUST NOT hold the values of fields, evidence of consent, or texts of errors. What a field held is in the history of the object, by the version. A refusal names an object or a person only if it was found in the tenant of the caller. Records of v0.4 keep what they hold: values in `before` and `after`, and texts in `denialReason`.
+
+Audit records are stored in an append-only log, separate from the ontology store. The database refuses to modify or delete them. The one exception is that the values in a record of v0.4 can be taken out. Retention is configurable per deployment.
 
 Audit records MUST include the OpenTelemetry `traceId` so that they can be correlated with distributed traces for debugging.
 
@@ -2227,7 +2244,7 @@ type Query {
 }
 ```
 
-Audit query access MUST be restricted to users with the `audit:read` permission. Field-level redaction applies to the `detail.before` and `detail.after` snapshots — auditors see only the fields they are permitted to view on the underlying object type.
+Audit query access MUST be restricted to users with the `audit:read` permission. Records of v0.4 hold values, to which field-level redaction applies: auditors see only the fields they are permitted to view on the underlying object type.
 
 ### 7.3 Consent Management
 

@@ -29,7 +29,7 @@ describe.skipIf(!PG_TEST_URL)('the tables of the platform itself', () => {
   }, 200_000);
   afterAll(async () => {
     await provider?.close();
-    if (made) await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    if (made) await admin.query(`DROP DATABASE ${name}`);
     await admin.end();
   }, 200_000);
 

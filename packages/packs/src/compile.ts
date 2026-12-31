@@ -293,7 +293,7 @@ function readManifests(packs: readonly Pack[], owners: ReadonlyMap<string, Owned
           if (name !== undefined) checkType(name, kind, pack, owners, (message) => report(problems, file, lineOf(['effects', i, key]), message));
         }
       });
-      manifests.set(action, { preconditions: [], effects: [], sideEffects: [], ...value });
+      manifests.set(action, { preconditions: [], effects: [], sideEffects: [], ...value, pack: { name: pack.yaml.value.name, version: pack.yaml.value.version } });
     }
     if (astray) continue;
     for (const owner of owners.values()) {

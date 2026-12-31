@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { applyConsentRecord, generateConsentRoutes } from '../consent/router.js';
 import { checkConsentSettings } from '../consent/settings.js';
+import { logger } from '../logger.js';
 import type { ApiDependencies } from '../graphql/types.js';
 
 type Packs = Pick<ApiDependencies, 'dataSubjects' | 'consentPurposes'>;
@@ -33,7 +34,8 @@ describe('applyConsentRecord', () => {
     expect(r.data).toMatchObject({ subject: 'p-1', purpose: 'DIRECT_CARE', decision: 'GRANT', recorded: true });
     expect(d.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default');
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
-      detail: expect.objectContaining({ result: 'success', consentDecision: 'granted' }),
+      // No check of consent, which `consentDecision` is about.
+      detail: { result: 'success', subjectType: 'Patient', purpose: 'DIRECT_CARE', decision: 'GRANT' },
     }));
   });
 
@@ -76,13 +78,27 @@ describe('applyConsentRecord', () => {
     }));
   });
 
-  it('a store failure is CONSENT_WRITE_FAILED with a generic message; the audit keeps the cause', async () => {
+  it('a store failure is CONSENT_WRITE_FAILED with a generic message; the log keeps the cause', async () => {
+    const log = vi.spyOn(logger, 'error');
     d.recordConsent.mockRejectedValueOnce(new Error('connect ECONNREFUSED 10.0.0.7:5432'));
     const r = await applyConsentRecord(d.deps, { subject: 'p-1', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r).toMatchObject({ ok: false, code: 'CONSENT_WRITE_FAILED', category: 'system', message: 'Consent write failed' });
-    expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
-      detail: expect.objectContaining({ result: 'error', denialReason: 'connect ECONNREFUSED 10.0.0.7:5432' }),
-    }));
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ err: expect.objectContaining({ message: 'connect ECONNREFUSED 10.0.0.7:5432' }) }), expect.any(String));
+    expect(d.auditWrite.mock.calls).toMatchObject([[{ code: 'CONSENT_WRITE_FAILED', operation: { objectId: 'p-1' }, detail: { result: 'error', decision: 'GRANT' } }]]);
+    expect(JSON.stringify(d.auditWrite.mock.calls)).not.toContain('10.0.0.7');
+  });
+
+  it('audits who decided what for whom, without the evidence, and nobody that a refused caller names', async () => {
+    const given = { subject: 'p-1', decision: 'DENY', evidence: 'said on the phone' };
+    await applyConsentRecord(d.deps, given, ADMIN, 'st-marys', 't1');
+    await applyConsentRecord(d.deps, given, { id: 'x', roles: [] }, 'st-marys', 't1');
+    const detail = { subjectType: 'Patient', purpose: 'DIRECT_CARE', decision: 'DENY' };
+    expect(d.auditWrite.mock.calls).toMatchObject([
+      [{ tenantId: 'st-marys', operation: { type: 'update', objectType: 'consent', objectId: 'p-1' }, detail: { ...detail, result: 'success' } }],
+      [{ tenantId: 'st-marys', operation: { type: 'update', objectType: 'consent' }, code: 'FORBIDDEN', detail: { ...detail, result: 'denied' } }],
+    ]);
+    expect(JSON.stringify(d.auditWrite.mock.calls)).not.toContain('phone');
+    expect(JSON.stringify(d.auditWrite.mock.calls[1])).not.toContain('p-1');
   });
 
   it('rejects a missing subject', async () => {
@@ -126,7 +142,7 @@ describe('applyConsentRecord', () => {
     expect(nd.recordConsent).not.toHaveBeenCalled();
     expect((await record({ subjectType: 'Customer' })).data).toMatchObject({ purpose: 'KYC' });
     expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'x-1' }, 'KYC', 'GRANT', undefined, 'default');
-    expect(nd.auditWrite).toHaveBeenLastCalledWith(expect.objectContaining({ detail: expect.objectContaining({ after: expect.objectContaining({ subjectType: 'Customer' }) }) }));
+    expect(nd.auditWrite).toHaveBeenLastCalledWith(expect.objectContaining({ detail: expect.objectContaining({ subjectType: 'Customer' }) }));
   });
 
   it('records nothing if no pack names anybody', async () => {

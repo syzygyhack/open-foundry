@@ -5,6 +5,7 @@ import {
   type GrantAllowlist,
 } from '../relationships/router.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
+import { logger } from '../logger.js';
 import type { ApiDependencies, ResolverContext, AuthenticatedUserInfo } from '../graphql/types.js';
 import type { RestRoute } from '../rest/types.js';
 
@@ -107,8 +108,9 @@ describe('relationship grant/revoke routes', () => {
     expect(d.writeRelationship).not.toHaveBeenCalled();
     expect(d.deleteRelationship).not.toHaveBeenCalled();
     expect(d.auditWrite).toHaveBeenCalledTimes(3);
+    // What was typed can be anything, an address too.
     expect(d.auditWrite).toHaveBeenLastCalledWith(expect.objectContaining({
-      detail: expect.objectContaining({ result: 'denied' }),
+      code: 'OBJECT_NOT_FOUND', operation: { type: 'link', objectType: 'patient' }, detail: { result: 'denied', relation: body.relation },
     }));
   });
 
@@ -117,14 +119,18 @@ describe('relationship grant/revoke routes', () => {
     expect(d.query).toHaveBeenCalledWith('Patient', expect.anything(), expect.objectContaining({ includeDeleted: true }), expect.anything());
   });
 
-  it('keeps the reason of a failed write in the audit record, not in the reply', async () => {
+  it('gives the reason of a failed write neither to the caller nor to the audit', async () => {
+    const log = vi.spyOn(logger, 'error');
     d.writeRelationship.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.7:8080'));
     const res = await grantRoute(routes).handler({ body } as never, ctxFor(['admin']));
     expect(res.status).toBe(500);
     expect(JSON.stringify(res.body)).not.toContain('10.0.0.7');
-    expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
-      detail: expect.objectContaining({ result: 'error', denialReason: expect.stringContaining('10.0.0.7') }),
-    }));
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ err: expect.objectContaining({ message: expect.stringContaining('10.0.0.7') }) }), expect.any(String));
+    // It may have been written all the same.
+    expect(d.auditWrite.mock.calls).toMatchObject([[{
+      code: 'RELATIONSHIP_WRITE_FAILED', operation: { objectId: body.objectId }, detail: { result: 'error', relation: body.relation, subject: 'user:alice' },
+    }]]);
+    expect(JSON.stringify(d.auditWrite.mock.calls)).not.toContain('10.0.0.7');
   });
 
   it('gives a general message when a GraphQL grant or consent record throws', async () => {
@@ -151,7 +157,7 @@ describe('relationship grant/revoke routes', () => {
     expect(res.status).toBe(403);
     expect(d.writeRelationship).not.toHaveBeenCalled();
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
-      detail: expect.objectContaining({ result: 'denied' }),
+      tenantId: 'default', code: 'FORBIDDEN', operation: { type: 'link', objectType: 'patient' }, detail: { result: 'denied', relation: body.relation },
     }));
   });
 

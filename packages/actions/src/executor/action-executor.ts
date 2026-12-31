@@ -19,6 +19,9 @@
  */
 
 import type {
+  AuditChange,
+  AuditDetail,
+  AuditRecord,
   OntologyObject,
   OntologyLink,
   StorageProvider,
@@ -313,6 +316,37 @@ function storedFields(schema: ParsedSchema, obj: OntologyObject): Record<string,
   return Object.fromEntries(Object.entries(obj).filter(([name]) => !links.has(name)));
 }
 
+/** All of a new record but how the action ended. */
+type NewAuditRecord = Omit<AuditRecord & { tenantId: string }, 'detail'>;
+
+/**
+ * What an action wrote, for the audit: one entry for each object and link, however often it wrote it.
+ * It is taken from the writes and never from what was read before them, which another action may have
+ * changed since.
+ */
+class Written {
+  readonly changes = new Map<string, AuditChange>();
+  readonly consent: NonNullable<AuditDetail['consent']> = [];
+
+  object({ _type: type, _id: id, _version: after }: OntologyObject, fields: readonly string[], isNew = false): void {
+    const known = this.changes.get(`object ${id}`);
+    this.changes.set(`object ${id}`, {
+      type, id, change: isNew ? 'created' : known?.change ?? 'updated', before: known ? known.before : isNew ? null : after - 1, after,
+      fields: [...new Set([...(known?.fields ?? []), ...fields])],
+    });
+  }
+
+  link(link: OntologyLink, change: 'created' | 'deleted', fields: readonly string[] = []): void {
+    const isNew = change === 'created' || this.changes.has(`link ${link._id}`);
+    this.changes.set(`link ${link._id}`, {
+      type: link._type, id: link._id, change, before: isNew ? null : link._version, after: link._version + (change === 'deleted' ? 1 : 0), fields: [...fields],
+      from: { type: link._fromType, id: link._fromId }, to: { type: link._toType, id: link._toId },
+    });
+  }
+}
+
+const withValue = (properties: Record<string, unknown>): string[] => Object.keys(properties).filter((name) => (properties[name] ?? null) !== null);
+
 /** An effect whose values the schema does not allow. */
 class EffectValidationError extends Error {
   constructor(readonly target: string, readonly failures: ValidationFailure[]) {
@@ -390,7 +424,7 @@ export class ActionExecutor {
     );
     if (!permResult.allowed) {
       const reason = permResult.reason ?? `Actor ${actor.id} is not authorized to execute ${actionType}`;
-      await this.auditDenied(actionId, actor, actionType, reqCtx, reason);
+      await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'AUTHORIZATION_DENIED');
       return failResult(actionId, [
         {
           code: 'AUTHORIZATION_DENIED',
@@ -437,7 +471,7 @@ export class ActionExecutor {
         && (await this.config.security.checkObject?.(actor, permission, type, id, reqCtx))?.allowed === true;
       if (allowed) continue;
       const reason = `Actor ${actor.id} is not authorized to change the ${type} ${what}`;
-      await this.auditDenied(actionId, actor, actionType, reqCtx, reason);
+      await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'AUTHORIZATION_DENIED', { type, id });
       return failResult(actionId, [{ code: 'AUTHORIZATION_DENIED', message: reason }]);
     }
 
@@ -448,7 +482,9 @@ export class ActionExecutor {
       const refusal = await this.refusalOf(about && this.peopleIn([...reached, ...about], schema), actor, reqCtx);
       if (refusal) {
         const { reason, subject } = refusal;
-        await this.auditDenied(actionId, actor, actionType, reqCtx, reason, { consentDenied: true, subject });
+        // Whoever a stored reference names need not be there.
+        const there = subject && await reader.getAll(subject.type, new Set([subject.id])).catch(() => undefined);
+        await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'CONSENT_DENIED', there && subject);
         return failResult(actionId, [{ code: 'CONSENT_DENIED', message: reason }]);
       }
     }
@@ -483,6 +519,7 @@ export class ActionExecutor {
     const affectedObjects: AffectedObject[] = [];
     const beforeStates: Map<string, Record<string, unknown>> = new Map();
     const afterStates: Map<string, Record<string, unknown>> = new Map();
+    const written = new Written();
 
     const txn = await this.config.storage.beginTransaction({ ...reqCtx, writtenBy: actionId });
 
@@ -500,6 +537,7 @@ export class ActionExecutor {
           beforeStates,
           afterStates,
           ending,
+          written,
         );
       }
       await txn.commit();
@@ -536,7 +574,7 @@ export class ActionExecutor {
     }
 
     // ------------------------------------------------------------------
-    // Step 7: AUDIT — write AuditRecord with before/after, actor, traceId
+    // Step 7: AUDIT — who, when, and which fields of what
     // Step 8: EMIT — publish CloudEvents for affected objects/links
     // ------------------------------------------------------------------
     // These run AFTER the transaction has committed. Failures here must not
@@ -544,25 +582,9 @@ export class ActionExecutor {
     try {
       if (this.config.auditWriter) {
         await this.config.auditWriter.write({
-          id: `audit_${actionId}`,
-          timestamp: now(),
-          traceId: reqCtx.traceId ?? actionId,
-          actor: {
-            type: actor.type,
-            id: actor.id,
-            roles: actor.roles,
-            ip: actor.ip,
-          },
-          operation: {
-            type: 'action',
-            actionType,
-            actionId,
-          },
-          detail: {
-            before: Object.fromEntries(beforeStates),
-            after: Object.fromEntries(afterStates),
-            result: 'success',
-          },
+          ...this.auditOf(actionId, actor, manifest, reqCtx),
+          changes: [...written.changes.values()],
+          detail: { result: 'success', ...(written.consent.length > 0 && { consent: written.consent }) },
         });
       }
 
@@ -804,22 +826,23 @@ export class ActionExecutor {
     beforeStates: Map<string, Record<string, unknown>>,
     afterStates: Map<string, Record<string, unknown>>,
     ending: LinksToEnd,
+    written: Written,
   ): Promise<void> {
     switch (effect.type) {
       case 'updateObject':
-        await this.executeUpdateObject(effect, context, txn, reqCtx, affectedObjects, beforeStates, afterStates, schema);
+        await this.executeUpdateObject(effect, context, txn, reqCtx, affectedObjects, beforeStates, afterStates, schema, written);
         break;
       case 'createLink':
-        await this.executeCreateLink(effect, context, txn, schema, affectedObjects, afterStates);
+        await this.executeCreateLink(effect, context, txn, schema, affectedObjects, afterStates, written);
         break;
       case 'deleteLink':
-        await this.executeDeleteLink(effect, context, txn, affectedObjects, beforeStates, afterStates, ending);
+        await this.executeDeleteLink(effect, context, txn, affectedObjects, beforeStates, afterStates, ending, written);
         break;
       case 'createObject':
-        await this.executeCreateObject(effect, context, txn, reqCtx, schema, affectedObjects, afterStates);
+        await this.executeCreateObject(effect, context, txn, reqCtx, schema, affectedObjects, afterStates, written);
         break;
       case 'recordConsent':
-        await this.executeRecordConsent(effect, context, txn, reqCtx, schema);
+        await this.executeRecordConsent(effect, context, txn, reqCtx, schema, written);
         break;
     }
   }
@@ -854,6 +877,7 @@ export class ActionExecutor {
     txn: Transaction,
     reqCtx: RequestContext,
     schema: ParsedSchema,
+    written: Written,
   ): Promise<void> {
     if (!this.config.consentManager) return;
     const { subject, purpose, decision } = effect;
@@ -869,6 +893,8 @@ export class ActionExecutor {
       reqCtx.tenantId,
       txn,
     );
+    // The evidence stays with the consent.
+    written.consent.push({ subjectType: person._type, subject: person._id, purpose, decision });
   }
 
   private async executeUpdateObject(
@@ -880,6 +906,7 @@ export class ActionExecutor {
     beforeStates: Map<string, Record<string, unknown>>,
     afterStates: Map<string, Record<string, unknown>>,
     schema: ParsedSchema,
+    written: Written,
   ): Promise<void> {
     // Resolve target to an object (supports dotted paths like "patient.currentBed")
     const target = objectAt(effect.target, context);
@@ -915,6 +942,7 @@ export class ActionExecutor {
     }
 
     const updated = await txn.updateObject(target._type, target._id, properties);
+    written.object(updated, Object.keys(properties));
 
     afterStates.set(beforeKey, { ...updated });
     affectedObjects.push({
@@ -931,6 +959,7 @@ export class ActionExecutor {
     schema: ParsedSchema,
     affectedObjects: AffectedObject[],
     afterStates: Map<string, Record<string, unknown>>,
+    written: Written,
   ): Promise<void> {
     const fromObj = objectAt(effect.from, context);
     const toObj = objectAt(effect.to, context);
@@ -944,6 +973,7 @@ export class ActionExecutor {
     if (failures.length > 0) throw new EffectValidationError(effect.linkType, failures);
 
     const link = await txn.createLink(effect.linkType, fromObj._id, toObj._id, properties);
+    written.link(link, 'created', withValue(properties));
 
     const linkKey = `link:${effect.linkType}:${link._id}`;
     afterStates.set(linkKey, { ...link });
@@ -962,6 +992,7 @@ export class ActionExecutor {
     beforeStates: Map<string, Record<string, unknown>>,
     afterStates: ReadonlyMap<string, Record<string, unknown>>,
     ending: LinksToEnd,
+    written: Written,
   ): Promise<void> {
     // Resolve filter to concrete link IDs (Section 5.3 deleteLink resolution)
     const matchingLinks = await this.resolveDeleteLinkFilter(
@@ -991,6 +1022,7 @@ export class ActionExecutor {
       beforeStates.set(linkKey, { ...link });
 
       await txn.deleteLink(effect.linkType, link._id);
+      written.link(link, 'deleted');
 
       affectedObjects.push({
         type: effect.linkType,
@@ -1008,6 +1040,7 @@ export class ActionExecutor {
     schema: ParsedSchema,
     affectedObjects: AffectedObject[],
     afterStates: Map<string, Record<string, unknown>>,
+    written: Written,
   ): Promise<void> {
     assertWritable(schema, effect.objectType, effect.properties);
     const properties = this.newProperties(schema, effect.objectType, effect.properties, context);
@@ -1018,6 +1051,7 @@ export class ActionExecutor {
     if (failures.length > 0) throw new EffectValidationError(effect.objectType, failures);
 
     const created = await txn.createObject(effect.objectType, properties);
+    written.object(created, withValue(properties), true);
 
     // Inject created object into context so subsequent effects (e.g. createLink)
     // can reference it. Key is the camelCase form of the objectType name:
@@ -1117,42 +1151,38 @@ export class ActionExecutor {
     return 'data' in config && config.data ? { ...config, data: values(config.data) } : { ...config };
   }
 
+  private auditOf(actionId: string, actor: ActionActor, { action, pack }: ActionManifest, reqCtx: RequestContext): NewAuditRecord {
+    return {
+      id: actionId,
+      timestamp: now(),
+      traceId: reqCtx.traceId ?? actionId,
+      tenantId: reqCtx.tenantId,
+      actor: { type: actor.type, id: actor.id, roles: actor.roles, ip: actor.ip },
+      operation: { type: 'action', actionType: action, actionId },
+      ...(pack && { pack }),
+    };
+  }
+
   /**
-   * Write an audit record for a denied action (authorize/consent stage).
-   * Denials return before the post-commit audit step, so without this the
-   * immutable trail would record only successes — IG/security review needs
-   * evidence of refused access too. Best-effort: audit failure never changes
-   * the action's response.
+   * Writes the audit record of a refused action, which ends before the step that audits what was
+   * done. `object` is whom or what the refusal is about, if it was found in the tenant of the caller.
+   * If the record cannot be written, the action is refused all the same.
    */
   private async auditDenied(
-    actionId: string,
-    actor: ActionActor,
-    actionType: string,
-    reqCtx: RequestContext,
-    denialReason: string,
-    opts?: { consentDenied?: boolean; subject?: ConsentSubject },
+    record: NewAuditRecord,
+    code: 'AUTHORIZATION_DENIED' | 'CONSENT_DENIED',
+    object?: { type: string; id: string },
   ): Promise<void> {
     if (!this.config.auditWriter) return;
     try {
       await this.config.auditWriter.write({
-        id: `audit_${actionId}`,
-        timestamp: now(),
-        traceId: reqCtx.traceId ?? actionId,
-        actor: { type: actor.type, id: actor.id, roles: actor.roles, ip: actor.ip },
-        operation: {
-          type: 'action',
-          actionType,
-          actionId,
-          ...(opts?.subject ? { objectType: opts.subject.type, objectId: opts.subject.id } : {}),
-        },
-        detail: {
-          result: 'denied',
-          denialReason,
-          ...(opts?.consentDenied ? { consentDecision: 'denied' as const } : {}),
-        },
+        ...record,
+        operation: { ...record.operation, ...(object && { objectType: object.type, objectId: object.id }) },
+        code,
+        detail: { result: 'denied', ...(code === 'CONSENT_DENIED' && { consentDecision: 'denied' as const }) },
       });
     } catch (err) {
-      logger.warn({ err: loggable(err), actionId }, 'Failed to write denial audit record');
+      logger.warn({ err: loggable(err), actionId: record.operation.actionId }, 'Failed to write denial audit record');
     }
   }
 

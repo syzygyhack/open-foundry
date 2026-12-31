@@ -220,7 +220,7 @@ describe('Section 7.4: Audit', () => {
     expect(new Set(actionIds).size).toBe(2); // All unique
   });
 
-  it('AuditRecord includes before/after state snapshots', async () => {
+  it('AuditRecord names what was changed, and no value', async () => {
     const ctx = createActionContext(reqCtx);
     await executor.execute(
       admitManifest,
@@ -231,7 +231,8 @@ describe('Section 7.4: Audit', () => {
     );
 
     const record = auditWriter.records[0]!;
-    expect(record.detail.before).toBeDefined();
-    expect(record.detail.after).toBeDefined();
+    expect(record.changes).toContainEqual(expect.objectContaining({ type: 'Patient', id: patientId, change: 'updated', fields: expect.arrayContaining(['status']) }));
+    expect(record.changes).toContainEqual(expect.objectContaining({ type: 'AdmittedTo', change: 'created', to: { type: 'Ward', id: wardAId } }));
+    expect(record.detail).toEqual({ result: 'success' });
   });
 });

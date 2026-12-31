@@ -10,6 +10,8 @@ import { Pool } from 'pg';
 import type { AuditRecord } from '@openfoundry/spi';
 import { PostgresAuditStore } from '../audit/postgres-audit-store.js';
 import { generateAuditDDL } from '../schema/ddl-audit.js';
+import { settleOldAudit } from '../schema/own-tables.js';
+import { withTransaction } from '../transactions/index.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
 
@@ -29,6 +31,8 @@ const describeWithPg = PG_TEST_URL ? describe : describe.skip;
 describeWithPg('PostgresAuditStore (integration)', () => {
   let pool: Pool;
   let store: PostgresAuditStore;
+  // Records cannot be deleted, so that each run has names of its own.
+  const run = `audit-test-${process.pid}-${Date.now()}`;
 
   beforeAll(async () => {
     const config = parseUrl(PG_TEST_URL!);
@@ -36,21 +40,16 @@ describeWithPg('PostgresAuditStore (integration)', () => {
     store = new PostgresAuditStore(pool);
 
     // Create audit schema and table
-    const ddl = generateAuditDDL();
-    for (const stmt of ddl) {
-      await pool.query(stmt);
-    }
-
-    // Clean any leftover test data
-    await pool.query(`DELETE FROM "audit"."audit_records" WHERE "id" LIKE 'test-%'`);
+    // As a start does: one at a time, and with a table that an older run has left.
+    await withTransaction(pool, undefined, async (q) => {
+      await q.query('SELECT pg_advisory_xact_lock($1)', [0x4F46]);
+      await settleOldAudit(q);
+      for (const stmt of generateAuditDDL()) await q.query(stmt);
+    });
   });
 
   afterAll(async () => {
-    // Clean up test data
-    if (pool) {
-      await pool.query(`DELETE FROM "audit"."audit_records" WHERE "id" LIKE 'test-%'`);
-      await pool.end();
-    }
+    await pool?.end();
   });
 
   function makeRecord(overrides: Partial<AuditRecord> = {}): AuditRecord {
@@ -66,28 +65,28 @@ describeWithPg('PostgresAuditStore (integration)', () => {
   }
 
   it('appends a record and retrieves it by actorId', async () => {
-    const record = makeRecord({ actor: { type: 'user', id: 'audit-test-1', roles: ['admin'] } });
+    const record = makeRecord({ actor: { type: 'user', id: `${run}-1`, roles: ['admin'] } });
     await store.append(record);
 
-    const results = await store.query({ actorId: 'audit-test-1' });
+    const results = await store.query({ actorId: `${run}-1` });
     expect(results).toHaveLength(1);
     expect(results[0]!.id).toBe(record.id);
-    expect(results[0]!.actor.id).toBe('audit-test-1');
+    expect(results[0]!.actor.id).toBe(`${run}-1`);
     expect(results[0]!.actor.roles).toEqual(['admin']);
     expect(results[0]!.detail.result).toBe('success');
   });
 
   it('queries by objectType and objectId', async () => {
     const record = makeRecord({
-      operation: { type: 'update', objectType: 'Ward', objectId: 'w-audit-test' },
-      actor: { type: 'system', id: 'audit-test-2', roles: [] },
+      operation: { type: 'update', objectType: 'Ward', objectId: `w-${run}` },
+      actor: { type: 'system', id: `${run}-2`, roles: [] },
     });
     await store.append(record);
 
-    const results = await store.query({ objectType: 'Ward', objectId: 'w-audit-test' });
+    const results = await store.query({ objectType: 'Ward', objectId: `w-${run}` });
     expect(results.length).toBeGreaterThanOrEqual(1);
     expect(results[0]!.operation.objectType).toBe('Ward');
-    expect(results[0]!.operation.objectId).toBe('w-audit-test');
+    expect(results[0]!.operation.objectId).toBe(`w-${run}`);
   });
 
   it('queries by traceId', async () => {
@@ -102,42 +101,25 @@ describeWithPg('PostgresAuditStore (integration)', () => {
 
   it('queries by time range', async () => {
     const before = new Date(Date.now() - 1000).toISOString();
-    const record = makeRecord({ actor: { type: 'user', id: 'audit-test-time', roles: [] } });
+    const record = makeRecord({ actor: { type: 'user', id: `${run}-time`, roles: [] } });
     await store.append(record);
     const after = new Date(Date.now() + 1000).toISOString();
 
-    const results = await store.query({ actorId: 'audit-test-time', from: before, to: after });
+    const results = await store.query({ actorId: `${run}-time`, from: before, to: after });
     expect(results).toHaveLength(1);
   });
 
   it('queries by operationType', async () => {
     const record = makeRecord({
       operation: { type: 'action', actionType: 'AdmitPatient', actionId: 'act-001' },
-      actor: { type: 'user', id: 'audit-test-optype', roles: [] },
+      actor: { type: 'user', id: `${run}-optype`, roles: [] },
     });
     await store.append(record);
 
-    const results = await store.query({ actorId: 'audit-test-optype', operationType: 'action' });
+    const results = await store.query({ actorId: `${run}-optype`, operationType: 'action' });
     expect(results).toHaveLength(1);
     expect(results[0]!.operation.actionType).toBe('AdmitPatient');
     expect(results[0]!.operation.actionId).toBe('act-001');
-  });
-
-  it('stores and retrieves detail with before/after snapshots', async () => {
-    const record = makeRecord({
-      actor: { type: 'user', id: 'audit-test-detail', roles: [] },
-      detail: {
-        before: { status: 'ACTIVE', ward: 'Cardiology' },
-        after: { status: 'DISCHARGED', ward: null },
-        result: 'success',
-      },
-    });
-    await store.append(record);
-
-    const results = await store.query({ actorId: 'audit-test-detail' });
-    expect(results).toHaveLength(1);
-    expect(results[0]!.detail.before).toEqual({ status: 'ACTIVE', ward: 'Cardiology' });
-    expect(results[0]!.detail.after).toEqual({ status: 'DISCHARGED', ward: null });
   });
 
   it('returns empty array for unmatched filter', async () => {

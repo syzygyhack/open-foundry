@@ -96,10 +96,22 @@ async function environment(packNames: string[], maxPoolSize: number) {
       const result = await executor.execute(packs.manifests.get(name)!, params, actor, { requestContext: ctx }, packs.schema);
       if (result.success) ran.add(name);
       // Whatever an action writes, objects and links, names it.
+      const written = new Map<string, number>();
       for (const { type, id } of result.affectedObjects) {
         const table = `"${dataSchema}"."${type.replace(/(?<!^)([A-Z])/g, '_$1').toLowerCase()}"`;
-        const { rows } = await storage.pool.query(`SELECT "_written_by" w FROM ${table} WHERE "_id" = $1`, [id]);
-        expect(rows, `${name}: ${type}`).toEqual([{ w: result.actionId }]);
+        const { rows: [row] } = await storage.pool.query<{ w: string; v: number }>(`SELECT "_written_by" w, "_version" v FROM ${table} WHERE "_id" = $1`, [id]);
+        expect(row!.w, `${name}: ${type}`).toBe(result.actionId);
+        written.set(`${type}:${id}`, row!.v);
+      }
+      // And the audit has the version that is in the table, once for each, and no value.
+      if (result.success) {
+        const { rows: [record] } = await storage.pool.query<Record<string, unknown>>('SELECT * FROM audit.audit_records WHERE op_action_id = $1', [result.actionId]);
+        const changes = record!['changes'] as { type: string; id: string; change: string; before: number | null; after: number; fields: string[] }[];
+        expect(Object.fromEntries(changes.map((c) => [`${c.type}:${c.id}`, c.after])), name).toEqual(Object.fromEntries(written));
+        for (const c of changes) expect(c.before, `${name}: ${c.type}`).toEqual(c.change === 'created' ? null : expect.any(Number));
+        const { name: pack, version } = packs.manifests.get(name)!.pack!;
+        expect(record).toMatchObject({ tenant_id: ctx.tenantId, pack, pack_version: version, code: null });
+        expect(Object.keys(record!['detail'] as object).filter((key) => !['result', 'consent'].includes(key)), name).toEqual([]);
       }
       return result;
     },
@@ -108,7 +120,6 @@ async function environment(packNames: string[], maxPoolSize: number) {
       try {
         await storage.pool.query(`DROP SCHEMA "${dataSchema}" CASCADE`);
         await storage.pool.query(`DELETE FROM "consent"."consent_records" WHERE "tenant_id" = $1`, [ctx.tenantId]);
-        await storage.pool.query(`DELETE FROM "audit"."audit_records" WHERE "actor_id" = $1`, [actor.id]);
       } finally {
         await storage.close();
       }

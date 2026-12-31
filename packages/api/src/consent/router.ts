@@ -16,6 +16,7 @@ import type { ERROR_CODES } from '@openfoundry/spi';
 import type { ConsentSubject } from '@openfoundry/spi';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import type { RestRoute, RestRequest, RestResponse } from '../rest/types.js';
+import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';
 
 /**
@@ -79,18 +80,19 @@ export async function applyConsentRecord(
   if (decision !== 'GRANT' && decision !== 'DENY') return refuse('INVALID_DECISION', `Decision must be GRANT or DENY (got '${decision}').`);
   const evidence = typeof b.evidence === 'string' ? b.evidence : undefined;
 
-  const auditActor = { type: 'user' as const, id: actor.id, roles: actor.roles };
-  // The audited object is the consent record itself (keyed by data-subject id),
-  // not a domain object — keep this pack-agnostic so non-NHS consent subjects
-  // (e.g. an AML Customer) are not mislabelled as 'patient' in the audit trail.
-  const auditOp = { type: 'update' as const, objectType: 'consent', objectId: id };
+  // The audited object is the consent record itself, not one of a pack. The person is only named
+  // once the caller may record it: until then the ID is what somebody typed, which can be anything.
+  const audit = (named: boolean, code: string | undefined, result: 'success' | 'denied' | 'error') => deps.auditWriter?.write({
+    tenantId,
+    actor: { type: 'user', id: actor.id, roles: actor.roles },
+    operation: { type: 'update', objectType: 'consent', ...(named && { objectId: id }) },
+    ...(code !== undefined && { code }),
+    detail: { result, subjectType: type, purpose, decision },
+    traceId,
+  });
 
   if (!callerCanRecord(actor.roles, recorderRoles)) {
-    await deps.auditWriter?.write({
-      actor: auditActor, operation: auditOp,
-      detail: { result: 'denied', denialReason: `Caller lacks a consent-recorder role (${recorderRoles.join('/')})`, after: { subjectType: type, purpose, decision } },
-      traceId,
-    });
+    await audit(false, 'FORBIDDEN', 'denied');
     return { ok: false, code: 'FORBIDDEN', category: 'authorization', message: `Not permitted to record consent (requires one of: ${recorderRoles.join(', ')}).` };
   }
 
@@ -100,21 +102,12 @@ export async function applyConsentRecord(
 
   try {
     await deps.consentService.recordConsent(subject, purpose, decision, evidence, tenantId);
-    await deps.auditWriter?.write({
-      actor: auditActor, operation: auditOp,
-      detail: { result: 'success', consentDecision: decision === 'GRANT' ? 'granted' : 'denied', after: { subjectType: type, purpose, decision, evidence } },
-      traceId,
-    });
+    await audit(true, undefined, 'success');
     return { ok: true, data: { subject: id, purpose, decision, recorded: true } };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Consent write failed';
-    await deps.auditWriter?.write({
-      actor: auditActor, operation: auditOp,
-      detail: { result: 'error', denialReason: message, after: { subjectType: type, purpose, decision } },
-      traceId,
-    });
-    // The audit keeps the store's message; the caller gets a generic one (a
-    // connection error names hosts and ports).
+    logger.error({ err, traceId }, 'Consent write failed');
+    await audit(true, 'CONSENT_WRITE_FAILED', 'error');
+    // The log has the reason; the caller gets a general one, as an error of the database names hosts and ports.
     return { ok: false, code: 'CONSENT_WRITE_FAILED', category: 'system', message: 'Consent write failed' };
   }
 }

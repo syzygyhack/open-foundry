@@ -12,6 +12,10 @@ are called out under **Breaking changes**.
 
 ### Breaking changes
 
+- **New audit records hold no values.** `audit.audit_records` has the columns `tenant_id`, `pack`, `pack_version`, `changes` and `code`: `changes` has the versions before and
+  after, and the names of the fields that were written. The history has the values. `before`, `after` and `denialReason` are no longer in `detail`, nor are
+  evidence of consent and texts of errors, which are in the log. Old records stay as they are; those of actions that changed something get their tenant. "Reading the Audit" in `deploy/README.md` has all columns.
+- **The database refuses to change or delete an audit record.** A job that deletes old ones has to remove the triggers first.
 - **Money is a `Decimal` in the shipped packs:** `amount` of `Transaction`, `SuspiciousActivityReport` and `FileReport`, and `unitCost` of
   `PurchaseOrder`, `SuppliesProduct` and `CreateOrder`. Clients send and get it as text, `"10.50"`, and a number without quotes is refused. The first start
   converts what is stored. It does not start if a number has more than 9 digits after the point, such as 0.30000000000000004, or is 2^53 or more; see

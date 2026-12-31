@@ -43,7 +43,7 @@ import { SchemaGuardError, assertAggregate, decimalFields, assertFields, assertO
 import { createLogger } from '@openfoundry/observability';
 import { generateAuditDDL, generateConsentDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
-import { moveOwnTables, settleSavedSets, typesUnderV04 } from './schema/own-tables.js';
+import { auditIsSettled, moveOwnTables, settleOldAudit, settleSavedSets, typesUnderV04 } from './schema/own-tables.js';
 import { columnTypes } from './column-value.js';
 import { columnOf, declarationOf, isOlder, noLongerAllowed, planChanges } from './schema/pack-changes.js';
 import type { Declared } from './schema/pack-changes.js';
@@ -319,7 +319,7 @@ export class PostgresStorageProvider implements StorageProvider {
 
     // The usual start: nothing has changed, and no lock is needed.
     const isLast = (await past(this._pool)).at(-1)?.declaration === now.declaration;
-    if (isLast) {
+    if (isLast && await auditIsSettled(this._pool)) {
       const { statements, record, outdated } = await plan(this._pool);
       if (statements.length === 0 && !record) {
         for (const stmt of generateConsentDDL()) await this._pool.query(stmt);
@@ -337,6 +337,7 @@ export class PostgresStorageProvider implements StorageProvider {
           const { statements, record, outdated } = await plan(q, true);
           old = outdated;
           await moveOwnTables(q);
+          await settleOldAudit(q);
           for (const stmt of [...generateAuditDDL(), ...generateConsentDDL(), ...statements]) await q.query(stmt);
           if (!outdated) await settleSavedSets(q, schema);
           if (record) await this._record(q, schema, now);

@@ -81,4 +81,6 @@ export interface ActionManifest {
   /** Applied in order, all or none. */
   effects: ActionEffect[];
   sideEffects: SideEffect[];
+  /** Whose it is, for the audit. The compiler of the packs says so, not the file. */
+  pack?: { name: string; version: string };
 }

@@ -33,7 +33,7 @@ describe.skipIf(!PG_TEST_URL)('a database without extensions, for a role that is
     await admin.query(`ALTER ROLE ${name} SET intervalstyle = 'iso_8601'`);
     await admin.query(`ALTER ROLE ${name} SET datestyle = 'German'`);
     await admin.query(`CREATE DATABASE ${name} OWNER ${name} TEMPLATE template0`);
-    made.unshift(`DATABASE ${name} WITH (FORCE)`);
+    made.unshift(`DATABASE ${name}`);
     const url = new URL(PG_TEST_URL!);
     provider = new PostgresStorageProvider({ host: url.hostname, port: Number(url.port || 5432), database: name, user: name, password });
     // To make or drop a database, the server first writes out all that earlier tests left behind.

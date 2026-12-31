@@ -8,9 +8,32 @@ export interface AuditRecord {
   id: string;
   timestamp: DateTime;
   traceId: string;
+  /** Every new record has it. Of an old one it is only there if it is certain. */
+  tenantId?: string;
   actor: AuditActor;
   operation: AuditOperation;
+  /** Whose action it was. */
+  pack?: { name: string; version: string };
+  /** What an action has written, one entry for each object and link. */
+  changes?: AuditChange[];
+  /** Why it was refused or failed, as the caller got it. */
+  code?: string;
   detail: AuditDetail;
+}
+
+/** Names of fields and never a value. What a field held is in the history, by the version. */
+export interface AuditChange {
+  type: string;
+  id: string;
+  change: 'created' | 'updated' | 'deleted';
+  /** Null for something new. */
+  before: number | null;
+  /** Null if nothing remains of it. */
+  after: number | null;
+  fields: string[];
+  /** The ends of a link. */
+  from?: { type: string; id: string };
+  to?: { type: string; id: string };
 }
 
 export interface AuditActor {
@@ -28,13 +51,20 @@ export interface AuditOperation {
   actionId?: string;
 }
 
+/** No values, evidence, or texts of errors and refusals. Records of v0.4 have those, as `before`, `after` and `denialReason`. */
 export interface AuditDetail {
-  before?: Record<string, unknown>;
-  after?: Record<string, unknown>;
-  query?: string;
   result?: 'success' | 'denied' | 'error';
-  denialReason?: string;
+  /** What a check of consent came to. */
   consentDecision?: 'granted' | 'denied' | 'not_required';
+  /** Of a grant: who got what. */
+  subject?: string;
+  relation?: string;
+  /** Of a consent that was recorded. */
+  subjectType?: string;
+  purpose?: string;
+  decision?: string;
+  /** Consents that an action recorded. */
+  consent?: { subjectType: string; subject: string; purpose: string; decision: string }[];
 }
 
 // ---------------------------------------------------------------------------

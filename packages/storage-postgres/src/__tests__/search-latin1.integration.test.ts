@@ -60,7 +60,7 @@ describeWithPg('named search on a LATIN1 database (PostgreSQL integration)', () 
 
   afterAll(async () => {
     await provider?.close();
-    await admin.query(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+    await admin.query(`DROP DATABASE IF EXISTS ${db}`);
     await admin.end();
   }, 200_000);
 

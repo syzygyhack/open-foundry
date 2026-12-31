@@ -32,8 +32,9 @@ const tracer = getTracer("security", "audit");
  * const writer = new AuditWriter(store);
  * await writer.write({
  *   actor: { type: 'user', id: 'u1', roles: ['clinician'] },
- *   operation: { type: 'update', objectType: 'Patient', objectId: 'p1' },
- *   detail: { before: { status: 'active' }, after: { status: 'discharged' }, result: 'success' },
+ *   tenantId: 't1',
+ *   operation: { type: 'link', objectType: 'patient', objectId: 'p1' },
+ *   detail: { subject: 'user:u2', relation: 'clinician', result: 'success' },
  * });
  * ```
  */
@@ -61,8 +62,12 @@ export class AuditWriter {
         id: newId(),
         timestamp: new Date().toISOString(),
         traceId: input.traceId ?? getTraceId() ?? "no-trace",
+        tenantId: input.tenantId,
         actor: input.actor,
         operation: input.operation,
+        ...(input.pack && { pack: input.pack }),
+        ...(input.changes && { changes: input.changes }),
+        ...(input.code !== undefined && { code: input.code }),
         detail: input.detail,
       };
 
@@ -74,9 +79,14 @@ export class AuditWriter {
 
 /** Input for writing an audit record (id, timestamp, traceId auto-populated). */
 export interface AuditWriteInput {
+  /** The tenant of the caller. */
+  tenantId: string;
   actor: AuditActor;
   operation: AuditOperation;
   detail: AuditDetail;
+  pack?: AuditRecord["pack"];
+  changes?: AuditRecord["changes"];
+  code?: string;
   /** Override traceId instead of resolving from OTel context. */
   traceId?: string;
 }

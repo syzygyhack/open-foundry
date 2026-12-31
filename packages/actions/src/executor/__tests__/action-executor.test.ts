@@ -1091,7 +1091,7 @@ ${condition ? `    condition: ${JSON.stringify(condition)}\n` : ''}    set:
         await run(WITH_LINKS, 'patient.ward != null');
         const audited = JSON.stringify(auditWriter.records);
         expect(audited).toContain(patient._id);
-        expect(audited).not.toContain('"ward":{');
+        expect(audited).not.toContain('"ward"');
       });
     });
   });
@@ -1448,6 +1448,15 @@ effects:
       expect(record.operation.actionId).toBe(result.actionId);
       expect(record.detail.result).toBe('success');
       expect(record.traceId).toBe('trace-001');
+      expect(record.tenantId).toBe(ACTION_CTX.requestContext.tenantId);
+      const stored = (await storage.getObject(REQ_CTX, 'Patient', patient._id))!;
+      const [change] = record.changes!.filter((c) => c.id === patient._id);
+      expect(change).toEqual({ type: 'Patient', id: patient._id, change: 'updated', before: patient._version, after: stored._version, fields: ['status'] });
+      const [link] = record.changes!.filter((c) => c.type === 'AdmittedTo');
+      expect(link).toMatchObject({ change: 'created', before: null, after: 1, from: { type: 'Patient', id: patient._id }, to: { type: 'Ward', id: ward._id } });
+      // Names of fields, and nothing that they hold.
+      expect(link!.fields).toContain('reason');
+      expect(JSON.stringify(record)).not.toMatch(/Audit test|ACTIVE/);
     });
 
     it('writes a denied audit record on authorization denial', async () => {
@@ -1471,7 +1480,10 @@ effects:
       expect(auditWriter.records).toHaveLength(1);
       const record = auditWriter.records[0]!;
       expect(record.detail.result).toBe('denied');
-      expect(record.detail.denialReason).toBe('No access');
+      expect(record).toMatchObject({ code: 'AUTHORIZATION_DENIED', tenantId: REQ_CTX.tenantId });
+      // The reason went to the caller. What it names nobody has looked up yet.
+      expect(JSON.stringify(record)).not.toContain('No access');
+      expect(record.operation).not.toHaveProperty('objectId');
       expect(record.operation.actionType).toBe('AdmitPatient');
       expect(record.actor.id).toBe('dr-smith');
     });
@@ -1509,6 +1521,21 @@ effects:
       expect(auditWriter.records[0]!.detail.result).toBe('denied');
       expect(auditWriter.records[0]!.detail.consentDecision).toBe('denied');
       expect(auditWriter.records[0]!.operation.objectId).toBe(patient._id);
+      expect(auditWriter.records[0]!.code).toBe('CONSENT_DENIED');
+
+      // A reference can hold anything, also what is nobody: then the record names nobody.
+      const [note, schema] = ['Note', parseOdl('type Patient @objectType { id: ID! @primary }\ntype Note @objectType { id: ID! @primary  about: Patient }\ntype Read @actionType { note: Note! @param }')];
+      const notes = new MemoryStorageProvider();
+      await notes.applySchema(REQ_CTX, { version: 1, objectTypes: [{ name: 'Patient', properties: [] }, { name: note, properties: [{ name: 'about', type: 'Patient' }] }], linkTypes: [] });
+      const { _id: known } = await notes.createObject(REQ_CTX, 'Patient', {});
+      const refusals = executorWith({
+        storage: notes, security: createAllowAllSecurity(), auditWriter, consentManager: denyConsent, dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
+      });
+      for (const about of [known, 'Mrs Smith from no. 5']) {
+        const { _id } = await notes.createObject(REQ_CTX, note, { about });
+        expect((await refusals.execute(readManifest('action: Read\neffects: []\n'), { note: _id }, ACTOR, ctxWithConsent, schema)).errors).toMatchObject([{ code: 'CONSENT_DENIED' }]);
+      }
+      expect(auditWriter.records.slice(1).map((r) => r.operation.objectId)).toEqual([known, undefined]);
     });
   });
 

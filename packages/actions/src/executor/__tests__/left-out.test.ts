@@ -84,6 +84,27 @@ describe('a parameter that the caller left out', () => {
     expect(await storage.getObject(ctx, 'Log', holder)).toMatchObject({ caseRef: id });
   });
 
+  it('is audited as one change with its first and last version, however often it is written', async () => {
+    const steps = (...sets: string[]) => `effects:\n${sets.map((set) => `  - type: updateObject\n    target: case\n    set: { ${set} }\n`).join('')}`;
+    await run(steps('notes: params.notes', 'count: params.count', 'urgent: params.urgent'), { notes: 'secret', count: 9, urgent: false });
+    expect(audit[0]!.changes).toEqual([{ type: 'Case', id, change: 'updated', before: 1, after: 4, fields: ['notes', 'count', 'urgent'] }]);
+    expect(JSON.stringify(audit)).not.toContain('secret');
+    await run('effects:\n  - type: createObject\n    objectType: Entry\n    properties: { caseRef: case }\n  - type: updateObject\n    target: entry\n    set: { caseRef: other }\n', { other: id });
+    expect(audit[1]!.changes).toEqual([{ type: 'Entry', id: expect.any(String), change: 'created', before: null, after: 2, fields: ['caseRef'] }]);
+  });
+
+  it('is audited as what this action wrote, whatever another one wrote since it read the object', async () => {
+    const begin = storage.beginTransaction.bind(storage);
+    vi.spyOn(storage, 'beginTransaction').mockImplementationOnce(async (by) => {
+      await storage.updateObject(ctx, 'Case', id, { notes: 'of the other', count: 7 });
+      return begin(by);
+    });
+    // The count is what it was when this one read it, so that it takes back what the other wrote.
+    expect(await run('effects:\n  - type: updateObject\n    target: case\n    set: { count: params.count }\n', { count: 3 })).toMatchObject({ success: true });
+    expect(await stored()).toMatchObject({ notes: 'of the other', count: 3 });
+    expect(audit[0]!.changes).toEqual([{ type: 'Case', id, change: 'updated', before: 2, after: 3, fields: ['count'] }]);
+  });
+
   it('is not one that is null, which empties the field', async () => {
     expect(await run(SET, { notes: null })).toMatchObject({ success: true });
     expect(await stored()).toMatchObject({ notes: null, count: 3, urgent: true });
@@ -107,7 +128,7 @@ describe('a parameter that the caller left out', () => {
     expect(await run(SET + sideEffect)).toMatchObject({ success: true, affectedObjects: [] });
     expect((await stored())._version).toBe(before);
     expect(changes).toEqual([]);
-    expect(audit).toMatchObject([{ detail: { result: 'success', before: {}, after: {} } }]);
+    expect(audit).toMatchObject([{ changes: [], detail: { result: 'success' } }]);
     expect(sent).toEqual([{ notes: null, id }]);
   });
 

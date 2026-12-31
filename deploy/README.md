@@ -495,12 +495,9 @@ effects → audit). These bite a production single-trust pilot specifically.
   - **ED (un-admitted) patients** have no `AdmittedTo` link → no ward-scoped
     `viewer`, so they aren't visible via ward-derived reads until admitted.
 
-- **Denied actions ARE audited (authorize + consent).** Authorize and consent
-  denials now write an audit record with `result: 'denied'`, `denialReason` (and
-  `consentDecision: 'denied'` for consent), plus actor/roles/traceId — so the
-  immutable trail carries refusal evidence (IG need-to-know). Note: **precondition
-  failures** (`PRECONDITION_FAILED`, business-state) and **input validation**
-  failures are not audited — only access denials are.
+- **Denied actions are audited,** with `result: 'denied'` in `detail` and `AUTHORIZATION_DENIED` or
+  `CONSENT_DENIED` in `code`. An action that a precondition or a wrong parameter stops is not
+  audited. See [Reading the audit](#reading-the-audit).
 
 - **Boot-seed data lands under tenant `system`.** `server.ts` seeds with
   `bootCtx = { tenantId: 'system' }`. Object rows are tenant-scoped (`_tenant_id`)
@@ -605,6 +602,47 @@ reflect source changes.
 api-gateway image. A stale image will **404 a newly added action** (e.g. a
 `POST /api/v1/actions/CleanBed` against an image built before the action existed).
 After changing a pack, rebuild: `docker compose up -d --build api-gateway`.
+
+## Reading the Audit
+
+The table `audit.audit_records` has one record for each action that was done or denied, each change
+of a grant, and each consent that was recorded. It is there to be read with SQL. Reads, seeds and
+actions stopped by a precondition are not in it.
+
+| Column | Holds |
+|---|---|
+| `id`, `timestamp`, `trace_id` | The record, when it was written, and the request, as in the logs |
+| `tenant_id` | The tenant. Null in an old record whose tenant is not certain |
+| `actor_type`, `actor_id`, `actor_roles`, `actor_ip` | Who |
+| `op_type` | `action`; `link` and `unlink` for a grant and its end; `update` for a consent |
+| `op_action_type`, `op_action_id` | The action, and the ID of this one. The versions of objects that it wrote have that ID in `_written_by` |
+| `op_object_type`, `op_object_id` | What a grant or a refusal is about. For a consent, `consent` and the person |
+| `pack`, `pack_version` | Whose action it was |
+| `changes` | What an action wrote: `[{ "type", "id", "change", "before", "after", "fields" }]`. `change` is `created`, `updated` or `deleted`, `before` and `after` are versions, and `fields` the names of the fields that it wrote. A link also has its ends, `from` and `to` |
+| `code` | Why it was refused or failed, such as `CONSENT_DENIED` |
+| `detail` | `result`: `success`, `denied` or `error`. For a grant `subject` and `relation`; for a consent `subjectType`, `purpose` and `decision`. Consents that an action recorded are in `consent` |
+
+No record holds a value, evidence, or the text of an error. What a field held is in the history of the
+object, by the version. An ID that somebody typed is only recorded if it was found in their tenant, or if they were allowed to
+make the grant or record the consent.
+
+Which actions have changed a patient, or a link that leads from the patient, and what the second version of the patient was. The first query
+does not find grants, consents, refusals, or records of v0.4:
+
+```sql
+SELECT timestamp, actor_id, op_action_type, changes FROM audit.audit_records
+ WHERE tenant_id = 'default' AND (changes @> '[{"type": "Patient", "id": "<id>"}]' OR changes @> '[{"from": {"type": "Patient", "id": "<id>"}}]')
+ ORDER BY timestamp;
+SELECT * FROM public.patient_history WHERE _tenant_id = 'default' AND _id = '<id>' AND _version = 2;
+```
+
+**Records of v0.4** stay as they were, with the values that they hold in `before` and `after` of `detail`, and the text of a
+refusal in `denialReason`. The first start of v0.5 fills in the tenant of actions
+that changed something, as those records name it. It does not for refusals, consents and grants: before v0.4.4 a grant could be on an object of another tenant.
+
+**The database refuses to change or delete a record.** This is against faults and slips. It does not stop whoever owns the
+table or the server: they can remove the triggers `keep_records` and `keep_all_records`. If you must delete old records,
+that is also the way, and what you deleted is yours to write down. Copy the records elsewhere if they have to be safe from the administrator of the database.
 
 ## Backup and Restore
 

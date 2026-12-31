@@ -98,6 +98,13 @@ try {
   assert.deepEqual(named(), [], 'nobody is named for what v0.4 wrote');
   const has = (column) => sql(`SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = '${column}' ORDER BY 1`);
   if (!released) assert.equal(has('_written_by'), has('_deleted_at'), 'every table of objects, history and links can name a writer');
+  if (!released) {
+    const tenants = (where) => sql(`SELECT coalesce(tenant_id, 'not certain'), count(*) FROM audit.audit_records WHERE ${where} GROUP BY 1 ORDER BY 1`);
+    assert.equal(tenants("op_type = 'action' AND detail ->> 'result' = 'success'"), 'trust-a|17\ntrust-b|1', 'the audit names the tenant of what was done');
+    assert.equal(tenants("op_type <> 'action' OR detail ->> 'result' <> 'success'"), 'not certain|28', 'and not of a grant, a consent or a refusal');
+    // Fails if the records can be deleted.
+    sql("DO $$ BEGIN DELETE FROM audit.audit_records; RAISE 'deleted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END $$");
+  }
   await samePermissions();
   assert.deepEqual(await observe(), expected(), 'every user sees what they saw, but for the intended changes');
 
@@ -110,6 +117,11 @@ try {
   assert.equal(sql(`SELECT count(*) FROM audit.audit_records WHERE op_action_type = 'DischargePatient'`), '2', 'and is audited');
 
   if (!released) assert.deepEqual(new Set(named().map(([, writer]) => writer)), new Set([body.data.actionId]), 'the discharge is named in what it wrote');
+
+  if (!released) {
+    assert.match(sql(`SELECT concat_ws(' ', op_action_type, pack, pack_version, tenant_id) FROM audit.audit_records WHERE changes @> '[{"type": "Patient", "id": "${patient}"}]' AND changes @> '[{"from": {"type": "Patient", "id": "${patient}"}}]'`),
+      /^DischargePatient nhs-acute \d+\.\d+\.\d+ trust-a$/, 'and found in the audit by the patient');
+  }
 
   // Its own backup restores to the same state, and the services come back.
   const before = contents();

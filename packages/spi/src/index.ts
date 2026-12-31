@@ -66,6 +66,7 @@ export type { CloudEvent, CloudEventType } from './events.js';
 export type {
   AuditRecord,
   AuditActor,
+  AuditChange,
   AuditOperation,
   AuditDetail,
   AuditStore,

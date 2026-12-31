@@ -24,6 +24,7 @@
 
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import type { RestRoute, RestRequest, RestResponse } from '../rest/types.js';
+import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';
 import { toSnakeCase } from '../utils.js';
 
@@ -149,17 +150,20 @@ export async function applyRelationshipChange(
 
   const subject = fgaUser(parsed.user);
   const resource = `${objectTypeSnake}:${parsed.objectId}`;
-  const auditActor = { type: 'user' as const, id: actor.id, roles: actor.roles };
-  const opType = action === 'grant' ? ('link' as const) : ('unlink' as const);
+  // Whom and what the caller names is only recorded once the object is found in their tenant.
+  // Until then it is what somebody typed, which can be anything.
+  const audit = (found: boolean, code: string | undefined, result: 'success' | 'denied' | 'error') => deps.auditWriter?.write({
+    tenantId: actor.tenantId,
+    actor: { type: 'user', id: actor.id, roles: actor.roles },
+    operation: { type: action === 'grant' ? 'link' : 'unlink', objectType: objectTypeSnake, ...(found && { objectId: parsed.objectId }) },
+    ...(code !== undefined && { code }),
+    detail: { result, relation: parsed.relation, ...(found && { subject }) },
+    traceId,
+  });
 
   // Authorization gate: only granter roles may grant/revoke. Audit denials.
   if (!callerCanGrant(actor.roles, granterRoles)) {
-    await deps.auditWriter?.write({
-      actor: auditActor,
-      operation: { type: opType, objectType: objectTypeSnake, objectId: parsed.objectId },
-      detail: { result: 'denied', denialReason: `Caller lacks a granter role (${granterRoles.join('/')})`, after: { subject, relation: parsed.relation } },
-      traceId,
-    });
+    await audit(false, 'FORBIDDEN', 'denied');
     return {
       ok: false, code: 'FORBIDDEN', category: 'authorization',
       message: `Not permitted to ${action} relationships (requires one of: ${granterRoles.join(', ')}).`,
@@ -178,12 +182,7 @@ export async function applyRelationshipChange(
     );
     if (found.items.length === 0) {
       const message = `${objectType.name} ${parsed.objectId} not found`;
-      await deps.auditWriter?.write({
-        actor: auditActor,
-        operation: { type: opType, objectType: objectTypeSnake, objectId: parsed.objectId },
-        detail: { result: 'denied', denialReason: `${message} in the caller's tenant`, after: { subject, relation: parsed.relation } },
-        traceId,
-      });
+      await audit(false, 'OBJECT_NOT_FOUND', 'denied');
       return { ok: false, code: 'OBJECT_NOT_FOUND', category: 'not_found', message };
     }
   }
@@ -194,25 +193,16 @@ export async function applyRelationshipChange(
     } else {
       await deps.authorizationService.deleteRelationship(subject, parsed.relation, resource);
     }
-    await deps.auditWriter?.write({
-      actor: auditActor,
-      operation: { type: opType, objectType: objectTypeSnake, objectId: parsed.objectId },
-      detail: { result: 'success', after: { subject, relation: parsed.relation } },
-      traceId,
-    });
+    await audit(true, undefined, 'success');
     return {
       ok: true,
       data: { subject, relation: parsed.relation, object: resource, [action === 'grant' ? 'granted' : 'revoked']: true },
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Relationship write failed';
-    await deps.auditWriter?.write({
-      actor: auditActor,
-      operation: { type: opType, objectType: objectTypeSnake, objectId: parsed.objectId },
-      detail: { result: 'error', denialReason: message, after: { subject, relation: parsed.relation } },
-      traceId,
-    });
-    // The audit keeps the reason; the caller gets a general one, as for consent.
+    logger.error({ err, traceId }, 'Relationship write failed');
+    // It may have been written before it failed, so that the record says what.
+    await audit(true, 'RELATIONSHIP_WRITE_FAILED', 'error');
+    // The log has the reason; the caller gets a general one, as for consent.
     return { ok: false, code: 'RELATIONSHIP_WRITE_FAILED', category: 'system', message: 'Relationship write failed' };
   }
 }
