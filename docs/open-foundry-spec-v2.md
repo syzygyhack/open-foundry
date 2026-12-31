@@ -22,7 +22,7 @@ This is an engineering specification. It defines the components, interfaces, dat
 3. **Storage-agnostic** — all persistence goes through a Storage Provider Interface (SPI). No hardcoded database.
 4. **Standards-native** — GraphQL, CloudEvents, OpenTelemetry, OIDC, FHIR where applicable.
 5. **Federation-first** — multi-instance, multi-tenant from day one. Not bolted on later.
-6. **Schema-driven** — the ontology schema is the single source of truth. APIs, SDKs, and UIs are generated from it.
+6. **Schema-driven** — the ontology schema is the single source of truth. APIs are generated from it.
 7. **Observable** — every layer emits structured traces, metrics, and logs via OpenTelemetry. Instrumentation is specified alongside interfaces, not added after the fact.
 
 ### 1.3 Architecture Summary
@@ -33,7 +33,7 @@ This is an engineering specification. It defines the components, interfaces, dat
 │            (widgets, dashboards, app builder)             │
 ├─────────────────────────────────────────────────────────┤
 │                    Query & API Layer                      │
-│              (GraphQL, REST, FHIR, SDKs)                 │
+│                 (GraphQL, REST, FHIR)                    │
 ├─────────────────────────────────────────────────────────┤
 │                    Action Framework                       │
 │        (action types, execution, side-effects)           │
@@ -71,8 +71,8 @@ chapter 2 on, a note under a heading says where the two differ:
 "This covers" in a note means that the sections below have no note of their own.
 
 The largest parts that are not built are the sync engine (6), federation (9),
-functions (2.1.5), computed fields (4.4), bulk actions (5.5), undo (5.6), the
-client SDKs (8.4) and the application framework (8.5).
+functions (2.1.5), computed fields (4.4), bulk actions (5.5), undo (5.6) and the
+application framework (8.5).
 
 The notes are about features. To report a security problem, see
 [`SECURITY.md`](../SECURITY.md).
@@ -2069,8 +2069,6 @@ When a user requests an object but lacks permission for specific fields, the API
 
 Every generated ObjectType includes `_redactedFields: [String!]` and `_consentRestricted: Boolean` (see Section 7.3.1). Clients MAY inspect `_redactedFields` to distinguish "null because the value is null" from "null because you lack permission".
 
-The ODL code generator types a nullable `@sensitive` scalar field in its generated TypeScript as `T | null | Redacted` (for a list, `Redacted` joins the element type and the list's own nullability follows the ODL declaration), where `Redacted` is a sentinel distinct from both `null` and `undefined`; its generated transport methods are still stubs and the `sdk-typescript` package is a placeholder, so API clients identify redaction from the wire value and `_redactedFields`.
-
 **Field restrictions on query inputs.** A caller cannot reach a hidden field through a query either. Each check uses the names the client sent, and applies only when the caller has field restrictions:
 
 - **Lists.** REST checks the filter (a REST list takes no sort); GraphQL checks the filter and `orderBy`. `_id` counts as the type's primary field, and only the platform's system fields (`_createdAt`, `_deletedAt`, ...) are exempt. A REST caller who may see no objects of the type gets an empty page before the check; GraphQL checks first.
@@ -2618,42 +2616,7 @@ The equivalent GraphQL queries (`cdmMetadata`, `cdmRecord`, `cdmRecords`, `cdmEn
 
 ### 8.4 Client SDKs
 
-> **Not built.** The generated TypeScript client has types, but its calls throw `Not implemented`.
-
-Auto-generated typed SDKs are produced from the ODL schema.
-
-```typescript
-// TypeScript SDK — auto-generated
-import { OpenFoundry, Redacted } from '@openfoundry/sdk';
-
-const of = new OpenFoundry({ endpoint: 'https://trust-1.openfoundry.nhs.uk' });
-
-// Typed queries
-const patient = await of.Patient.get('patient-abc-123');
-const ward = await patient.currentWard();
-const patients = await ward.patients({ filter: { status: { eq: 'ACTIVE' } } });
-
-// Field-level security: redacted fields are typed distinctly
-if (patient.name === Redacted) {
-  console.log('Name field is redacted due to permissions');
-} else {
-  console.log(`Patient name: ${patient.name}`);
-}
-
-// Actions
-const result = await of.actions.dischargePatient({
-  patient: 'patient-abc-123',
-  destination: 'HOME',
-  notes: 'Recovered well. Follow-up in 2 weeks.'
-});
-
-// Subscriptions
-of.Patient.onChange('patient-abc-123', (event) => {
-  console.log(`Patient updated: ${event.changeType}`, event.previousValues);
-});
-```
-
-SDK targets: TypeScript/JavaScript (primary), Python, Java, Go.
+There is no SDK of our own. A typed client is made from the GraphQL schema of the deployment with a standard generator, such as GraphQL Code Generator for TypeScript. `DOMAIN_PACKS=core,nhs-acute pnpm --filter @openfoundry/api spec:graphql spec/schema.graphql` writes that schema for the packs that it names. REST clients can be made from `/api/v1/openapi.json` in the same way.
 
 ### 8.5 Application Framework
 
@@ -2777,8 +2740,7 @@ Transport mapping:
 
 1. GraphQL: error envelope appears in `errors[].extensions.openfoundry`, and the same `code` in `errors[].extensions.code`, where GraphQL clients and gateways look for it.
 2. REST: envelope is returned in the response body (`{ "error": { ... } }`) with HTTP status mapping: `validation` 400, `authorization` and `consent` 403 (401 without a valid login), `not_found` 404, `conflict` 409, `rate_limit` and `quota` 429, `timeout` 504, `system` 500. An address that does not exist and a body that cannot be read are answered in the same form; `/metrics` and the health routes, which are for operators, have their own. **An action that is refused** keeps the body of an action result, with `success: false`, and answers 403 (permission, consent), 409 (the state of the data does not allow it) or 422 (a parameter or value is wrong); 500 or 504 if it broke off, and then nothing was written. FHIR: the FHIR handler, including its own authentication and rate-limit answers, returns errors as an `OperationOutcome`; the gateway-wide pre-authentication rate limiter runs first and can answer a FHIR URL with `429` and the REST envelope.
-3. SDKs: typed exceptions are generated from `code` + `category`.
-4. Only a platform error reaches the client with its own code, message and details: a thrown `PlatformError` (`code`, `category`, `message`, `retryable`; `OpenFoundryError` in the SPI is one), or an error carrying one of the well-known codes above. A provider marks an error, including one with its own extension code, that way. Any other error -- a database error with its SQLSTATE, a Node error (`ERR_INVALID_URL`, `ECONNREFUSED`), an SDK error -- is `INTERNAL_ERROR` with a generic message. System and timeout errors never carry their own message or details.
+3. Only a platform error reaches the client with its own code, message and details: a thrown `PlatformError` (`code`, `category`, `message`, `retryable`; `OpenFoundryError` in the SPI is one), or an error carrying one of the well-known codes above. A provider marks an error, including one with its own extension code, that way. Any other error -- a database error with its SQLSTATE, a Node error (`ERR_INVALID_URL`, `ECONNREFUSED`), an SDK error -- is `INTERNAL_ERROR` with a generic message. System and timeout errors never carry their own message or details.
 
 ### 8.9 API Versioning Strategy
 
@@ -2791,8 +2753,7 @@ Versioning rules:
 1. GraphQL MUST follow additive evolution by default; removals require deprecation period and major API release.
 2. REST uses explicit path versioning (`/api/v1`, `/api/v2`) with compatibility guarantees per major version.
 3. FHIR version remains R4 at protocol layer; Domain Pack mappings are versioned independently.
-4. SDK major versions align with API major versions; generated clients encode minimum compatible schema range.
-5. Every release publishes a machine-readable compatibility manifest (added/changed/removed operations and types).
+4. Every release publishes a machine-readable compatibility manifest (added/changed/removed operations and types).
 
 ---
 
@@ -3560,8 +3521,6 @@ openfoundry/
 │   │   │   ├── traces/          # Span definitions and context propagation
 │   │   │   └── metrics/         # Metric definitions and exporters
 │   │   └── package.json
-│   ├── sdk-typescript/          # TypeScript client SDK (auto-generated)
-│   ├── sdk-python/              # Python client SDK (auto-generated)
 │   └── cli/                     # Command-line tool (includes odl rollback)
 ├── domain-packs/
 │   ├── core/                    # openfoundry.core (always installed)

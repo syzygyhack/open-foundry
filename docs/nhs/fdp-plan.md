@@ -49,7 +49,7 @@ License:                   Apache 2.0
 | 20 packages across core platform, domain packs, tests, tools | README |
 | ~26,000 lines TypeScript, ~1,900 lines Go (CEL sidecar) | README |
 | Unit tests + Postgres integration tests *(locally verified 2026-05-25 — see "Locally verified posture" below)* | README |
-| ODL compiler generating GraphQL / REST / OpenFGA / TypeScript SDK | README |
+| ODL compiler generating GraphQL / REST / OpenFGA | README |
 | OIDC + OpenFGA ReBAC + consent + audit + field-level redaction | README |
 | Postgres + Apache AGE storage SPI; in-memory SPI for tests | README |
 | JDBC + Debezium CDC sync, with reconciliation and conflict resolution | README |

@@ -360,8 +360,6 @@ importers:
         specifier: ^5.1.0
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.19.5)(vite@7.3.8(@types/node@24.19.5)(tsx@4.23.16)(yaml@2.9.1))
 
-  packages/sdk-typescript: {}
-
   packages/security:
     dependencies:
       '@openfga/sdk':

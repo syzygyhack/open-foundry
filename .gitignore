@@ -42,9 +42,6 @@ coverage/
 .DS_Store
 Thumbs.db
 
-# Generated SDK output
-packages/sdk-typescript/generated/
-
 # Docker volumes (local dev)
 deploy/docker-volumes/
 

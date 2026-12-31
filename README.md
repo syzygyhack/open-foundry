@@ -245,7 +245,6 @@ while pre-1.0. See [installing a released version](deploy/README.md#installing-a
 | Item | Description |
 |------|-------------|
 | Data sync | The connector library (JDBC, Debezium CDC, overlay, conflict resolution) exists, but no service runs it yet: the `sync-engine` container only answers health checks |
-| Client SDK | The generator emits TypeScript types; the client's calls are not implemented |
 | Transactional audit | Write the audit record in the action's own transaction |
 | Backup and restore | `BackupCapability` is specified but not yet implemented by a storage provider |
 | Performance baselines | Published benchmarks and a regression gate |

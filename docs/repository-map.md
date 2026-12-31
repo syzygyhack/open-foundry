@@ -23,7 +23,6 @@ The monorepo is organised across four workspace roots:
 | `@openfoundry/storage-postgres` | PostgreSQL 17 + Apache AGE SPI implementation |
 | `@openfoundry/sync` | JDBC connectors, Debezium CDC, overlay mode, conflict resolution (a library; no service runs it yet) |
 | `@openfoundry/observability` | OpenTelemetry traces, metrics, and structured logging |
-| `@openfoundry/sdk` | Generated TypeScript types; client calls are not implemented yet |
 | `@openfoundry/cel-evaluator` | Evaluates the CEL rules of the packs inside the gateway: Go, compiled to WebAssembly, on worker threads |
 
 ### Domain Packs (`domain-packs/`)
