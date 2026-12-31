@@ -148,6 +148,38 @@ describe("OidcAuthenticator", () => {
     });
   });
 
+  describe("claims under other names", () => {
+    const ask = async (claims: Record<string, unknown>, overrides: Parameters<typeof createAuthenticator>[0]) =>
+      createAuthenticator(overrides).authenticate(await signToken({ sub: "u", ...claims }));
+    const named = { tenantClaim: "org.trust", roleMapping: { claimName: "realm_access.roles", mappings: {} } };
+
+    it("are found inside of others, as Keycloak has them", async () => {
+      expect(await ask({ org: { trust: "north" }, realm_access: { roles: ["clinician", "admin"] } }, named)).toMatchObject({ tenantId: "north", roles: ["clinician", "admin"] });
+      // Only texts are roles.
+      expect((await ask({ org: { trust: "north" }, realm_access: { roles: ["clinician", { name: "admin" }, null, 7] } }, named)).roles).toEqual(["clinician"]);
+      // Not under the usual names any more.
+      expect((await ask({ org: { trust: "north" }, roles: ["admin"] }, named)).roles).toEqual([]);
+      await expect(ask({ tenant_id: "north" }, named)).rejects.toThrow("'org.trust'");
+    });
+
+    it("can have dots in their own name, and that one goes first", async () => {
+      const url = { tenantClaim: "https://example.org/tenant", roleMapping: { claimName: "https://example.org/roles", mappings: {} } };
+      expect(await ask({ "https://example.org/tenant": "north", "https://example.org/roles": ["admin"] }, url)).toMatchObject({ tenantId: "north", roles: ["admin"] });
+      expect((await ask({ "org.trust": "north", org: { trust: "south" } }, named)).tenantId).toBe("north");
+    });
+
+    it("give nothing if they hold something else, and no default takes its place", async () => {
+      expect((await ask({ realm_access: "admin" }, { ...named, defaultTenantId: "default" })).roles).toEqual([]);
+      expect((await ask({ realm_access: { roles: { admin: true } } }, { ...named, defaultTenantId: "default" })).roles).toEqual([]);
+      for (const trust of [{ id: "north" }, ["north", "south"], true, ""]) {
+        await expect(ask({ org: { trust } }, { ...named, defaultTenantId: "default" }), JSON.stringify(trust)).rejects.toMatchObject({ code: "MISSING_TENANT" });
+      }
+      expect((await ask({ org: { trust: 7 } }, named)).tenantId).toBe("7");
+      // What every object has is no claim.
+      await expect(ask({}, { tenantClaim: "constructor.name" })).rejects.toMatchObject({ code: "MISSING_TENANT" });
+    });
+  });
+
   describe("token rejection", () => {
     it("rejects expired JWT", async () => {
       const auth = createAuthenticator({ defaultTenantId: "default" });

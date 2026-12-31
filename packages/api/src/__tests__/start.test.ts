@@ -1,11 +1,14 @@
 /** What a gateway needs before it starts, and that nothing is open because a setting was forgotten. */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { resolve } from 'node:path';
 import express from 'express';
 import type { Request, Response } from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isDevelopment, settleMode } from '../environment.js';
-import { missingSettings } from '../config.js';
+import { missingSettings, wholeNumber } from '../config.js';
 import { packNames, packsRoute } from '../packs.js';
 import type { AuthenticatedUserInfo } from '../graphql/types.js';
 
@@ -48,6 +51,46 @@ describe('the settings that production needs', () => {
 
   it('include the packs, since no name used to mean every pack in the image', () => {
     for (const DOMAIN_PACKS of ['', ' ', ',', '[]', '[{}]']) expect(missingSettings({ ...PRODUCTION, DOMAIN_PACKS }), DOMAIN_PACKS).toEqual(['DOMAIN_PACKS']);
+  });
+});
+
+describe('a setting that is a number', () => {
+  it('is a whole number above 0, or left out', () => {
+    expect(['25', ' 25 ', '', ' ', undefined].map((text) => wholeNumber('X', text))).toEqual([25, 25, undefined, undefined, undefined]);
+    for (const text of ['0', '-1', '1.5', '1e3', '0x10', 'many', 'Infinity', '99999999999999999999']) expect(() => wholeNumber('RATE_LIMIT_USER', text), text).toThrow(/^RATE_LIMIT_USER must be a whole number above 0, not /);
+  });
+
+  it('counts for the limits of a gateway, which does not start with a wrong one', { timeout: 60_000 }, async () => {
+    const entry = [resolve(import.meta.dirname, '../../dist/server.js')];
+    const env = { PATH: process.env['PATH'], NODE_ENV: 'development', DOMAIN_PACKS: 'core,aml', OTEL_SDK_DISABLED: 'true' };
+    const { status, stdout, stderr } = spawnSync(process.execPath, entry, { env: { ...env, RATE_LIMIT_TENANT: 'many' }, encoding: 'utf-8', timeout: 20_000 });
+    expect([status, stdout + stderr]).toEqual([1, expect.stringMatching(/RATE_LIMIT_TENANT must be a whole number above 0/)]);
+
+    /** How many requests get through before one is refused, and by which limit. */
+    const through = async (setting: object): Promise<unknown[]> => {
+      const free = createServer().listen(0);
+      await once(free, 'listening');
+      const { port } = free.address() as AddressInfo;
+      await new Promise((done) => { free.close(done); });
+      const gateway = spawn(process.execPath, entry, { env: { ...env, ...setting, PORT: String(port) }, stdio: 'ignore' });
+      try {
+        await vi.waitFor(async () => { await fetch(`http://localhost:${port}/healthz`); }, { timeout: 20_000, interval: 200 });
+        for (let n = 0; n < 40; n += 1) {
+          const res = await fetch(`http://localhost:${port}/api/v1/customers`);
+          if (res.status !== 429) continue;
+          // Kubernetes would take a gateway that refuses its probes for a broken one.
+          const probe = (headers = {}) => fetch(`http://localhost:${port}/healthz`, { headers }).then(({ status }) => status);
+          return [n, ((await res.json()) as { error: { message: string } }).error.message, await probe(), await probe({ 'x-forwarded-for': '10.0.0.9' })];
+        }
+        return ['all'];
+      } finally {
+        gateway.kill('SIGKILL');
+      }
+    };
+    expect(await through({ RATE_LIMIT_USER: '3' })).toEqual([3, 'Rate limit exceeded (by principal)', 200, 200]);
+    expect(await through({ RATE_LIMIT_TENANT: '4' })).toEqual([4, 'Rate limit exceeded (by tenant)', 200, 200]);
+    expect(await through({ RATE_LIMIT_ADDRESS: '6' })).toEqual([6, 'Too many requests', 200, 429]);
+    expect(await through({ RATE_LIMIT_USER: '' })).toEqual(['all']);
   });
 });
 

@@ -196,6 +196,13 @@ services:
       # auth only — see docker-compose.prod-test.yaml). Opt-in; unset → fail-closed
       # (claimless tokens rejected). Single-tenant deployments set OIDC_DEFAULT_TENANT.
       OIDC_DEFAULT_TENANT: ${OIDC_DEFAULT_TENANT:-}
+      OIDC_ROLES_CLAIM: ${OIDC_ROLES_CLAIM:-}
+      OIDC_TENANT_CLAIM: ${OIDC_TENANT_CLAIM:-}
+      # See "Limits and connections" in README.md.
+      RATE_LIMIT_USER: ${RATE_LIMIT_USER:-}
+      RATE_LIMIT_ADDRESS: ${RATE_LIMIT_ADDRESS:-}
+      RATE_LIMIT_TENANT: ${RATE_LIMIT_TENANT:-}
+      POSTGRES_POOL_SIZE: ${POSTGRES_POOL_SIZE:-}
       # Deployment policy: platform roles allowed to grant relationships / record
       # consent. Generic default is `admin` only — no NHS roles are forced here.
       # NHS deployments set these in .env (see .env.example):

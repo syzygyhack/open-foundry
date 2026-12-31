@@ -9,7 +9,10 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { Redis } from 'ioredis';
 import { SlidingWindowRateLimiter } from '../governance/rate-limiter.js';
+import type { RateLimitConfig } from '../governance/rate-limiter.js';
+import { RedisRateLimiter } from '../governance/redis-rate-limiter.js';
 import { QueryComplexityAnalyzer } from '../governance/query-complexity.js';
 import {
   withTimeout,
@@ -19,6 +22,28 @@ import {
 } from '../governance/execution-guard.js';
 
 // ─── Rate Limiter ───
+
+/** Keeps the counts as the script does, in the order in which it is asked. */
+function countingRedis(): Redis {
+  const counts = new Map<string, number>();
+  return {
+    eval: async (_script: string, _keys: number, key: string, _now: string, _window: string, most: string) => {
+      const count = counts.get(key) ?? 0;
+      if (count >= Number(most)) return [count, 0];
+      counts.set(key, count + 1);
+      return [count + 1, 1];
+    },
+  } as unknown as Redis;
+}
+
+it.each([
+  ['in memory', (config: RateLimitConfig) => new SlidingWindowRateLimiter(config)],
+  ['with Redis', (config: RateLimitConfig) => new RedisRateLimiter(countingRedis(), { config })],
+])('what is refused to one user does not count for the tenant, %s', async (_where, limiter) => {
+  const limits = limiter({ principal: { windowMs: 60_000, maxRequests: 1 }, tenant: { windowMs: 60_000, maxRequests: 2 } });
+  const ask = async (principalId: string) => (await limits.check({ tenantId: 't', principalId })).exceededBy ?? 'allowed';
+  expect([await ask('a'), await ask('a'), await ask('a'), await ask('b'), await ask('c')]).toEqual(['allowed', 'principal', 'principal', 'allowed', 'tenant']);
+});
 
 describe('SlidingWindowRateLimiter', () => {
   let limiter: SlidingWindowRateLimiter;

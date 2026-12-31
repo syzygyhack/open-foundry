@@ -207,6 +207,15 @@ const REQUIRED_IN_PRODUCTION = [
   'DOMAIN_PACKS',
 ] as const;
 
+/** A setting that is a whole number above 0. Nothing if it is left out, or empty as Compose passes it. */
+export function wholeNumber(name: string, text: string | undefined): number | undefined {
+  const digits = text?.trim();
+  if (!digits) return undefined;
+  const number = /^\d+$/.test(digits) ? Number(digits) : NaN;
+  if (!Number.isSafeInteger(number) || number === 0) throw new Error(`${name} must be a whole number above 0, not "${digits}".`);
+  return number;
+}
+
 /** What production needs and does not have. A list of packs that names none counts as missing. */
 export function missingSettings(env: Readonly<Record<string, string | undefined>>): string[] {
   return REQUIRED_IN_PRODUCTION.filter((name) => (name === 'DOMAIN_PACKS' ? packNames(env[name]).length === 0 : !env[name]));

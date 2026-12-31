@@ -20,14 +20,8 @@ import { rateLimiterFailOpenTotal, rateLimiterRedisUp } from '../metrics.js';
 
 export interface RedisRateLimiterConfig {
   keyPrefix?: string;
-  config?: Partial<RateLimitConfig>;
+  config: RateLimitConfig;
 }
-
-const DEFAULT_CONFIG: RateLimitConfig = {
-  tenant: { windowMs: 60_000, maxRequests: 1000 },
-  principal: { windowMs: 60_000, maxRequests: 200 },
-  clientApp: { windowMs: 60_000, maxRequests: 500 },
-};
 
 /**
  * Lua script for atomic sliding-window rate check.
@@ -91,10 +85,10 @@ export class RedisRateLimiter implements RateLimiter {
   private readonly config: RateLimitConfig;
   private lastFailOpenLogAt = Number.NEGATIVE_INFINITY;
 
-  constructor(redis: Redis, opts?: RedisRateLimiterConfig) {
+  constructor(redis: Redis, opts: RedisRateLimiterConfig) {
     this.redis = redis;
-    this.keyPrefix = opts?.keyPrefix ?? 'rl:';
-    this.config = { ...DEFAULT_CONFIG, ...opts?.config };
+    this.keyPrefix = opts.keyPrefix ?? 'rl:';
+    this.config = opts.config;
   }
 
   async check(identity: RateLimitIdentity): Promise<RateLimitResult> {
@@ -107,13 +101,6 @@ export class RedisRateLimiter implements RateLimiter {
       window: RateLimitWindow;
     }> = [];
 
-    if (this.config.tenant) {
-      dimensions.push({
-        key: `${this.keyPrefix}tenant:${identity.tenantId}`,
-        dimension: 'tenant',
-        window: this.config.tenant,
-      });
-    }
     if (this.config.principal) {
       dimensions.push({
         key: `${this.keyPrefix}principal:${identity.principalId}`,
@@ -126,6 +113,15 @@ export class RedisRateLimiter implements RateLimiter {
         key: `${this.keyPrefix}clientApp:${identity.clientAppId}`,
         dimension: 'clientApp',
         window: this.config.clientApp,
+      });
+    }
+
+    // Last, as each counts at once: what is refused to a user must not use up what the tenant has.
+    if (this.config.tenant) {
+      dimensions.push({
+        key: `${this.keyPrefix}tenant:${identity.tenantId}`,
+        dimension: 'tenant',
+        window: this.config.tenant,
       });
     }
 

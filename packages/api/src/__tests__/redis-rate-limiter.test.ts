@@ -70,8 +70,8 @@ describe('RedisRateLimiter', () => {
   });
 
   it('denies when a dimension exceeds its limit', async () => {
-    // tenant: count=2, added OK; principal: count=3, denied (not added)
-    redis._evalResults = [[2, 1], [3, 0]];
+    // principal: count=3, denied (not added). The tenant is not asked.
+    redis._evalResults = [[3, 0]];
 
     const result = await limiter.check({
       tenantId: 'tenant-1',
@@ -84,8 +84,8 @@ describe('RedisRateLimiter', () => {
   });
 
   it('denies when tenant dimension is exceeded', async () => {
-    // tenant: count=5, denied (not added)
-    redis._evalResults = [[5, 0]];
+    // principal: count=1, added OK; tenant: count=5, denied (not added)
+    redis._evalResults = [[1, 1], [5, 0]];
 
     const result = await limiter.check({
       tenantId: 'tenant-1',
@@ -164,8 +164,8 @@ describe('RedisRateLimiter', () => {
       },
     });
 
-    // tenant=OK, principal=OK, clientApp=denied (count=2, not added)
-    redis._evalResults = [[1, 1], [1, 1], [2, 0]];
+    // principal=OK, clientApp=denied (count=2, not added). The tenant is not asked.
+    redis._evalResults = [[1, 1], [2, 0]];
 
     const result = await appLimiter.check({
       tenantId: 'tenant-1',
@@ -175,7 +175,7 @@ describe('RedisRateLimiter', () => {
 
     expect(result.allowed).toBe(false);
     expect(result.exceededBy).toBe('clientApp');
-    expect((redis.eval as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(3);
+    expect((redis.eval as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(2);
   });
 
   it('skips clientApp dimension when clientAppId is absent', async () => {
@@ -254,8 +254,8 @@ describe('RedisRateLimiter', () => {
     // eval args: script, numkeys, key, now, windowMs, maxRequests, member
     const firstCall = (redis.eval as ReturnType<typeof vi.fn>).mock.calls[0]!;
     // ARGV[3] = maxRequests is the 6th positional arg (index 5)
-    expect(firstCall[5]).toBe('5'); // tenant maxRequests
+    expect(firstCall[5]).toBe('3'); // principal maxRequests
     const secondCall = (redis.eval as ReturnType<typeof vi.fn>).mock.calls[1]!;
-    expect(secondCall[5]).toBe('3'); // principal maxRequests
+    expect(secondCall[5]).toBe('5'); // tenant maxRequests
   });
 });

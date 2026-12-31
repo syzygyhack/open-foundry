@@ -325,6 +325,15 @@ jobs:
             grep -qF "$volume" rendered.yaml || { echo "::error::Not rendered: $volume"; exit 1; }
           done
           grep -A1 -F 'name: pack-c' rendered.yaml | grep -qF 'emptyDir: {}' || { echo '::error::Not rendered: emptyDir'; exit 1; }
+      - name: Render large and wrong numbers as they are
+        run: |
+          set -euo pipefail
+          echo 'rateLimit: { tenant: 1000000, user: 1.5, address: true }' > limits.yaml
+          helm template ci deploy/helm/openfoundry -f limits.yaml \
+            --set auth.oidc.clientId=ci --set authz.openfga.storeId=ci > rendered.yaml
+          for setting in 'TENANT: "1000000"' 'USER: "1.5"' 'ADDRESS: "true"'; do
+            grep -qF "RATE_LIMIT_$setting" rendered.yaml || { echo "::error::Not rendered: $setting"; exit 1; }
+          done
 
   image-scan:
     name: Trivy image scan (HIGH/CRITICAL)

@@ -25,6 +25,9 @@ storage:
     host: postgresql
     port: 5432
     database: openfoundry
+    # Connections of each gateway. PostgreSQL has to allow them for all replicas, and for one more
+    # gateway during an update.
+    poolSize: 10
     existingSecret: openfoundry-postgres
     secretKeys:
       username: username
@@ -41,6 +44,14 @@ eventBus:
 redis:
   url: ""
 
+# -- Requests a minute. With redis.url they are counted for all replicas together, otherwise by each.
+rateLimit:
+  user: 200
+  # For one address, before the login. Raise it if many users come through one, as from a hospital.
+  address: 300
+  # For all users of a tenant together. Empty: no limit.
+  tenant: ""
+
 # -- Authentication / OIDC
 auth:
   oidc:
@@ -52,6 +63,9 @@ auth:
     # fail-closed (claimless tokens rejected); a real tenant_id claim always wins.
     # Single-tenant deployments set this (e.g. "default"); multi-tenant leave empty.
     defaultTenant: ""
+    # The claims with the roles and the tenant, also inside of others: realm_access.roles
+    rolesClaim: roles
+    tenantClaim: tenant_id
     existingSecret: openfoundry-oidc
     secretKeys:
       clientSecret: clientSecret

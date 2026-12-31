@@ -12,6 +12,9 @@ spec:
       {{- include "openfoundry.selectorLabels" (dict "name" "api-gateway" "release" .Release.Name) | nindent 6 }}
   template:
     metadata:
+      annotations:
+        # So that a changed setting reaches gateways that run already.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
       labels:
         {{- include "openfoundry.selectorLabels" (dict "name" "api-gateway" "release" .Release.Name) | nindent 8 }}
         app.kubernetes.io/component: api-gateway

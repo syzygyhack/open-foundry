@@ -27,6 +27,17 @@ export const CIS2_ROLE_MAPPINGS: RoleMappingConfig = {
 };
 
 /**
+ * A claim by its name, or inside of others: `realm_access.roles`. A name can have dots
+ * itself, such as `https://example.org/roles`, so the whole of it goes first.
+ */
+export function claimAt(claims: Record<string, unknown>, name: string): unknown {
+  if (Object.hasOwn(claims, name)) return claims[name];
+  return name.split(".").reduce<unknown>((at, key) => (
+    typeof at === "object" && at !== null && Object.hasOwn(at, key) ? (at as Record<string, unknown>)[key] : undefined
+  ), claims);
+}
+
+/**
  * Resolves platform roles from a JWT claims payload.
  *
  * @param claims - The decoded JWT claims
@@ -37,7 +48,7 @@ export function resolveRoles(
   claims: Record<string, unknown>,
   config: RoleMappingConfig,
 ): string[] {
-  const rawValue = claims[config.claimName];
+  const rawValue = claimAt(claims, config.claimName);
   if (rawValue === undefined || rawValue === null) {
     return [];
   }

@@ -89,3 +89,14 @@ image name; key is the service's values key, for error messages.
 {{ $repo }}:{{ default .global.tag .svc.tag }}
 {{- end -}}
 {{- end }}
+
+{{/*
+A setting that is a whole number, or nothing if the value is not set. Without int64 Helm
+would write a million as 1e+06. What is no whole number stays, for the gateway to refuse.
+*/}}
+{{- define "openfoundry.number" -}}
+{{- $value := index . 1 -}}
+{{- if not (or (kindIs "invalid" $value) (eq (toString $value) "")) }}
+{{ index . 0 }}: {{ ternary (int64 $value) $value (and (kindIs "float64" $value) (eq (toString (floor $value)) (toString $value))) | quote }}
+{{- end }}
+{{- end }}

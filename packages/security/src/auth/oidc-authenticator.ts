@@ -16,7 +16,7 @@ import type {
   RoleMappingConfig,
 } from "./types.js";
 import { AuthenticationError } from "./types.js";
-import { resolveRoles, resolveGroups } from "./role-mapping.js";
+import { claimAt, resolveRoles, resolveGroups } from "./role-mapping.js";
 
 const tracer = getTracer("security", "oidc");
 
@@ -120,15 +120,16 @@ export class OidcAuthenticator {
     const claimsRecord = claims as Record<string, unknown>;
 
     // Resolve tenant ID from configured claim or default
-    const tenantValue = claimsRecord[this.tenantClaim];
-    const tenantId = tenantValue !== undefined && tenantValue !== null
-      ? String(tenantValue)
-      : this.defaultTenantId;
+    // The default is for a token without the claim, not for one that holds something else in it.
+    const tenantValue = claimAt(claimsRecord, this.tenantClaim) ?? this.defaultTenantId;
+    const tenantId = typeof tenantValue === "string" || typeof tenantValue === "number" ? String(tenantValue) : "";
 
     if (!tenantId) {
       throw new AuthenticationError(
         "MISSING_TENANT",
-        `Token is missing '${this.tenantClaim}' claim and no default tenant is configured.`,
+        tenantValue === null
+          ? `Token is missing '${this.tenantClaim}' claim and no default tenant is configured.`
+          : `The claim '${this.tenantClaim}' of the token must be a text.`,
       );
     }
 
@@ -150,9 +151,9 @@ export class OidcAuthenticator {
 
     // If no mapping matched but the claim exists as a plain string array, use it directly
     if (mapped.length === 0 && Object.keys(this.roleMapping.mappings).length === 0) {
-      const raw = claims[this.roleMapping.claimName];
+      const raw = claimAt(claims, this.roleMapping.claimName);
       if (Array.isArray(raw)) {
-        return (raw as unknown[]).map(String);
+        return raw.filter((role): role is string => typeof role === "string");
       }
       if (typeof raw === "string") {
         return [raw];

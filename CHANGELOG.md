@@ -47,6 +47,10 @@ are called out under **Breaking changes**.
 - **`availableTools` states the real permissions:** those of the pack, such as `patient:can_admit`, in place of a made-up `action:AdmitPatient`. The new
   `requiredRoles` lists the roles of which the caller needs one. Enums, lists and dates are described as such.
 - **`direction` of a list of links is `outbound` or `inbound`;** anything else is refused.
+- **The users of a tenant no longer share a limit of 1,000 requests a minute,** which was too few for a hospital. Set
+  `RATE_LIMIT_TENANT` if you want one.
+- **A tenant claim that holds anything but text or a number is refused;** `null` is the same as no claim, as before. A group was read as the tenant `[object Object]`, the same
+  for everybody, and a list as its values with commas.
 - **`GET /admin/packs` needs a login with the role `admin`.** It answered anybody.
 - **An action is refused if a rule in it cannot be evaluated.** An effect whose
   `condition` failed to evaluate was skipped while the rest was applied, and a
@@ -313,6 +317,10 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **Roles and tenant can come from other claims of the login:** `OIDC_ROLES_CLAIM` and `OIDC_TENANT_CLAIM`, also nested, such as
+  `realm_access.roles` of Keycloak.
+- **Limits and the database pool can be set:** `RATE_LIMIT_USER`, `RATE_LIMIT_ADDRESS`, `RATE_LIMIT_TENANT` and
+  `POSTGRES_POOL_SIZE`, in the chart `rateLimit` and `storage.postgres.poolSize`. See "Limits and connections" in `deploy/README.md`.
 - **`odl migrate`** moves a pack for v0.4 over to the new format. It writes what is the same as
   before, and lists the rest in `pack.yaml`. The gateway refuses the pack until the list is gone.
 - **`odl validate` lists what the actions of each pack send,** and where, with the
@@ -423,6 +431,11 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **Changed settings of the chart reach the gateways.** `helm upgrade` changed the ConfigMap, and gateways that were
+  running kept the old values until something else restarted them.
+- **With Redis, requests that are refused to one user no longer count for the tenant.** One client that went on
+  asking could use up the limit of all.
+- **Health probes are not refused for too many requests.** They counted for the address that they came from.
 - **A value of the wrong form in the filter of a REST list is a 400, not a 500 that asks to be tried again,** such as
   `filter[beds]=abc` or a date that is none.
 - **An action no longer fails because telling others about it did.** If the handler of a side effect threw an error, the caller got

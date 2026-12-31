@@ -107,6 +107,19 @@ docker compose -f docker-compose.yaml -f docker-compose.prod-test.yaml up -d api
 
 For another login provider, copy `docker-compose.prod-test.yaml` and change its `OIDC_*` settings.
 
+### Limits and connections
+
+| Setting | Chart | Default | |
+|---|---|---|---|
+| `RATE_LIMIT_USER` | `rateLimit.user` | 200 | Requests a minute of one user |
+| `RATE_LIMIT_ADDRESS` | `rateLimit.address` | 300 | HTTP requests a minute from one address, counted before the login. Health probes do not count, unless they come through an ingress. What is asked over an open WebSocket counts for the user and the tenant, not for the address. If many users come through one address, as from the network of a hospital, they share it: raise it |
+| `RATE_LIMIT_TENANT` | `rateLimit.tenant` | none | Requests a minute of all users of a tenant together |
+| `POSTGRES_POOL_SIZE` | `storage.postgres.poolSize` | 10 | Connections of one gateway to PostgreSQL |
+
+With `REDIS_URL` the requests are counted for all gateways together, otherwise by each for itself. `max_connections` of
+PostgreSQL has to cover the pool of every gateway, one more gateway during a rolling update, and what else connects, such
+as backups. The values are whole numbers above 0; with another the gateway does not start.
+
 ### Redis rate limiting fails open while unavailable
 
 When `REDIS_URL` is set, the gateway uses Redis for distributed rate limiting.
@@ -324,8 +337,13 @@ Required token claims:
 |-------|-------------|
 | `sub` | Subject — used as the actor/user id |
 | `aud` | Must equal `OIDC_CLIENT_ID` |
-| `tenant_id` | Mandatory unless `OIDC_DEFAULT_TENANT` opts into a fallback tenant — otherwise the request is rejected |
-| `roles` | **Flat top-level array** — the authenticator reads `claims["roles"]` directly (`role-mapping.ts` `resolveRoles`, `DEFAULT_ROLE_MAPPING.claimName = "roles"`). It does **not** descend into Keycloak's nested `realm_access.roles`. Add a Keycloak realm-role mapper (`oidc-usermodel-realm-role-mapper`, `claim.name=roles`, multivalued) — otherwise the actor has no roles and CEL preconditions like `actor.hasRole('clinician')` fail with `PRECONDITION_FAILED` even after OpenFGA passes. |
+| `tenant_id` | Mandatory unless `OIDC_DEFAULT_TENANT` opts into a fallback tenant — otherwise the request is rejected. A text or a number; a list or a group is rejected, also with a fallback. `null` is the same as no claim |
+| `roles` | A list of texts, or one text; anything else in it is no role. Without it the user has no roles, and actions that need one are refused |
+
+If your provider puts the last two elsewhere, name the claims with `OIDC_TENANT_CLAIM` and `OIDC_ROLES_CLAIM` (chart:
+`auth.oidc.tenantClaim` and `auth.oidc.rolesClaim`). Dots lead into nested claims: `OIDC_ROLES_CLAIM=realm_access.roles` reads the
+realm roles of Keycloak without a mapper. A claim whose own name has dots, such as `https://example.org/roles`, is
+found by its full name.
 
 ### Issuer vs JWKS host split
 

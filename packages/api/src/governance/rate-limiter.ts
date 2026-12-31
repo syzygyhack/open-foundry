@@ -15,7 +15,7 @@ export interface RateLimitWindow {
   maxRequests: number;
 }
 
-/** Per-key configuration. Keys are 'tenant', 'principal', or 'clientApp'. */
+/** What is left out has no limit. Keys are 'tenant', 'principal', or 'clientApp'. */
 export interface RateLimitConfig {
   /** Limits per tenant ID. */
   tenant?: RateLimitWindow;
@@ -47,12 +47,6 @@ interface BucketEntry {
   timestamps: number[];
 }
 
-const DEFAULT_CONFIG: RateLimitConfig = {
-  tenant: { windowMs: 60_000, maxRequests: 1000 },
-  principal: { windowMs: 60_000, maxRequests: 200 },
-  clientApp: { windowMs: 60_000, maxRequests: 500 },
-};
-
 /**
  * Abstract rate limiter interface.
  *
@@ -71,14 +65,11 @@ export interface RateLimiter {
  */
 export class SlidingWindowRateLimiter implements RateLimiter {
   private readonly buckets = new Map<string, BucketEntry>();
-  private readonly config: RateLimitConfig;
   private lastCleanup = Date.now();
   private static readonly CLEANUP_INTERVAL_MS = 60_000; // cleanup every 60s
   private static readonly MAX_BUCKETS = 100_000; // hard cap on bucket count
 
-  constructor(config?: Partial<RateLimitConfig>) {
-    this.config = { ...DEFAULT_CONFIG, ...config };
-  }
+  constructor(private readonly config: RateLimitConfig) {}
 
   /**
    * Check if a request is allowed and record it if so.

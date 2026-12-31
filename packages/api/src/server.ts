@@ -71,6 +71,7 @@ import {
   linkTupleMapOf,
   writeAccessModel,
   missingSettings,
+  wholeNumber,
 } from './config.js';
 import { settleMode } from './environment.js';
 import { fgaDslToJson } from './fga-model.js';
@@ -109,6 +110,13 @@ async function main(): Promise<void> {
 
   // ── Rate Limiter ──
   // REDIS_URL → distributed rate limiting across pods; otherwise in-memory per-pod.
+  const perMinute = (maxRequests: number | undefined) => (maxRequests === undefined ? undefined : { windowMs: 60_000, maxRequests });
+  const limits = {
+    principal: perMinute(wholeNumber('RATE_LIMIT_USER', process.env['RATE_LIMIT_USER']) ?? 200),
+    // None unless it is set: users of one hospital should not take it from each other.
+    tenant: perMinute(wholeNumber('RATE_LIMIT_TENANT', process.env['RATE_LIMIT_TENANT'])),
+  };
+  const addressLimits = { principal: perMinute(wholeNumber('RATE_LIMIT_ADDRESS', process.env['RATE_LIMIT_ADDRESS']) ?? 300) };
   let rateLimiter: RateLimiter;
   let redisClient: import('ioredis').Redis | undefined;
   const redisUrl = process.env['REDIS_URL'];
@@ -127,10 +135,10 @@ async function main(): Promise<void> {
       commandTimeout: 1_000,
     });
     monitorRedisRateLimiterConnection(redisClient);
-    rateLimiter = new RedisRateLimiter(redisClient);
+    rateLimiter = new RedisRateLimiter(redisClient, { config: limits });
     logger.info(`Rate limiter: Redis @ ${redisUrl.replace(/\/\/.*@/, '//<redacted>@')}`);
   } else {
-    rateLimiter = new SlidingWindowRateLimiter();
+    rateLimiter = new SlidingWindowRateLimiter(limits);
     if (!isDev) {
       logger.warn('WARNING: Rate limiter is in-memory — limits are per-pod. Set REDIS_URL for distributed rate limiting.');
     }
@@ -142,7 +150,7 @@ async function main(): Promise<void> {
   let storage: StorageProvider;
   if (process.env['POSTGRES_URL']) {
     const config = parsePostgresUrl(process.env['POSTGRES_URL']);
-    storage = new PostgresStorageProvider(config);
+    storage = new PostgresStorageProvider({ ...config, maxPoolSize: wholeNumber('POSTGRES_POOL_SIZE', process.env['POSTGRES_POOL_SIZE']) ?? 10 });
     logger.info(`Storage: PostgreSQL @ ${config.host}:${config.port}/${config.database}`);
   } else {
     storage = new MemoryStorageProvider();
@@ -303,6 +311,8 @@ async function main(): Promise<void> {
     // documented fail-closed posture (MISSING_TENANT -> 401). Single-tenant
     // deployments set OIDC_DEFAULT_TENANT=default; multi-tenant deployments leave
     // it unset and map real tenants via a tenant_id claim. See issue #1.
+    tenantClaim: process.env['OIDC_TENANT_CLAIM'] || undefined,
+    roleMapping: { claimName: process.env['OIDC_ROLES_CLAIM'] || 'roles', mappings: {} },
     defaultTenantId: process.env['OIDC_DEFAULT_TENANT'],
   });
 
@@ -662,13 +672,16 @@ async function main(): Promise<void> {
 
   // Pre-auth IP-based rate limiter: protects against unauthenticated floods
   // (auth+JWKS work is expensive; this gate runs before identity extraction)
-  // Only per-IP (principal) limiting — no global tenant cap for unauthenticated traffic.
-  // Explicit undefined suppresses defaults from shallow merge in both limiter constructors.
-  const ipLimiterConfig = { tenant: undefined, principal: { windowMs: 60_000, maxRequests: 300 }, clientApp: undefined };
   const ipRateLimiter: RateLimiter = redisClient
-    ? new RedisRateLimiter(redisClient, { config: ipLimiterConfig, keyPrefix: 'rl:ip:' })
-    : new SlidingWindowRateLimiter(ipLimiterConfig);
+    ? new RedisRateLimiter(redisClient, { config: addressLimits, keyPrefix: 'rl:ip:' })
+    : new SlidingWindowRateLimiter(addressLimits);
+  const PROBES = new Set(['/healthz', '/health', '/.well-known/apollo/server-health']);
   app.use(async (req, res, next) => {
+    // A probe that is refused looks like a broken gateway. Through an ingress nobody probes.
+    if (PROBES.has(req.path) && !req.headers['x-forwarded-for']) {
+      next();
+      return;
+    }
     try {
       const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
       const result = await ipRateLimiter.check({ tenantId: 'global', principalId: ip });
