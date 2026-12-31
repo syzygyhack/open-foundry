@@ -38,10 +38,8 @@ const WORKS = [
   '@primary', '@unique', '@indexed', '@immutable', '@searchable',
   '@link', '@link(type)', '@link(direction)', '@link(history)',
   '@relation', '@relation(name)',
-  // The connectors are checked and kept; the guide calls them a preview.
   ...of('pack', `format name version namespace description dependencies capabilities dataSubjects consentPurposes
-    schema actions permissions fieldPermissions seeds connectors dataSubject.purpose dataSubject.exemption`),
-  ...of('connector', 'connector'),
+    schema actions permissions fieldPermissions seeds dataSubject.purpose dataSubject.exemption`),
   ...of('field-permissions', 'objectType alwaysVisible fieldsByRole hidden'),
   ...of('seeds', 'objects objects.type objects.ref objects.fields links links.type links.from links.to links.fields'),
   ...of('action', `action preconditions preconditions.expr preconditions.error effects sideEffects
@@ -61,14 +59,14 @@ const PARTS = ['@computed(fn)', '@computed(args)'];
 
 describe('the words of a pack', () => {
   it('work, or are on the list of those that wait', () => {
-    const all = [...WORDS, ...['pack', 'connector', 'field-permissions', 'seeds', 'action'].flatMap(keysOf)];
+    const all = [...WORDS, ...['pack', 'field-permissions', 'seeds', 'action'].flatMap(keysOf)];
     const waiting = Object.keys(WAITING).filter((word) => !USES.includes(word));
     expect(all.filter((word) => !PARTS.includes(word)).sort()).toEqual([...WORKS, ...waiting].sort());
   });
 
   it('that wait are these', () => {
     expect(Object.keys(WAITING).sort()).toEqual([
-      '@computed', '@computed(operational)', '@indexed, beside @searchable', '@link(showWithheld)', '@linkType(aboutSubject)', '@objectType(auditReads)',
+      '@computed', '@indexed, beside @searchable', '@link(showWithheld)', '@linkType(aboutSubject)', '@objectType(auditReads)',
       '@param(despiteRefusal)', '@relation, on a field that holds an ID', 'action: webhook.object', 'pack: dataSubject.emergencyAccess',
       'seeds: an object without a unique value, name or title',
     ].sort());

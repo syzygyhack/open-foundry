@@ -449,11 +449,10 @@ describe('compiling packs', () => {
     });
   });
 
-  it('keeps what it says of counts and of the audit', () => {
-    const files = changed(changed(LIBRARY, odl, 'type Book @objectType', 'type Book @objectType(auditReads: true)'), odl, '  email: String\n', '  email: String\n  lent: Int @computed(fn: "countLinks", args: { type: "BorrowedBy" }, operational: true)\n');
-    const { objectTypes: [book, member] } = load({ library: files }).schema;
+  it('keeps what it says of the audit', () => {
+    const files = changed(LIBRARY, odl, 'type Book @objectType', 'type Book @objectType(auditReads: true)');
+    const { objectTypes: [book] } = load({ library: files }).schema;
     expect(book!.directives).toEqual([{ kind: 'objectType', auditReads: true }]);
-    expect(member!.fields.at(-1)!.directives).toEqual([expect.objectContaining({ kind: 'computed', operational: true })]);
   });
 
   it('refuses a reference to an object on a link, which no check would follow', () => {

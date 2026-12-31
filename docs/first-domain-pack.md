@@ -397,7 +397,7 @@ the bus.
 ## Where to go next
 
 - [`external-domain-packs.md`](external-domain-packs.md) — the full reference:
-  connectors, capabilities, configuration, and troubleshooting.
+  file formats, capabilities, configuration, and troubleshooting.
 - [`open-foundry-spec-v2.md`](open-foundry-spec-v2.md) — ODL directives, the
   action framework, and the security model in depth.
 - The bundled packs under [`../domain-packs/`](../domain-packs/) as larger worked

@@ -700,21 +700,3 @@ describe('AML Domain Pack — OpenFGA permissions', () => {
     expect(content).toContain('schema 1.1');
   });
 });
-
-describe('AML Domain Pack — Connector config', () => {
-  it('tms-jdbc.yaml has expected structure', () => {
-    const connPath = resolve(PACK_ROOT, 'connectors', 'tms-jdbc.yaml');
-    const content = readFileSync(connPath, 'utf-8');
-    const config = parseYaml(content) as Record<string, unknown>;
-
-    expect(config['datasource']).toBe('TMS_Transactions');
-    expect(config['connector']).toBe('jdbc');
-
-    const mapping = config['mapping'] as Record<string, unknown>;
-    expect(mapping['objectType']).toBe('Transaction');
-
-    const sync = config['sync'] as Record<string, unknown>;
-    expect(sync['mode']).toBe('OVERLAY');
-    expect(sync['writeback']).toBe(false);
-  });
-});

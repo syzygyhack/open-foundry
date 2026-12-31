@@ -30,9 +30,6 @@ actions:
   - actions/submit-report.yaml
   - actions/freeze-account.yaml
 
-connectors:
-  - connectors/tms-jdbc.yaml
-
 permissions:
   - permissions/aml-roles.fga
 

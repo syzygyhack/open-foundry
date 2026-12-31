@@ -87,7 +87,9 @@ are called out under **Breaking changes**.
   line. `odl validate` gives the same list. `odl migrate` moves a pack over, and lists what
   only you can settle; see `docs/migrating-packs.md`. By hand:
   - In `pack.yaml`, add `format: 1`, rename `seed` to `seeds`, list
-    `field-permissions.yaml` under `fieldPermissions`, and remove `provides`.
+    `field-permissions.yaml` under `fieldPermissions`, and remove `provides` and
+    `connectors`. The gateway wrote connectors into its log and did nothing else with
+    them; `GET /admin/packs` no longer counts them.
     `version` and `namespace` are now required, and a dependency is written
     `">=1.2.3"`.
   - Remove `extend schema @namespace(...)` from the ODL files.

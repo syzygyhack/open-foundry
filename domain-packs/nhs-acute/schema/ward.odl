@@ -7,8 +7,8 @@ type Ward @objectType {
   name: String! @indexed
   specialty: String!
   capacity: Int! @constraint(expr: "value > 0")
-  # Every patient counts, or a ward would seem to have a free bed that it does not have.
-  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" }, operational: true)
+  # Every patient counts, whoever may see them, or a ward would seem to have a free bed that it does not have.
+  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" })
   # The ward's staff can see that there is somebody whom they may not see.
   patients: [Patient!]! @link(type: "AdmittedTo", direction: INBOUND, showWithheld: true)
   beds: [Bed!]! @link(type: "BedInWard", direction: INBOUND)

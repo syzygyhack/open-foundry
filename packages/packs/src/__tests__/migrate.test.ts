@@ -23,9 +23,12 @@ actions:
   - actions/lend.yaml # Lending
 permissions:
   - permissions/library.fga
+connectors:
+  - connectors/catalogue.yaml
 seed:
   - seeds/books.yaml
 `,
+  'connectors/catalogue.yaml': 'connector: jdbc\n',
   'schema/library.odl': `extend schema @namespace(name: "example.library", version: "1.2.0")
 
 scalar Date

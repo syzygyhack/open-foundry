@@ -247,7 +247,6 @@ function parseFieldDirective(d: DirectiveNode): FieldDirective | null {
         kind: 'computed',
         fn: getStringArg(d, 'fn') ?? '',
         args: getArgValue(d, 'args'),
-        ...onlyIfTrue(d, 'operational'),
       };
     case 'constraint':
       return {

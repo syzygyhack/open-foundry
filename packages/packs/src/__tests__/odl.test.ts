@@ -72,7 +72,7 @@ describe('an ODL file', () => {
 
     // What a later version acts on
     ['an action that heeds a refusal, which every one does', TYPES.replace('@unique', '@param(despiteRefusal: false)').replace('Book @objectType', 'Book @actionType').replace('id: ID! @primary', 'id: ID! @param').replace(/ @link.*/, ' @param'), 3, /"despiteRefusal" must be true, or left out/],
-    ['a count that is not operational, which none is', TYPES.replace('isbn: String! @unique', 'n: Int @computed(fn: "countLinks", args: { type: "BorrowedBy" }, operational: false)'), 3, /"operational" must be true, or left out/],
+    ['a count that leaves out what the caller may not see, which none does', TYPES.replace('isbn: String! @unique', 'n: Int @computed(fn: "countLinks", args: { type: "BorrowedBy" }, operational: false)'), 3, /"operational"/],
     ['a link that hides what is withheld, which every one does', TYPES.replace('OUTBOUND', 'OUTBOUND, showWithheld: false'), 4, /"showWithheld" must be true, or left out/],
     ['an audit of some reads', TYPES.replace('@objectType', '@objectType(auditReads: "some")'), 1, /"auditReads" must be true or false/],
 

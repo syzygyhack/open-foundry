@@ -601,21 +601,3 @@ describe('Supply Chain Domain Pack — OpenFGA permissions', () => {
     expect(content).toContain('schema 1.1');
   });
 });
-
-describe('Supply Chain Domain Pack — Connector config', () => {
-  it('erp-jdbc.yaml has expected structure', () => {
-    const connPath = resolve(PACK_ROOT, 'connectors', 'erp-jdbc.yaml');
-    const content = readFileSync(connPath, 'utf-8');
-    const config = parseYaml(content) as Record<string, unknown>;
-
-    expect(config['datasource']).toBe('ERP_Products');
-    expect(config['connector']).toBe('jdbc');
-
-    const mapping = config['mapping'] as Record<string, unknown>;
-    expect(mapping['objectType']).toBe('Product');
-
-    const sync = config['sync'] as Record<string, unknown>;
-    expect(sync['mode']).toBe('OVERLAY');
-    expect(sync['writeback']).toBe(false);
-  });
-});

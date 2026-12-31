@@ -79,7 +79,6 @@ const ON_FIELD: Directives = {
   computed: {
     fn: { takes: 'text', required: true },
     args: { takes: 'a group of keys', required: true },
-    operational: { takes: 'true, or left out' },
   },
   searchable: {},
 };

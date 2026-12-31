@@ -146,7 +146,6 @@ meaning.fieldPermissions.Customer: nothing, and ours {"alwaysVisible":["id","ext
 meaning.fieldPermissions.Account: nothing, and ours {"alwaysVisible":["id","type","status","currency","customer","openDate","lastActivityDate"],"fieldsByRole":{"compliance_analyst":["accountNumber"],"compliance_officer":["accountNumber"],"bsa_officer":["accountNumber"]}}
 meaning.fieldPermissions.Supplier: nothing, and ours {"alwaysVisible":["id","name","code","tier","contactName","country","leadTimeDays","onTimeDeliveryRate"],"fieldsByRole":{"procurement_manager":["contactEmail"],"supply_chain_admin":["contactEmail"]}}
 # Consent, and what a refusal does not stop:
-meaning.types.Ward.fields.currentOccupancy.computed.operational: nothing, and ours true
 meaning.types.Ward.fields.patients.link.showWithheld: nothing, and ours true
 meaning.types.DischargedPatient.linkType.aboutSubject: "NONE", and ours "OPTIONAL"
 meaning.types.DischargePatient.fields.patient.param.despiteRefusal: nothing, and ours true

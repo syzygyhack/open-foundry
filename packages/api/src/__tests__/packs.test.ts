@@ -62,7 +62,6 @@ describe('the packs of the gateway', () => {
     expect(loaded.packs.map((p) => [p.name, isExternal(p)])).toEqual([['core', false], ['test-external', true], ['library', true]]);
     expect(loaded.manifests.get('ActivateWidget')).toBeDefined();
     expect(loaded.permissionRules).toContain('type widget');
-    expect(loaded.connectors).toEqual([expect.objectContaining({ packName: 'test-external', connector: 'rest' })]);
     expect(loaded.seeds.map((s) => s.packName)).toEqual(['test-external', 'library']);
   });
 

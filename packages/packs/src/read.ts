@@ -15,7 +15,7 @@ import { isKept } from './fields.js';
 import type { Problem } from './problems.js';
 
 /** The files that have a schema of their own. */
-export type Kind = 'pack' | 'action' | 'field-permissions' | 'seeds' | 'connector';
+export type Kind = 'pack' | 'action' | 'field-permissions' | 'seeds';
 
 /** The version of the pack language that this platform reads. */
 export const FORMAT = 1;

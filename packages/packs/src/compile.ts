@@ -49,7 +49,6 @@ interface Pack {
   permissions: SourceFile<RuleType[]>[];
   fieldPermissions: SourceFile<Content<FieldPermissionsYaml[]>>[];
   seeds: SourceFile<Content<{ objects?: SeedObject[]; links?: SeedLink[] }>>[];
-  connectors: SourceFile<Content<{ connector: string }>>[];
 }
 
 type ActionYaml = Partial<ActionManifest> & { action: string };
@@ -120,9 +119,6 @@ export function compilePacks(sources: readonly PackSource[]): CompiledPacks {
     permissionRules: `${joinRules(packs).map((l) => l.text).join('\n')}\n`,
     fieldPermissions: fieldPermissionsOf(packs),
     seeds,
-    connectors: packs.flatMap((pack) => pack.connectors.map(({ content: { value } }) => (
-      { packName: pack.yaml.value.name, connector: value.connector, config: value as Record<string, unknown> }
-    ))),
   };
 }
 
@@ -146,18 +142,18 @@ function report(problems: Problem[], file: string, line: number | undefined, mes
 // ─── The files ───
 
 /** The folders whose files pack.yaml has to list, and the files that count there. */
-const FOLDERS = ['schema', 'actions', 'permissions', 'seeds', 'connectors'];
+const FOLDERS = ['schema', 'actions', 'permissions', 'seeds'];
 const PACK_FILE = /\.(odl|ya?ml|fga)$/;
 
 function readPack({ name, dir }: PackSource, problems: Problem[]): Pack {
   const file = `${name}/pack.yaml`;
-  const none = { odl: [], actions: [], permissions: [], fieldPermissions: [], seeds: [], connectors: [] };
+  const none = { odl: [], actions: [], permissions: [], fieldPermissions: [], seeds: [] };
   const yaml = readYaml<PackYaml>('pack', file, readFileSync(join(dir, 'pack.yaml'), 'utf-8'), problems);
   // What follows is only used if there are no problems.
   if (!yaml) return { yaml: { value: { name, version: '', namespace: '' }, lineOf: () => undefined }, file, dir, ...none };
 
   const listed = new Set<string>();
-  const filesOf = <T>(key: 'schema' | 'actions' | 'permissions' | 'fieldPermissions' | 'seeds' | 'connectors', read: (at: string, text: string) => T | undefined): SourceFile<T>[] => (
+  const filesOf = <T>(key: 'schema' | 'actions' | 'permissions' | 'fieldPermissions' | 'seeds', read: (at: string, text: string) => T | undefined): SourceFile<T>[] => (
     (yaml.value[key] ?? []).flatMap((path, i) => {
       listed.add(path);
       if (!existsSync(join(dir, path))) {
@@ -181,7 +177,6 @@ function readPack({ name, dir }: PackSource, problems: Problem[]): Pack {
     permissions: filesOf('permissions', (at, text) => readPermissionRules(at, text, problems)),
     fieldPermissions: filesOf('fieldPermissions', as<FieldPermissionsYaml[]>('field-permissions')),
     seeds: filesOf('seeds', as<{ objects?: SeedObject[]; links?: SeedLink[] }>('seeds')),
-    connectors: filesOf('connectors', as<{ connector: string }>('connector')),
   };
   for (const folder of FOLDERS.filter((f) => statSync(join(dir, f), { throwIfNoEntry: false })?.isDirectory())) {
     for (const entry of readdirSync(join(dir, folder), { withFileTypes: true, recursive: true })) {

@@ -6,5 +6,5 @@ export type { FindOptions, PackSource } from './find.js';
 export { PackError } from './problems.js';
 export type { Problem } from './problems.js';
 export type {
-  ActionAccess, CompiledPack, CompiledPacks, ConnectorManifest, DataSubject, FieldPermissions, PackYaml, RelationSource, SeedLink, SeedManifest, SeedObject,
+  ActionAccess, CompiledPack, CompiledPacks, DataSubject, FieldPermissions, PackYaml, RelationSource, SeedLink, SeedManifest, SeedObject,
 } from './types.js';

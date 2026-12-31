@@ -158,7 +158,7 @@ function convertPackYaml(pack: OldPack, types: OldTypes, say: Say): void {
   const { yaml } = pack;
   const map = yaml.contents as YAMLMap;
   takeOut(map, NEW_KEYS, say);
-  map.delete('provides');
+  for (const key of ['provides', 'connectors']) map.delete(key);
   const seed = map.items.find((pair) => String(pair.key) === 'seed');
   if (seed) seed.key = yaml.createNode('seeds');
 

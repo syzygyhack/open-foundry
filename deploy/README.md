@@ -574,7 +574,7 @@ return 404 **and** the GraphQL `cdm*` queries (`cdmMetadata`/`cdmRecord`/
 fields, no resolvers). Boot logs the resolved capabilities
 (`Capabilities: cdm=… fhir=…`).
 
-For full details (pack.yaml format, Helm config, permissions, connectors, troubleshooting), see [docs/external-domain-packs.md](../docs/external-domain-packs.md).
+For full details (pack.yaml format, Helm config, permissions, troubleshooting), see [docs/external-domain-packs.md](../docs/external-domain-packs.md).
 
 ## Rebuilding After Updates
 

@@ -28,9 +28,6 @@ actions:
   - actions/receive-shipment.yaml
   - actions/cancel-order.yaml
 
-connectors:
-  - connectors/erp-jdbc.yaml
-
 permissions:
   - permissions/supply-chain-roles.fga
 

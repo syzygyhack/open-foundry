@@ -329,7 +329,7 @@ type Diagnosis @objectType {
 | `@unique` | field | Enforces uniqueness across all instances |
 | `@indexed` | field | Creates a storage-level index for fast lookup |
 | `@readonly` | field | No action can set the field; seed data can |
-| `@computed(fn, args, operational?)` | field | Number of links: `fn: "countLinks"`, with `args: { type, direction }`. `operational`: see Section 7.3.5. `direction` is needed only for links from a type to itself. See Section 4.4. |
+| `@computed(fn, args)` | field | Number of links: `fn: "countLinks"`, with `args: { type, direction }`. It covers all live links, whoever may see them, so a pack should not declare one that tells too much to somebody who can see the object. `direction` is needed only for links from a type to itself. See Section 4.4. |
 | `@deprecated(reason)` | any | Marks schema element as deprecated |
 | `@param(permission, despiteRefusal?)` | field (on @actionType) | Marks a field as an input parameter. `permission`: what the caller needs on it, required if it is an object. See Section 7.1.4. `despiteRefusal`: see Section 7.3.5 |
 | `@constraint(expr)` | field, type | Validation expression. Field-level: `value` refers to the field (e.g., `"value >= 0"`). Type-level: `this` refers to the object (e.g., `"this.endDate > this.startDate"`). See Section 2.3.2. |
@@ -2329,14 +2329,13 @@ A pack can say where a refusal must not stand in the way:
 | Declaration | Meaning |
 |---|---|
 | `@param(despiteRefusal: true)` | The action goes on although the person whom the object is about refused, or was not asked. The answer shows nothing that is withheld |
-| `@computed(operational: true)` | The count covers what the caller may not see. Otherwise it does not |
 | `@link(showWithheld: true)` | The list says that a record is withheld. Otherwise it is left out |
 | `dataSubjects.<Type>.emergencyAccess` | The permission with which somebody can see a person who refused, in an emergency |
 
 1. `despiteRefusal` MUST be on an object that is about a data subject, in the pack that names that subject under `dataSubjects`.
 2. It is for what the parameter gives, and for nothing else. If the action reaches the same person in another way (by another parameter, a path, or a link that it deletes), their consent is needed there as always, unless that parameter has `despiteRefusal` too.
 3. `showWithheld` MUST be on a list of objects that are about data subjects, by a link type that can lead to several of them.
-4. The three arguments are `true`, or left out.
+4. The two arguments are `true`, or left out.
 
 ### 7.4 Authentication
 
@@ -2933,7 +2932,7 @@ Conflict resolution requirements:
 
 ### 10.1 Structure
 
-> **Partly built.** Loaded: `schema`, `actions`, `permissions`, `fieldPermissions`, `seeds`, and `connectors` (logged only). Not `functions`, `consent`, `quality`, `webhooks` or `apps`.
+> **Partly built.** Loaded: `schema`, `actions`, `permissions`, `fieldPermissions` and `seeds`. Not `connectors`, `functions`, `consent`, `quality`, `webhooks` or `apps`.
 
 A Domain Pack is a distributable bundle containing:
 
@@ -3434,7 +3433,7 @@ Degraded mode requirements:
 | `@unique` | field | `@unique` |
 | `@indexed` | field | `@indexed` |
 | `@readonly` | field | `@readonly` |
-| `@computed` | field | `@computed(fn: String!, args: JSON!, operational: true)` |
+| `@computed` | field | `@computed(fn: String!, args: JSON!)` |
 | `@deprecated` | any | `@deprecated(reason: String!)` |
 | `@param` | field | `@param(permission: String, despiteRefusal: true)` |
 | `@constraint` | field, type | `@constraint(expr: String!)` |

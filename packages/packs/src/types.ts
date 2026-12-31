@@ -18,7 +18,6 @@ export interface PackYaml {
   permissions?: string[];
   fieldPermissions?: string[];
   seeds?: string[];
-  connectors?: string[];
 }
 
 export interface CompiledPack extends PackYaml {
@@ -99,12 +98,6 @@ export interface SeedManifest {
   links: SeedLink[];
 }
 
-export interface ConnectorManifest {
-  packName: string;
-  connector: string;
-  config: Record<string, unknown>;
-}
-
 /** What a set of packs says, checked and as one. Nothing else reads the files of a pack. */
 export interface CompiledPacks {
   packs: CompiledPack[];
@@ -125,5 +118,4 @@ export interface CompiledPacks {
   permissionRules: string;
   fieldPermissions: FieldPermissions[];
   seeds: SeedManifest[];
-  connectors: ConnectorManifest[];
 }

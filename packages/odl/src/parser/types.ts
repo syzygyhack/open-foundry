@@ -67,8 +67,6 @@ export interface ComputedDirective {
   kind: 'computed';
   fn: string;
   args?: DirectiveArgValue;
-  /** The count covers also what the caller may not see. */
-  operational?: true;
 }
 
 export interface ConstraintDirective {

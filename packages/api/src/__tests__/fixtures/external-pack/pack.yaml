@@ -16,9 +16,6 @@ schema:
 actions:
   - actions/activate-widget.yaml
 
-connectors:
-  - connectors/widget-rest.yaml
-
 permissions:
   - permissions/widget-roles.fga
 

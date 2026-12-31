@@ -49,9 +49,6 @@ actions:
   - actions/clean-bed.yaml
   - actions/register-patient.yaml
 
-connectors:
-  - connectors/pas-jdbc.yaml
-
 permissions:
   - permissions/nhs-roles.fga
 

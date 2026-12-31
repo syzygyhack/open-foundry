@@ -232,7 +232,7 @@ type Ward @objectType {
   name: String! @indexed
   specialty: String!
   capacity: Int! @constraint(expr: "value > 0")
-  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" }, operational: true)
+  currentOccupancy: Int @computed(fn: "countLinks", args: { type: "AdmittedTo" })
   patients: [Patient!]! @link(type: "AdmittedTo", direction: INBOUND, showWithheld: true)
   beds: [Bed!]! @link(type: "BedInWard", direction: INBOUND)
 }
@@ -572,6 +572,8 @@ sideEffects:
 ```
 
 ### 4.4 Connector Configuration
+
+> Not built: a pack cannot have connectors. This is what one was to look like.
 
 ```yaml
 # connectors/pas-jdbc.yaml

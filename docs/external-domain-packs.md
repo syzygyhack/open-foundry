@@ -33,8 +33,6 @@ my-pack/
     activate-widget.yaml   # Action manifests (CEL preconditions + effects)
   seeds/
     bootstrap.yaml         # Bootstrap seed data (optional)
-  connectors/
-    widgets-rest.yaml      # Connector configs (optional)
   permissions/
     roles.fga              # Who may see and do what (required for object types)
     field-permissions.yaml # Who sees which fields (optional)
@@ -77,9 +75,6 @@ actions:
 seeds:
   - seeds/bootstrap.yaml
 
-connectors:
-  - connectors/widgets-rest.yaml
-
 permissions:
   - permissions/roles.fga
 
@@ -100,14 +95,13 @@ fieldPermissions:
 | `consentPurposes` | No | What else consent can be recorded for |
 | `schema` | No | ODL files to compile |
 | `actions` | No | Action manifest YAML files |
-| `connectors` | No | Connector configuration YAML files |
 | `permissions` | With object types | Permission rules in the OpenFGA language, for every object type of the pack |
 | `fieldPermissions` | No | YAML files that say who sees which fields |
 | `seeds` | No | YAML files with objects and links to create at the start |
 
 Paths start at the folder of the pack. **Nothing is ignored:** a key that is not in
 this table stops the pack from loading, and so does a pack file in `schema`,
-`actions`, `permissions`, `seeds` or `connectors` that `pack.yaml` does not list.
+`actions`, `permissions` or `seeds` that `pack.yaml` does not list.
 The formats of all YAML files are published as JSON Schemas in
 [`packages/packs/schemas/`](../packages/packs/schemas/). An editor with a YAML language
 server checks a file as you type if it begins with a line such as:
@@ -256,36 +250,6 @@ gateway, as here; `headers` can do the same. A pack can read only settings whose
 If an action sends a field that not everybody may see, or copies it to where others see
 it, list the path under `discloses` of that effect, event or webhook. The
 [specification](open-foundry-spec-v2.md#513-restricted-fields) says when.
-
-### Connector Configs
-
-```yaml
-# connectors/widgets-rest.yaml
-datasource: Widget_API
-connector: rest              # Must match a registered ConnectorPlugin (rest, jdbc)
-connection:
-  url: "${WIDGET_API_URL}"
-  table: "widgets"
-
-mapping:
-  objectType: Widget
-  primaryKey:
-    source: "widget_id"
-    target: "id"
-  properties:
-    serialNumber: { source: "serial" }
-    name: { source: "name" }
-    status: { source: "state" }
-
-sync:
-  mode: OVERLAY
-  cacheStrategy: TTL
-  cacheTTL: "PT5M"
-  writeback: false
-```
-
-The `connector` field must reference a plugin type registered in the `ConnectorRegistry`
-(currently `jdbc` and `rest`). Invalid connector types are logged as warnings at boot.
 
 ### Seed Data (Bootstrap)
 
@@ -507,7 +471,6 @@ checked, and has no effect so far:
 | Write | For |
 |---|---|
 | `@param(permission: "...", despiteRefusal: true)` | An action that has to go on for somebody who refused, such as the discharge of a patient. Only the pack that names the person under `dataSubjects` can say so. It is for this parameter only: a record about the same person that the action gets or reaches otherwise still needs their consent |
-| `@computed(..., operational: true)` | A count that covers what the caller may not see, such as the patients of a ward |
 | `@link(..., showWithheld: true)` | A list that says that somebody is withheld, instead of leaving them out. The link has to allow several |
 | `emergencyAccess: can_...` under `dataSubjects` | The permission to see somebody who refused, in an emergency |
 | `@objectType(auditReads: true)` | Whether reads are audited, if it should not depend on whether the type is about somebody |
@@ -607,9 +570,7 @@ When the api-gateway starts:
 
 7. **OpenFGA** — The permission rules of all packs are written to the OpenFGA store as one model, and then the permissions of the seeded links.
 
-8. **Connectors** — Connector files are checked against the registered plugins.
-
-9. **Serving** — The API is made from the merged schema, with its OpenAPI 3.0.3 specification at `/api/v1/openapi.json`. The gauge `openfoundry_pack_loaded{name,version,origin}` names each pack.
+8. **Serving** — The API is made from the merged schema, with its OpenAPI 3.0.3 specification at `/api/v1/openapi.json`. The gauge `openfoundry_pack_loaded{name,version,origin}` names each pack.
 
 ## Introspection
 
@@ -634,7 +595,6 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:4000/admin/packs | jq .
       "objectTypes": 0,
       "linkTypes": 0,
       "actionTypes": 0,
-      "connectors": 0,
       "permissions": 0
     },
     {
@@ -646,15 +606,13 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:4000/admin/packs | jq .
       "objectTypes": 1,
       "linkTypes": 1,
       "actionTypes": 1,
-      "connectors": 1,
       "permissions": 1
     }
   ],
   "totals": {
     "objectTypes": 1,
     "linkTypes": 1,
-    "actionTypes": 1,
-    "connectors": 1
+    "actionTypes": 1
   }
 }
 ```
@@ -711,26 +669,14 @@ start if a dependency is not loaded or too old.
 | The gateway exits with "The packs cannot be loaded" | Something in a pack is wrong or unknown | The message lists every problem with file and line; `odl validate` gives the same list |
 | "this is a pack for v0.4" | `pack.yaml` has no `format: 1` | [Move the pack over](migrating-packs.md) |
 | "odl migrate" left points to settle | `pack.yaml` still has the list `unsettled` | Go through it, then delete it |
-| Connector type warning | `connector` field doesn't match a registered plugin | Use `jdbc` or `rest`; custom plugins require code changes |
 | Boot log says `Seed: created N object(s)` but API queries return `totalCount: 0` | Seeds were written under the default `system` tenant, which is isolated from request tenants | Set `SEED_TENANT` to the tenant your API requests use (e.g. `default`) and re-seed |
 | Seeded objects look empty in the database | Inspecting the Apache AGE label table, whose vertices are id-only by design | Read the relational table `public.<snake_case_type>` — one column per property |
 | An action is denied with `AUTHORIZATION_DENIED` | The caller lacks a role, or a permission on one of the objects | The message names the roles, or the object. Roles come from the login, permissions from `POST /api/v1/relationships` or from links |
 
-## Known Limitations
-
-### Connectors are validated but not instantiated
-
-Pack connector manifests are loaded and validated against the `ConnectorRegistry`
-(must be `jdbc` or `rest`). However, connectors are **not instantiated** — the
-sync-engine does not yet consume them at runtime. The `connectors:` section in
-`pack.yaml` is effectively a declaration of intent: it ensures the pack's connector
-config is well-formed and uses a known plugin type, but no data ingestion occurs.
-
 ## Testing
 
 `odl validate` finds what the gateway would refuse in the pack itself. It does not know the settings of
-the deployment, nor which connectors the gateway has: for an unknown one, look for a warning in
-its log. To see the actions work, load it in development mode, as the [tutorial](first-domain-pack.md#6-load-the-pack) does,
+the deployment. To see the actions work, load it in development mode, as the [tutorial](first-domain-pack.md#6-load-the-pack) does,
 and run each of them. To see roles and permissions refuse somebody, run in
 [production mode](../deploy/README.md#development-mode-vs-production-mode).
 

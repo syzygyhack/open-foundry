@@ -5,7 +5,6 @@
  */
 export const WAITING: Readonly<Record<string, string>> = {
   '@computed': 'the field is always null',
-  '@computed(operational)': 'the field is always null',
   '@indexed, beside @searchable': 'only one of the two indexes is made',
   '@link(showWithheld)': 'what is withheld is left out of the list',
   '@linkType(aboutSubject)': 'only a field that refers to a person makes a record one about them',

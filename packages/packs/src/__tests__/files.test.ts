@@ -11,7 +11,6 @@ const SHIPPED: Record<Exclude<Kind, 'pack'>, string> = {
   action: '{domain-packs,examples}/*/actions/*.yaml',
   'field-permissions': '{domain-packs,examples}/*/permissions/*.yaml',
   seeds: '{examples,tests/*,tests/*/fixtures}/*/seeds/*.yaml',
-  connector: 'domain-packs/*/connectors/*.yaml',
 };
 /** Groups whose keys are the author's own names; they are checked against the schema of the pack. */
 const NAMES = new Set(['set', 'properties', 'data', 'body', 'headers', 'fields', 'fieldsByRole']);
@@ -50,7 +49,7 @@ describe.each(Object.entries(SHIPPED) as [Exclude<Kind, 'pack'>, string][])('the
     for (const { file, text } of files) expect(read(kind, text), file).toEqual([]);
   });
 
-  it.skipIf(kind === 'connector')('are refused with any one key misspelt, at its line', () => {
+  it('are refused with any one key misspelt, at its line', () => {
     let tried = 0;
     for (const { file, text } of files) {
       for (const mutant of misspelt(text)) {
@@ -107,7 +106,7 @@ describe('an action manifest', () => {
 });
 
 it('refuses a file with nothing in it', () => {
-  for (const kind of ['pack', 'action', 'field-permissions', 'seeds', 'connector'] as const) {
+  for (const kind of ['pack', 'action', 'field-permissions', 'seeds'] as const) {
     expect(read(kind, ''), kind).toHaveLength(1);
     expect(read(kind, '# a note\n'), kind).toHaveLength(1);
   }

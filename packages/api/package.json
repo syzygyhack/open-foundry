@@ -40,7 +40,6 @@
     "@openfoundry/spi": "workspace:*",
     "@openfoundry/storage-memory": "workspace:*",
     "@openfoundry/storage-postgres": "workspace:*",
-    "@openfoundry/sync": "workspace:*",
     "@prometheus-io/client": "^0.16.1",
     "cors": "^2.8.5",
     "express": "^5.3.0",

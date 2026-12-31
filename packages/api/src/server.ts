@@ -154,7 +154,7 @@ async function main(): Promise<void> {
   // ── Schema (load from domain packs) ──
   const {
     schema, packs, manifests: manifestRegistry, access, relations, dataSubjects, consentPurposes, rules: allRules,
-    fieldPermissions, permissionRules, connectors: connectorManifests, seeds: seedManifests,
+    fieldPermissions, permissionRules, seeds: seedManifests,
   } = loadPacks();
   // Whose consent counts, and for what, is said by the packs. The deployment decides only
   // whether the exemption that a pack names is in force (NHS s251 is the reference case).
@@ -167,9 +167,6 @@ async function main(): Promise<void> {
     `${schema.linkTypes.length} link types, ` +
     `${schema.enums.length} enums`,
   );
-  if (connectorManifests.length > 0) {
-    logger.info(`Schema: ${connectorManifests.length} connector manifest(s) from domain packs`);
-  }
   if (seedManifests.length > 0) {
     const totalSeedObjects = seedManifests.reduce((n, s) => n + s.objects.length, 0);
     const totalSeedLinks = seedManifests.reduce((n, s) => n + s.links.length, 0);
@@ -505,19 +502,6 @@ async function main(): Promise<void> {
     : new InMemoryObjectSetStore();
   const objectSetManager = new ObjectSetManager(objectSetStore, objectManager);
 
-  // ── Connector Registry ──
-  // Create the default registry (jdbc + rest built-in), then validate that
-  // all pack-declared connectors reference a registered plugin type.
-  const { createDefaultRegistry } = await import('@openfoundry/sync');
-  const connectorRegistry = createDefaultRegistry();
-  for (const cm of connectorManifests) {
-    if (connectorRegistry.has(cm.connector)) {
-      logger.info(`Connector: '${cm.config['datasource'] ?? cm.connector}' (${cm.connector}) from pack '${cm.packName}'`);
-    } else {
-      logger.warn(`Connector: unknown type '${cm.connector}' in pack '${cm.packName}', skipping`);
-    }
-  }
-
   // ── API Dependencies ──
   const deps: ApiDependencies = {
     schema,
@@ -758,14 +742,12 @@ async function main(): Promise<void> {
       objectTypes: pack.types.objectTypes,
       linkTypes: pack.types.linkTypes,
       actionTypes: pack.types.actionTypes,
-      connectors: pack.connectors?.length ?? 0,
       permissions: pack.permissions?.length ?? 0,
     })),
     totals: {
       objectTypes: schema.objectTypes.length,
       linkTypes: schema.linkTypes.length,
       actionTypes: schema.actionTypes.length,
-      connectors: connectorManifests.length,
     },
   }, (req) => extractUser(req, authenticator, isDev)));
 

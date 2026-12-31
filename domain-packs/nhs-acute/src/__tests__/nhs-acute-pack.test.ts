@@ -615,21 +615,3 @@ describe('NHS Acute Domain Pack — field permissions', () => {
     }
   });
 });
-
-describe('NHS Acute Domain Pack — Connector config', () => {
-  it('pas-jdbc.yaml has expected structure', () => {
-    const connPath = resolve(PACK_ROOT, 'connectors', 'pas-jdbc.yaml');
-    const content = readFileSync(connPath, 'utf-8');
-    const config = parseYaml(content) as Record<string, unknown>;
-
-    expect(config['datasource']).toBe('PAS_Patients');
-    expect(config['connector']).toBe('jdbc');
-
-    const mapping = config['mapping'] as Record<string, unknown>;
-    expect(mapping['objectType']).toBe('Patient');
-
-    const sync = config['sync'] as Record<string, unknown>;
-    expect(sync['mode']).toBe('OVERLAY');
-    expect(sync['writeback']).toBe(false);
-  });
-});

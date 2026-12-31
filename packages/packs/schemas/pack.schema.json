@@ -118,17 +118,6 @@
         "description": "must be an .yaml file"
       },
       "uniqueItems": true
-    },
-    "connectors": {
-      "description": "Connectors (preview)",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/path",
-        "type": "string",
-        "pattern": "\\.ya?ml$",
-        "description": "must be an .yaml file"
-      },
-      "uniqueItems": true
     }
   },
   "$defs": {
