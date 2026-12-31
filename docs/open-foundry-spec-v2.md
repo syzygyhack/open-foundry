@@ -3103,8 +3103,6 @@ The initial `nhs-acute` pack includes the following ObjectTypes (non-exhaustive)
 
 ### 10.5 Seeds
 
-> **Partly built.** A seeded object is found again by its unique values, or its `name` or `title`, and not yet by its `ref`. One without any of these, such as the bed below, is made again at every start, and so is one whose only unique value refers to such an object. Two with the same name and no unique value are taken for one.
-
 A pack can bring objects and links that no action creates, in the files listed under `seeds`:
 
 ```yaml
@@ -3123,7 +3121,7 @@ links:
 2. `from`, `to` and fields that refer to an object take the `ref` of an object of the right type, or `<pack>:<ref>` of another pack, which MUST be among the `dependencies` and MUST NOT depend on this one, directly or by way of others. An ID MUST be refused.
 3. Seeds of a pack are applied after those of the packs that it depends on; within a pack, in the order in which they are listed, the links of a file after its objects. An object MUST come before those that refer to it.
 4. Unknown types and fields, values of the wrong type and missing required fields MUST be refused when the pack loads. Constraints are checked when the object is written.
-5. Seeds are applied at every start. What is there already is left as it is, and a link that was removed is not made again.
+5. Each object and link is made once for a tenant, by whichever gateway starts first. It MUST be remembered by pack and `ref` in the transaction that makes it, whatever becomes of it later. One that is not remembered is looked for by its unique values, or its `name` or `title`, and if it is there it is taken for the seed.
 6. No action is involved, so no permission or consent is asked and nothing is audited.
 
 ---

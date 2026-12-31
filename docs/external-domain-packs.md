@@ -297,23 +297,28 @@ the `ref` alone. An ID cannot
 stand for an object. Within a pack, an object has to come before those that refer to it, and links
 are made after the objects of their file.
 
-**Never change a `ref`, and never use it for another object.** It is how a later version
-will know which object is meant.
+**Never change a `ref`, and never use it for another object.** It is how the gateway knows which
+object is meant.
 
 All of this is checked when the pack loads, together with the types of the values and
 required fields. Constraints are checked when the object is written: one that breaks a
 constraint is left out, with a warning in the log.
 
-**At every start** the gateway looks for each object that an earlier start made: by its
-`@unique` fields, or if the type has none, by `name` or `title`. What is there is left as it is.
-A link that was removed since is not made again.
+**Each object and link is made once for a tenant.** The database remembers them by pack and `ref`, whatever becomes of
+them: one that was renamed, changed or deleted is not made again. A new version of the pack can bring more. If it has other
+values for an object that is there, they are not written. One that was refused is tried again at the next start.
 
-**Not built yet:** an object cannot be found again by its `ref`. Until it can:
+An object that is not remembered yet may be there all the same, made by v0.4 or by somebody. It is looked for once, by its `@unique` fields, or if
+the seed gives none, by `name` or `title`, and is then taken for the seed. One that has another `@unique` value than the seed, or
+one where the seed has none, is somebody else. Coming from v0.4:
 
-- One without a value in a `@unique` field, and without `name` or `title`, is made again at every
-  start. So is one whose only `@unique` value refers to such an object.
-- Two objects of a type with the same `name` or `title`, and no value in a `@unique` field, are taken
-  for one.
+- v0.4 looked for a `name` only, and tried to make an object without one at every start. Without a `@unique` value there can be several of it: one is
+  taken for the seed if it has the `title`, and otherwise one more is made. Delete those that are too many.
+- Of two seeds with the same `name` v0.4 made only one. The other is made now.
+- An object that was deleted before the update is made once more. Delete it again, and it stays away.
+
+To have a deleted object again, delete its row in `public._applied_seeds`, and restart the gateway. If it has a `@unique` value, the deleted
+object still holds that, and the seed is refused. A link that was removed is made again by an action, and not in this way.
 
 **No action is involved,** so nobody's permission or consent is asked, and there is no audit
 record. The tenant is `$SEED_TENANT`, by default `system`.
@@ -606,7 +611,7 @@ When the api-gateway starts:
 
 5. **Registration** — Each loaded pack is recorded in the `_domain_packs` table, if storage is PostgreSQL.
 
-6. **Seeds** — Seeds that are not there yet are created.
+6. **Seeds** — Seeds that this tenant has not had yet are created.
 
 7. **OpenFGA** — The permission rules of all packs are written to the OpenFGA store as one model, and then the permissions of the seeded links.
 

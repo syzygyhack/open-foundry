@@ -33,7 +33,7 @@ import helmet from 'helmet';
 import { expressMiddleware } from '@as-integrations/express5';
 import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { PostgresStorageProvider, PostgresAuditStore, PostgresConsentStore, PostgresSchemaRegistry, PostgresObjectSetStore } from '@openfoundry/storage-postgres';
+import { PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresSchemaRegistry, PostgresObjectSetStore } from '@openfoundry/storage-postgres';
 import {
   ObjectManager,
   LinkManager,
@@ -81,7 +81,7 @@ import { toOntologySchema } from './storage-schema.js';
 import { InMemorySchemaRegistry, generateGraphQLSchema } from '@openfoundry/odl';
 import type { SchemaRegistry } from '@openfoundry/odl';
 import { recordSchemaVersion } from './schema-registry-boot.js';
-import { applySeeds, findLink } from './seeds.js';
+import { applySeeds, findLink, MemoryAppliedSeeds } from './seeds.js';
 import type { SeededLink } from './seeds.js';
 import { SlidingWindowRateLimiter, RedisRateLimiter, monitorRedisRateLimiterConnection, QueryComplexityAnalyzer } from './governance/index.js';
 import { createOperationGuard } from './subscriptions/operation-guard.js';
@@ -273,12 +273,15 @@ async function main(): Promise<void> {
   const linkManager = new LinkManager({ storage, schema, eventEmitter: emitter, rules });
 
   // ── Bootstrap Seeds ──
-  // Idempotent: skips what an earlier start has made. The ReBAC tuples of the links are
+  // Each is applied once for its tenant, whatever becomes of what it made. The ReBAC tuples of the links are
   // minted below, once the authorization layer and linkTupleMap are there.
   let seededLinks: SeededLink[] = [];
   let goneLinks: SeededLink[] = [];
   if (seedManifests.length > 0) {
-    const seeded = await applySeeds(seedManifests, { schema, storage, objectManager, linkManager, ctx: seedCtx, logger });
+    const seeded = await applySeeds(seedManifests, {
+      schema, storage, rules, eventEmitter: emitter, ctx: seedCtx, logger,
+      applied: storage instanceof PostgresStorageProvider ? new PostgresAppliedSeeds(storage.pool) : new MemoryAppliedSeeds(),
+    });
     seededLinks = seeded.existing;
     goneLinks = seeded.gone;
     if (seeded.objects > 0 || seeded.links > 0 || seeded.skippedObjects > 0) {

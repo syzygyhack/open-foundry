@@ -457,6 +457,8 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **Seeds are made once.** One that was deleted or renamed was made again at the next start, and one without a unique value, name or title at every start. The database now remembers
+  each by pack and `ref`, for each tenant. Two gateways that start together no longer make one twice. For what v0.4 made, see "Seed Data" in `docs/external-domain-packs.md`.
 - **Two gateways no longer choose the same ID.** IDs were a time and a counter that began at 1 in every process, and the chart runs two gateways:
   under load, new objects and links were refused as duplicates (640 of 9,000 in a test), and two events could have one ID. New objects, links, actions, audit records
   and events have UUIDv7 IDs now. Those that exist stay as they are. To a client an ID is a text without meaning.
