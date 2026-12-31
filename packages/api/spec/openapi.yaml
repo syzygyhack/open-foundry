@@ -2672,12 +2672,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Not found
-  /api/v1/staffs:
+  /api/v1/staffMembers:
     get:
       tags:
         - Staff
       summary: List Staff objects
-      operationId: listStaffs
+      operationId: listStaffMembers
       parameters:
         - name: limit
           in: query
@@ -2744,12 +2744,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "429":
           $ref: "#/components/responses/RateLimited"
-  /api/v1/staffs/aggregate:
+  /api/v1/staffMembers/aggregate:
     get:
       tags:
         - Staff
       summary: Aggregate Staff objects
-      operationId: aggregateStaffs
+      operationId: aggregateStaffMembers
       parameters:
         - name: fields
           in: query
@@ -2771,12 +2771,12 @@ paths:
                 type: object
         "401":
           $ref: "#/components/responses/Unauthorized"
-  /api/v1/staffs/search:
+  /api/v1/staffMembers/search:
     get:
       tags:
         - Staff
       summary: Full-text search Staff objects
-      operationId: searchStaffs
+      operationId: searchStaffMembers
       parameters:
         - name: q
           in: query
@@ -2831,7 +2831,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           description: A named field is redacted for the caller
-  /api/v1/staffs/{id}:
+  /api/v1/staffMembers/{id}:
     get:
       tags:
         - Staff
@@ -2858,7 +2858,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Not found
-  /api/v1/staffs/{id}/links/{linkType}:
+  /api/v1/staffMembers/{id}/links/{linkType}:
     get:
       tags:
         - Staff
@@ -2897,7 +2897,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Not found
-  /api/v1/staffs/{id}/history:
+  /api/v1/staffMembers/{id}/history:
     get:
       tags:
         - Staff
@@ -3706,12 +3706,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Not found
-  /api/v1/facilitys:
+  /api/v1/facilities:
     get:
       tags:
         - Facility
       summary: List Facility objects
-      operationId: listFacilitys
+      operationId: listFacilities
       parameters:
         - name: limit
           in: query
@@ -3796,12 +3796,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "429":
           $ref: "#/components/responses/RateLimited"
-  /api/v1/facilitys/aggregate:
+  /api/v1/facilities/aggregate:
     get:
       tags:
         - Facility
       summary: Aggregate Facility objects
-      operationId: aggregateFacilitys
+      operationId: aggregateFacilities
       parameters:
         - name: fields
           in: query
@@ -3823,12 +3823,12 @@ paths:
                 type: object
         "401":
           $ref: "#/components/responses/Unauthorized"
-  /api/v1/facilitys/search:
+  /api/v1/facilities/search:
     get:
       tags:
         - Facility
       summary: Full-text search Facility objects
-      operationId: searchFacilitys
+      operationId: searchFacilities
       parameters:
         - name: q
           in: query
@@ -3883,7 +3883,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           description: A named field is redacted for the caller
-  /api/v1/facilitys/{id}:
+  /api/v1/facilities/{id}:
     get:
       tags:
         - Facility
@@ -3910,7 +3910,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Not found
-  /api/v1/facilitys/{id}/links/{linkType}:
+  /api/v1/facilities/{id}/links/{linkType}:
     get:
       tags:
         - Facility
@@ -3949,7 +3949,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           description: Not found
-  /api/v1/facilitys/{id}/history:
+  /api/v1/facilities/{id}/history:
     get:
       tags:
         - Facility

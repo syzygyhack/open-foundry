@@ -5,6 +5,7 @@
  * Open Foundry spec Section 8.1.
  */
 
+import { pluralNames } from '../plural.js';
 import type {
   ParsedSchema,
   ObjectType,
@@ -415,53 +416,6 @@ function generateSharedTypes(): string {
     '  decision: ConsentDecision!',
     '  recorded: Boolean!',
     '}',
-    '',
-    '# ─── Bulk Actions (Section 5.5) ───',
-    '',
-    'input BulkActionInput {',
-    '  actionType: String!',
-    '  items: [JSON!]!',
-    '  idempotencyKey: String!',
-    '  allOrNothing: Boolean',
-    '  dryRun: Boolean',
-    '}',
-    '',
-    'enum BulkJobStatus {',
-    '  PENDING',
-    '  RUNNING',
-    '  COMPLETED',
-    '  FAILED',
-    '  PARTIAL',
-    '}',
-    '',
-    'type BulkProgress {',
-    '  total: Int!',
-    '  succeeded: Int!',
-    '  failed: Int!',
-    '  pending: Int!',
-    '}',
-    '',
-    'type BulkSummary {',
-    '  totalItems: Int!',
-    '  succeededCount: Int!',
-    '  failedCount: Int!',
-    '}',
-    '',
-    'type BulkItemError {',
-    '  index: Int!',
-    '  code: String!',
-    '  message: String!',
-    '}',
-    '',
-    'type BulkActionJob {',
-    '  id: ID!',
-    '  status: BulkJobStatus!',
-    '  submittedAt: DateTime!',
-    '  completedAt: DateTime',
-    '  progress: BulkProgress!',
-    '  summary: BulkSummary',
-    '  errors: [BulkItemError!]',
-    '}',
   ].join('\n');
 }
 
@@ -635,15 +589,16 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   const queryFields: string[] = [];
   for (const obj of schema.objectTypes) {
     const lower = lowerFirst(obj.name);
+    const { Many, many } = pluralNames(obj);
     queryFields.push(`  ${lower}(id: ID!): ${obj.name}`);
     queryFields.push(
-      `  ${lower}s(filter: ${obj.name}Filter, orderBy: ${obj.name}OrderBy, first: Int, after: String, last: Int, before: String): ${obj.name}Connection!`,
+      `  ${many}(filter: ${obj.name}Filter, orderBy: ${obj.name}OrderBy, first: Int, after: String, last: Int, before: String): ${obj.name}Connection!`,
     );
     queryFields.push(
       `  ${lower}Aggregate(filter: ${obj.name}Filter, groupBy: [String!], fields: [AggregateFieldInput!]!): AggregateResult!`,
     );
     queryFields.push(
-      `  search${obj.name}s(query: String!, fields: [String!], filter: ${obj.name}Filter, first: Int, after: String): SearchResult_${obj.name}!`,
+      `  search${Many}(query: String!, fields: [String!], filter: ${obj.name}Filter, first: Int, after: String): SearchResult_${obj.name}!`,
     );
   }
   queryFields.push('  availableTools(filter: ToolFilter): [ToolDescriptor!]!');
@@ -679,8 +634,6 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   mutationFields.push('  revokeRelationship(input: RelationshipInput!): RelationshipResult!');
   // Consent record (v0.2.0 A2) — mirror REST /api/v1/consent.
   mutationFields.push('  recordConsent(input: ConsentInput!): ConsentResult!');
-  // TODO: submitBulkAction mutation deferred — requires BulkActionJob resolver
-  // and async job tracking infrastructure. Re-add when bulk action pipeline is built.
   if (mutationFields.length > 0) {
     sections.push(['type Mutation {', ...mutationFields, '}'].join('\n'));
   }
@@ -689,8 +642,9 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   const subFields: string[] = [];
   for (const obj of schema.objectTypes) {
     const lower = lowerFirst(obj.name);
+    const { many } = pluralNames(obj);
     subFields.push(`  ${lower}Changed(id: ID!): ${obj.name}ChangeEvent!`);
-    subFields.push(`  ${lower}sChanged(filter: JSON): ${obj.name}ChangeEvent!`);
+    subFields.push(`  ${many}Changed(filter: JSON): ${obj.name}ChangeEvent!`);
   }
   if (subFields.length > 0) {
     sections.push(['type Subscription {', ...subFields, '}'].join('\n'));

@@ -333,53 +333,6 @@ type ConsentResult {
   recorded: Boolean!
 }
 
-# ─── Bulk Actions (Section 5.5) ───
-
-input BulkActionInput {
-  actionType: String!
-  items: [JSON!]!
-  idempotencyKey: String!
-  allOrNothing: Boolean
-  dryRun: Boolean
-}
-
-enum BulkJobStatus {
-  PENDING
-  RUNNING
-  COMPLETED
-  FAILED
-  PARTIAL
-}
-
-type BulkProgress {
-  total: Int!
-  succeeded: Int!
-  failed: Int!
-  pending: Int!
-}
-
-type BulkSummary {
-  totalItems: Int!
-  succeededCount: Int!
-  failedCount: Int!
-}
-
-type BulkItemError {
-  index: Int!
-  code: String!
-  message: String!
-}
-
-type BulkActionJob {
-  id: ID!
-  status: BulkJobStatus!
-  submittedAt: DateTime!
-  completedAt: DateTime
-  progress: BulkProgress!
-  summary: BulkSummary
-  errors: [BulkItemError!]
-}
-
 input IDFilter {
   eq: ID
   ne: ID
@@ -2243,9 +2196,9 @@ type Query {
   consultantAggregate(filter: ConsultantFilter, groupBy: [String!], fields: [AggregateFieldInput!]!): AggregateResult!
   searchConsultants(query: String!, fields: [String!], filter: ConsultantFilter, first: Int, after: String): SearchResult_Consultant!
   staff(id: ID!): Staff
-  staffs(filter: StaffFilter, orderBy: StaffOrderBy, first: Int, after: String, last: Int, before: String): StaffConnection!
+  staffMembers(filter: StaffFilter, orderBy: StaffOrderBy, first: Int, after: String, last: Int, before: String): StaffConnection!
   staffAggregate(filter: StaffFilter, groupBy: [String!], fields: [AggregateFieldInput!]!): AggregateResult!
-  searchStaffs(query: String!, fields: [String!], filter: StaffFilter, first: Int, after: String): SearchResult_Staff!
+  searchStaffMembers(query: String!, fields: [String!], filter: StaffFilter, first: Int, after: String): SearchResult_Staff!
   dischargeRecord(id: ID!): DischargeRecord
   dischargeRecords(filter: DischargeRecordFilter, orderBy: DischargeRecordOrderBy, first: Int, after: String, last: Int, before: String): DischargeRecordConnection!
   dischargeRecordAggregate(filter: DischargeRecordFilter, groupBy: [String!], fields: [AggregateFieldInput!]!): AggregateResult!
@@ -2259,9 +2212,9 @@ type Query {
   supplierAggregate(filter: SupplierFilter, groupBy: [String!], fields: [AggregateFieldInput!]!): AggregateResult!
   searchSuppliers(query: String!, fields: [String!], filter: SupplierFilter, first: Int, after: String): SearchResult_Supplier!
   facility(id: ID!): Facility
-  facilitys(filter: FacilityFilter, orderBy: FacilityOrderBy, first: Int, after: String, last: Int, before: String): FacilityConnection!
+  facilities(filter: FacilityFilter, orderBy: FacilityOrderBy, first: Int, after: String, last: Int, before: String): FacilityConnection!
   facilityAggregate(filter: FacilityFilter, groupBy: [String!], fields: [AggregateFieldInput!]!): AggregateResult!
-  searchFacilitys(query: String!, fields: [String!], filter: FacilityFilter, first: Int, after: String): SearchResult_Facility!
+  searchFacilities(query: String!, fields: [String!], filter: FacilityFilter, first: Int, after: String): SearchResult_Facility!
   product(id: ID!): Product
   products(filter: ProductFilter, orderBy: ProductOrderBy, first: Int, after: String, last: Int, before: String): ProductConnection!
   productAggregate(filter: ProductFilter, groupBy: [String!], fields: [AggregateFieldInput!]!): AggregateResult!
@@ -2333,7 +2286,7 @@ type Subscription {
   consultantChanged(id: ID!): ConsultantChangeEvent!
   consultantsChanged(filter: JSON): ConsultantChangeEvent!
   staffChanged(id: ID!): StaffChangeEvent!
-  staffsChanged(filter: JSON): StaffChangeEvent!
+  staffMembersChanged(filter: JSON): StaffChangeEvent!
   dischargeRecordChanged(id: ID!): DischargeRecordChangeEvent!
   dischargeRecordsChanged(filter: JSON): DischargeRecordChangeEvent!
   transferChanged(id: ID!): TransferChangeEvent!
@@ -2341,7 +2294,7 @@ type Subscription {
   supplierChanged(id: ID!): SupplierChangeEvent!
   suppliersChanged(filter: JSON): SupplierChangeEvent!
   facilityChanged(id: ID!): FacilityChangeEvent!
-  facilitysChanged(filter: JSON): FacilityChangeEvent!
+  facilitiesChanged(filter: JSON): FacilityChangeEvent!
   productChanged(id: ID!): ProductChangeEvent!
   productsChanged(filter: JSON): ProductChangeEvent!
   purchaseOrderChanged(id: ID!): PurchaseOrderChangeEvent!

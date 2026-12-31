@@ -315,11 +315,11 @@ type Diagnosis @objectType {
 
 ### 2.3 Directives Reference
 
-> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. Checked and kept, but without effect: `plural` and `auditReads` of `@objectType`, and what Section 7.3.5 lists. `@sensitive` makes field permissions a must (Section 7.1.3); it does not affect logs. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
+> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. Checked and kept, but without effect: `auditReads` of `@objectType`, and what Section 7.3.5 lists. `@sensitive` makes field permissions a must (Section 7.1.3); it does not affect logs. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
 
 | Directive | Applies To | Description |
 |-----------|-----------|-------------|
-| `@objectType(plural?, auditReads?)` | type | Marks a type as an ontology ObjectType. `auditReads`: whether reads are audited; if it is left out, those of data subjects and of records about them are. `plural` is the name of its lists where the rules of English give a wrong one, as in `@objectType(plural: "StaffMembers")` for `Staff`. The API does not use it yet |
+| `@objectType(plural?, auditReads?)` | type | Marks a type as an ontology ObjectType. `auditReads`: whether reads are audited; if it is left out, those of data subjects and of records about them are. `plural` is the name of its lists where the rules of English give a wrong one, as in `@objectType(plural: "StaffMembers")` for `Staff`: `/api/v1/staffMembers`, `searchStaffMembers`, `staffMembersChanged` |
 | `@linkType(from, to, cardinality, aboutSubject?)` | type | Marks a type as a LinkType. `aboutSubject`: whether the object at one end is a record about the person at the other. See Section 7.3 |
 | `@link(type, direction, history?, showWithheld?)` | field | References a link from an ObjectType field. `showWithheld`: see Section 7.3.5 |
 | `@relation(name)` | field | Names the relation of the permission rules that this field stands behind. See Section 7.1.1 |

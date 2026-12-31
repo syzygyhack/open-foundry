@@ -5,6 +5,7 @@
  */
 
 import { canonicalJson } from '../canonical.js';
+import { pluralNames } from '../plural.js';
 import type {
   ParsedSchema,
   FieldDefinition,
@@ -157,6 +158,10 @@ function diffNamedTypes<T extends NamedTypeWithFields>(
   for (const [name, oldType] of oldMap) {
     const newType = newMap.get(name);
     if (!newType) continue;
+    if (typeKind === 'objectType') {
+      const [before, after] = [oldType, newType].map((type) => pluralNames(type as unknown as ObjectType).Many);
+      if (before !== after) modifications.push({ kind: 'type_modification', typeKind, name, changes: [`plural: ${before} -> ${after}`] });
+    }
     diffFields(name, oldType.fields, newType.fields, additions, modifications, removals);
   }
 }
@@ -357,6 +362,9 @@ function isBreakingModification(change: SchemaChange): boolean {
       // Any from/to/cardinality change is breaking
       return true;
     }
+    case 'type_modification':
+      // Its plural, by which the API names its lists
+      return true;
     default:
       return false;
   }

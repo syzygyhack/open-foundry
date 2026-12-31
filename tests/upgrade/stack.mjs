@@ -108,13 +108,17 @@ export function deployScript(name, file) {
 
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+/** Lists that v0.4 named by adding an "s". What was seen is saved under the old name. */
+const RENAMED = { facilitys: 'facilities' };
+
 /** What every user gets from every list, every single read, and links. */
 export async function observe() {
   const seen = {};
   for (const [name, user] of Object.entries(USERS)) {
     const mine = seen[name] = {};
     for (const [plural, type] of Object.entries(TYPES)) {
-      const list = await call(user, 'GET', `/${plural}?limit=100`);
+      const path = (!IMAGES.CEL_IMAGE && RENAMED[plural]) || plural; // only v0.4 has that image
+      const list = await call(user, 'GET', `/${path}?limit=100`);
       mine[plural] = { status: list.status, total: list.body?.pagination?.totalCount, items: [...(list.body?.data ?? [])].sort(byId) };
       if (type === 'Patient' || type === 'Ward') {
         mine[plural].reads = {};

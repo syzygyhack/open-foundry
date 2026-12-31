@@ -17,7 +17,7 @@ import { parse as gqlParse } from 'graphql';
 import { compilePacks, findPacks } from '@openfoundry/packs';
 import { generateOpenApiSpec } from '../rest/openapi.js';
 import { generateAsyncApiSpec } from '../spec/asyncapi-generator.js';
-import { generateGraphQLSchema } from '@openfoundry/odl';
+import { generateGraphQLSchema, pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema } from '@openfoundry/odl';
 
 // Use all discovered packs — matches what spec:all / CI produces.
@@ -122,7 +122,7 @@ describe('GraphQL SDL validity', () => {
     for (const obj of schema.objectTypes) {
       const lower = obj.name.charAt(0).toLowerCase() + obj.name.slice(1);
       expect(sdl).toContain(`${lower}Changed(id: ID!)`);
-      expect(sdl).toContain(`${lower}sChanged(filter: JSON)`);
+      expect(sdl).toContain(`${pluralNames(obj).many}Changed(filter: JSON)`);
     }
   });
 });
@@ -177,7 +177,7 @@ describe('cross-spec consistency', () => {
 
       // AsyncAPI has both channels
       expect(asyncapiChannels).toHaveProperty(`${lower}Changed`);
-      expect(asyncapiChannels).toHaveProperty(`${lower}sChanged`);
+      expect(asyncapiChannels).toHaveProperty(`${pluralNames(obj).many}Changed`);
     }
   });
 

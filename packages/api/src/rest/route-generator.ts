@@ -15,6 +15,7 @@
  * as the GraphQL layer. Error responses use the unified error model (Section 8.8).
  */
 
+import { pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
 import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ObjectSetDefinition } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
@@ -26,7 +27,6 @@ import type { RestRequest, RestResponse, RestRoute } from './types.js';
 import { createRestErrorResponse, mapErrorToHttpStatus, wrapErrorToRest } from './errors.js';
 import {
   aggregateSortSourceFields,
-  lowerFirst,
   mapPrimaryField,
   mapPrimarySort,
   restrictedFieldNames,
@@ -41,10 +41,6 @@ import {
 import { checkSavedSet, changeSavedSet, isGiven, limitedTo } from '../object-sets.js';
 
 // ─── Helpers ───
-
-function pluralize(s: string): string {
-  return lowerFirst(s) + 's';
-}
 
 function isPrimaryField(field: FieldDefinition): boolean {
   return field.directives.some(d => d.kind === 'primary');
@@ -235,7 +231,7 @@ function generateObjectRoutes(
   obj: ObjectType,
   deps: ApiDependencies,
 ): RestRoute[] {
-  const plural = pluralize(obj.name);
+  const { many: plural } = pluralNames(obj);
   const fgaType = toSnakeCase(obj.name);
 
   // Route order matters for Express: static path segments must come before

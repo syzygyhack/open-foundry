@@ -49,9 +49,6 @@ const MAX_NAME = 63;
 
 const lowerFirst = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1);
 
-/** `inventory-records` for `InventoryRecords`. */
-const kebab = (name: string): string => accessTypeName(name).replaceAll('_', '-');
-
 /** As the storage names its tables and columns. */
 const column = (name: string): string => name.replace(/([A-Z])/g, '_$1').toLowerCase().replace(/^_/, '');
 
@@ -154,15 +151,13 @@ const claimed = {
 
 function claimsOf({ name, kind, indexed, plural = pluralOf(name) }: Definition): Claim[] {
   const one = lowerFirst(name);
-  const many = `${one}s`;
+  const many = lowerFirst(plural);
   const table = column(name);
   switch (kind) {
     case 'object type': return [
       claimed.type(name), claimed.type(`${name}Filter`), claimed.access(accessTypeName(name)),
-      claimed.query(one, 'one'), claimed.query(many, 'list'), claimed.query(`${one}Aggregate`, 'aggregate'), claimed.query(`search${name}s`, 'search'),
+      claimed.query(one, 'one'), claimed.query(many, 'list'), claimed.query(`${one}Aggregate`, 'aggregate'), claimed.query(`search${plural}`, 'search'),
       claimed.subscription(`${one}Changed`), claimed.subscription(`${many}Changed`), claimed.path(many),
-      // The names that the API is going to use for lists, in place of those with an "s".
-      claimed.query(lowerFirst(plural), 'list'), claimed.query(`search${plural}`, 'search'), claimed.path(kebab(plural)),
       claimed.table(table), claimed.primaryKey(table), claimed.table(`${table}_history`), claimed.primaryKey(`${table}_history`),
       claimed.index(`idx_${table}_history_lookup`, `the history of ${name}`),
       ...indexed.map(({ field, unique }) => claimed.index(`${unique ? 'uq' : 'idx'}_${table}_${column(field)}`, `${name}.${field}`)),

@@ -14,17 +14,10 @@
  */
 
 import { ERROR_CATEGORIES, ERROR_CODES } from '@openfoundry/spi';
+import { pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
 
 // ─── Helpers ───
-
-function lowerFirst(s: string): string {
-  return s.charAt(0).toLowerCase() + s.slice(1);
-}
-
-function pluralize(s: string): string {
-  return lowerFirst(s) + 's';
-}
 
 function odlTypeToJsonSchema(typeName: string, nonNull: boolean): Record<string, unknown> {
   const base: Record<string, unknown> = (() => {
@@ -96,7 +89,7 @@ function actionInputSchema(action: ActionType): Record<string, unknown> {
 // ─── Path generators ───
 
 function objectPaths(obj: ObjectType): Record<string, unknown> {
-  const plural = pluralize(obj.name);
+  const { Many, many: plural } = pluralNames(obj);
   const tag = obj.name;
   const ref = `#/components/schemas/${obj.name}`;
   const paths: Record<string, unknown> = {};
@@ -106,7 +99,7 @@ function objectPaths(obj: ObjectType): Record<string, unknown> {
     get: {
       tags: [tag],
       summary: `List ${obj.name} objects`,
-      operationId: `list${obj.name}s`,
+      operationId: `list${Many}`,
       parameters: [
         { name: 'limit', in: 'query', schema: { type: 'integer', default: 25, maximum: 100 } },
         { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 } },
@@ -147,7 +140,7 @@ function objectPaths(obj: ObjectType): Record<string, unknown> {
     get: {
       tags: [tag],
       summary: `Aggregate ${obj.name} objects`,
-      operationId: `aggregate${obj.name}s`,
+      operationId: `aggregate${Many}`,
       parameters: [
         { name: 'fields', in: 'query', required: true, schema: { type: 'string' }, description: 'Comma-separated field:function pairs (e.g. age:avg,salary:sum)' },
         { name: 'groupBy', in: 'query', schema: { type: 'string' }, description: 'Field to group by' },
@@ -164,7 +157,7 @@ function objectPaths(obj: ObjectType): Record<string, unknown> {
     get: {
       tags: [tag],
       summary: `Full-text search ${obj.name} objects`,
-      operationId: `search${obj.name}s`,
+      operationId: `search${Many}`,
       parameters: [
         { name: 'q', in: 'query', required: true, schema: { type: 'string' }, description: 'Search query' },
         {

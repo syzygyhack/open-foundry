@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { diff, classify, reverseDiff } from '../diff/index.js';
+import { parseOdl } from '../parser/index.js';
 import type { ParsedSchema } from '../parser/types.js';
 // ─── Helpers ───
 
@@ -308,6 +309,20 @@ describe('diff()', () => {
 });
 
 // ─── classify() Tests ───
+
+describe('the plural of a type', () => {
+  const person = (args = '') => parseOdl(`type Person @objectType${args} {\n  id: ID! @primary\n}\n`);
+
+  it('is a breaking change, as the API is named by it', () => {
+    const changed = diff(person(), person('(plural: "People")'));
+    expect(changed.modifications).toEqual([{ kind: 'type_modification', typeKind: 'objectType', name: 'Person', changes: ['plural: Persons -> People'] }]);
+    expect(classify(changed)).toBe('BREAKING');
+  });
+
+  it('is no change if it only says what it was', () => {
+    expect(classify(diff(person(), person('(plural: "Persons")')))).toBe('SAFE');
+  });
+});
 
 describe('classify()', () => {
   it('classifies adding optional field as SAFE', () => {

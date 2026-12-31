@@ -11,7 +11,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   EngineEventEmitter, InMemoryEventBus, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager,
 } from '@openfoundry/engine';
-import { accessTypeName, generateGraphQLSchema } from '@openfoundry/odl';
+import { accessTypeName, generateGraphQLSchema, pluralNames } from '@openfoundry/odl';
 import type { ObjectType } from '@openfoundry/odl';
 import { compilePacks, findPacks } from '@openfoundry/packs';
 import { AuthorizationService, ConsentService, MemoryConsentStore } from '@openfoundry/security';
@@ -126,7 +126,7 @@ it('the shipped packs give these fields to these roles', () => {
 });
 
 describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewers }) => {
-  const plural = `${lower(name)}s`;
+  const { Many, many: plural } = pluralNames(type);
   const markers = new Map<string, unknown>();
   let id: string;
   let deps: ApiDependencies;
@@ -298,14 +298,14 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
       const finds = fields.includes(searchable!) || !markers.has(searchable!);
       for (const text of [
         (await as.rest('GET', `/api/v1/${plural}/search`, {}, { q })).text,
-        await as.gql(`{ search${name}s(query: "${q}") { hits { node ${selection} } } }`),
+        await as.gql(`{ search${Many}(query: "${q}") { hits { node ${selection} } } }`),
       ]) {
         expect(text.includes(id), role).toBe(finds);
         expect(found(text), role).toEqual(finds ? sees(fields) : []);
       }
       if (!finds) {
         expect((await as.rest('GET', `/api/v1/${plural}/search`, {}, { q, fields: searchable! })).status).toBe(403);
-        expect(await as.gql(`{ search${name}s(query: "${q}", fields: ["${searchable}"]) { hits { node { id } } } }`)).toMatch(/redacted fields/);
+        expect(await as.gql(`{ search${Many}(query: "${q}", fields: ["${searchable}"]) { hits { node { id } } } }`)).toMatch(/redacted fields/);
       }
     });
   });

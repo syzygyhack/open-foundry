@@ -176,8 +176,9 @@ that would become one in the API or the database, such as `Bed` and `Beds`.
 
 Lists in the API are named after the plural of a type. `Facility` becomes
 `Facilities` by itself; where the rules of English give a wrong word, or the type is a
-plural already, say it: `type Staff @objectType(plural: "StaffMembers")`. The API still
-adds an `s` today and will use these names before v0.5 is released.
+plural already, say it: `type Staff @objectType(plural: "StaffMembers")`. Lists are then at
+`/api/v1/staffMembers`, and in GraphQL `staffMembers`, `searchStaffMembers` and
+`staffMembersChanged`.
 
 **Fields.** `@default(value: ...)` gives a new object or link a constant where a field
 was left out; an explicit `null` stays. No action can set a `@readonly` field; seeds can.

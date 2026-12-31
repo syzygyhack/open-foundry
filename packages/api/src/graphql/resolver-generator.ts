@@ -15,6 +15,7 @@
  *   fooChanged(id) → PubSub filter
  */
 
+import { pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, LinkDirective } from '@openfoundry/odl';
 import type { OntologyObject, OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory, PlatformError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
@@ -518,7 +519,7 @@ function generateQueryResolvers(
   };
 
   // List query: foos(filter, orderBy, first, after, last, before): FooConnection!
-  resolvers['Query']![`${lower}s`] = async (
+  resolvers['Query']![pluralNames(obj).many] = async (
     _parent: unknown,
     args: { filter?: Record<string, unknown>; orderBy?: Record<string, string> } & PaginationArgs,
     ctx: ResolverContext,
@@ -782,7 +783,7 @@ function generateSearchResolver(
   const fgaType = toSnakeCase(typeName);
 
   // searchFoos(query, fields, filter, first, after): SearchResult_Foo!
-  resolvers['Query']![`search${typeName}s`] = async (
+  resolvers['Query']![`search${pluralNames(obj).Many}`] = async (
     _parent: unknown,
     args: {
       query: string;
@@ -997,7 +998,7 @@ function generateSubscriptionResolvers(
   resolvers['Subscription']![topic] = createIdFilteredSubscription(pubsub, topic);
 
   // foosChanged(filter: FooFilter) — subscribe to all changes on a type
-  resolvers['Subscription']![`${lower}sChanged`] = createFilteredSubscription(pubsub, topic);
+  resolvers['Subscription']![`${pluralNames(obj).many}Changed`] = createFilteredSubscription(pubsub, topic);
 }
 
 // ─── availableTools resolver (Section 5.7) ───

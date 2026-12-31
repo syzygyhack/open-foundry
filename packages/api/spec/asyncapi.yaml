@@ -727,10 +727,10 @@ channels:
         schema:
           type: string
           format: uuid
-  staffsChanged:
+  staffMembersChanged:
     description: Changes to any Staff object (optionally filtered).
     subscribe:
-      operationId: onStaffsChanged
+      operationId: onStaffMembersChanged
       summary: Receive change events for Staff objects
       message:
         name: StaffChangeEvent
@@ -991,10 +991,10 @@ channels:
         schema:
           type: string
           format: uuid
-  facilitysChanged:
+  facilitiesChanged:
     description: Changes to any Facility object (optionally filtered).
     subscribe:
-      operationId: onFacilitysChanged
+      operationId: onFacilitiesChanged
       summary: Receive change events for Facility objects
       message:
         name: FacilityChangeEvent

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { parse as gqlParse, buildSchema } from 'graphql';
+import { parse as gqlParse, buildSchema, getNamedType, isInputObjectType, isObjectType, isScalarType } from 'graphql';
+import type { GraphQLNamedType, GraphQLType } from 'graphql';
 import { parseOdl } from '../parser/index.js';
 import { generateGraphQLSchema } from '../codegen/index.js';
 import { NHS_ACUTE_ODL } from './fixtures/nhs-acute-odl.js';
@@ -285,12 +286,6 @@ describe('GraphQL schema codegen', () => {
       expect(mutationBlock).toContain('transferWard(input: TransferWardInput!): TransferWardResult!');
     });
 
-    it('does not expose submitBulkAction (deferred — no resolver)', () => {
-      const sdl = getSchema();
-      const mutationBlock = extractTypeBlock(sdl, 'type Mutation');
-      expect(mutationBlock).not.toContain('submitBulkAction');
-    });
-
     it('generates AdmitPatientInput with correct param fields', () => {
       const sdl = getSchema();
       expect(sdl).toContain('input AdmitPatientInput {');
@@ -410,20 +405,24 @@ describe('GraphQL schema codegen', () => {
       expect(block).toContain('tags: [String!]');
     });
 
-    it('generates BulkAction types (Section 5.5)', () => {
-      const sdl = getSchema();
-      expect(sdl).toContain('input BulkActionInput {');
-      expect(sdl).toContain('type BulkActionJob {');
-
-      const inputBlock = extractTypeBlock(sdl, 'input BulkActionInput');
-      expect(inputBlock).toContain('actionType: String!');
-      expect(inputBlock).toContain('items: [JSON!]!');
-      expect(inputBlock).toContain('idempotencyKey: String!');
-
-      const jobBlock = extractTypeBlock(sdl, 'type BulkActionJob');
-      expect(jobBlock).toContain('id: ID!');
-      expect(jobBlock).toContain('status: BulkJobStatus!');
-      expect(jobBlock).toContain('progress: BulkProgress!');
+    it('has no type that no query, mutation or subscription uses', () => {
+      const schema = buildSDL(getSchema());
+      const used = new Set<string>();
+      const follow = (type: GraphQLNamedType): void => {
+        if (used.has(type.name)) return;
+        used.add(type.name);
+        if (!isObjectType(type) && !isInputObjectType(type)) return;
+        for (const field of Object.values(type.getFields())) {
+          follow(getNamedType(field.type as GraphQLType));
+          if ('args' in field) for (const arg of field.args) follow(getNamedType(arg.type as GraphQLType));
+        }
+      };
+      for (const root of [schema.getQueryType(), schema.getMutationType(), schema.getSubscriptionType()]) follow(root!);
+      // A pack may declare a type that none of its fields leads to.
+      const parsed = parseOdl(NHS_ACUTE_ODL);
+      const ofPack = new Set([...parsed.linkTypes, ...parsed.enums].map(({ name }) => name));
+      const unused = Object.values(schema.getTypeMap()).filter((type) => !type.name.startsWith('__') && !isScalarType(type) && !used.has(type.name) && !ofPack.has(type.name));
+      expect(unused.map(({ name }) => name)).toEqual([]);
     });
   });
 

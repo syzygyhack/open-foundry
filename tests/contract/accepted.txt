@@ -10,6 +10,32 @@ setting of api: CONSENT_PURPOSES removed
 setting of api: CONSENT_SUBJECT_TYPES removed
 setting of api: CONSENT_EXEMPTION_PURPOSE removed
 chart.domainPacks[nhs-acute].version removed
+graphql: BulkActionInput was removed.
+graphql: BulkJobStatus was removed.
+graphql: BulkProgress was removed.
+graphql: BulkSummary was removed.
+graphql: BulkItemError was removed.
+graphql: BulkActionJob was removed.
+graphql: Field Query.staffs was removed.
+graphql: Field Query.searchStaffs was removed.
+graphql: Field Query.facilitys was removed.
+graphql: Field Query.searchFacilitys was removed.
+graphql: Field Subscription.staffsChanged was removed.
+graphql: Field Subscription.facilitysChanged was removed.
+openapi.paths./api/v1/staffs removed
+openapi.paths./api/v1/staffs/aggregate removed
+openapi.paths./api/v1/staffs/search removed
+openapi.paths./api/v1/staffs/{id} removed
+openapi.paths./api/v1/staffs/{id}/links/{linkType} removed
+openapi.paths./api/v1/staffs/{id}/history removed
+openapi.paths./api/v1/facilitys removed
+openapi.paths./api/v1/facilitys/aggregate removed
+openapi.paths./api/v1/facilitys/search removed
+openapi.paths./api/v1/facilitys/{id} removed
+openapi.paths./api/v1/facilitys/{id}/links/{linkType} removed
+openapi.paths./api/v1/facilitys/{id}/history removed
+asyncapi.channels.staffsChanged removed
+asyncapi.channels.facilitysChanged removed
 openapi.components.schemas.ErrorResponse: required added: ["error"]
 openapi.paths./api/v1/actions/*.post.responses.200.content.application/json.schema.properties removed
 openapi.paths./api/v1/actions/*.post.responses.200.content.application/json.schema.type removed
@@ -83,3 +109,12 @@ meaning.actions.RegisterPatient.sideEffects.0.config.data.triageCategory: "param
 meaning.types.Staff.objectType.plural: nothing, and ours "StaffMembers"
 meaning.actions.FileReport.sideEffects.0.object: "investigationCase", and ours "suspiciousActivityReport"
 meaning.actions.ShipOrder.sideEffects.0.object: "order", and ours "shipment"
+packs of the last release: BulkActionInput was removed.
+packs of the last release: BulkJobStatus was removed.
+packs of the last release: BulkProgress was removed.
+packs of the last release: BulkSummary was removed.
+packs of the last release: BulkItemError was removed.
+packs of the last release: BulkActionJob was removed.
+packs of the last release: Field Query.facilitys was removed.
+packs of the last release: Field Query.searchFacilitys was removed.
+packs of the last release: Field Subscription.facilitysChanged was removed.

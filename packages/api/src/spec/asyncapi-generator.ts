@@ -5,7 +5,7 @@
  * Channels mirror the GraphQL subscription resolvers:
  *
  *   {lower}Changed     — single-object change stream (filtered by id)
- *   {lower}sChanged    — collection change stream (filtered by optional JSON filter)
+ *   {plural}Changed    — collection change stream (filtered by optional JSON filter)
  *
  * Transport: graphql-ws over WebSocket at /graphql.
  *
@@ -18,6 +18,7 @@
  * This is a pre-existing divergence in the GraphQL codegen layer.
  */
 
+import { pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType } from '@openfoundry/odl';
 
 function lowerFirst(s: string): string {
@@ -67,6 +68,7 @@ export function generateAsyncApiSpec(schema: ParsedSchema, version = '1.0.0'): R
 
   for (const obj of schema.objectTypes) {
     const lower = lowerFirst(obj.name);
+    const { Many, many } = pluralNames(obj);
     const eventSchema = changeEventSchema(obj);
 
     // {lower}Changed — subscribe to a single object by ID
@@ -88,11 +90,11 @@ export function generateAsyncApiSpec(schema: ParsedSchema, version = '1.0.0'): R
       },
     };
 
-    // {lower}sChanged — subscribe to all objects of this type (optional filter)
-    channels[`${lower}sChanged`] = {
+    // {plural}Changed — subscribe to all objects of this type (optional filter)
+    channels[`${many}Changed`] = {
       description: `Changes to any ${obj.name} object (optionally filtered).`,
       subscribe: {
-        operationId: `on${obj.name}sChanged`,
+        operationId: `on${Many}Changed`,
         summary: `Receive change events for ${obj.name} objects`,
         message: {
           name: `${obj.name}ChangeEvent`,

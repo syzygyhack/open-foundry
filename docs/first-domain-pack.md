@@ -367,7 +367,7 @@ object(s) ... (tenant 'default')`. At a later start nothing is created again.
 ## 7. Lend a book
 
 The default stack runs in development mode, so no token is needed. Reads are on
-the plural, lower-cased type name:
+the plural of the type, with a small first letter:
 
 ```bash
 curl -s localhost:4000/api/v1/books | jq '.data[] | {id, title, status}'

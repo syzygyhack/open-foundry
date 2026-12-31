@@ -37,6 +37,10 @@ are called out under **Breaking changes**.
 - **Two codes are gone.** A field that is hidden from the caller gives `FORBIDDEN` everywhere; REST said `ACCESS_DENIED` in lists, search and
   saved sets. A saved set whose type no pack has any more gives `TYPE_NOT_FOUND` with 404, not `SCHEMA_TYPE_NOT_FOUND` with 500. The specification lists all codes (section 8.8).
 - **`CARDINALITY_VIOLATION` always has the category `conflict`.** From the engine it was `validation`.
+- **Lists have the right plural:** `/api/v1/facilities` and `facilities` in place of `facilitys`, with `searchFacilities` and
+  `facilitiesChanged`; `staffMembers` in place of `staffs`. If a type of your own pack ends in a consonant and `y`, or in `s`, `x`, `z`, `ch` or `sh`, or declares a
+  `plural`, its names change too. The old names are not kept.
+- **Six GraphQL types that no query used are gone:** those for bulk actions, which do not exist.
 - **`GET /admin/packs` needs a login with the role `admin`.** It answered anybody.
 - **An action is refused if a rule in it cannot be evaluated.** An effect whose
   `condition` failed to evaluate was skipped while the rest was applied, and a
