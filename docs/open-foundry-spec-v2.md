@@ -91,8 +91,6 @@ ODL adds the following semantic concepts on top of GraphQL SDL via directives.
 
 #### 2.1.1 Object Types
 
-> **Partly built.** IDs come from a clock and a counter, not UUIDv7.
-
 An ObjectType models a real-world entity or event. It is declared as a standard GraphQL `type` with the `@objectType` directive.
 
 ```graphql
@@ -163,7 +161,7 @@ type Ward implements Identifiable & Locatable & Auditable @objectType {
 
 #### 2.1.3 Link Types
 
-> **Partly built.** Links made by actions do not get UUIDv7 IDs. A list of links in GraphQL has no paging and stops at 1,000.
+> **Partly built.** A list of links in GraphQL has no paging and stops at 1,000.
 
 Links are first-class relationships between ObjectTypes. They are declared as GraphQL types with the `@linkType` directive.
 
@@ -179,7 +177,7 @@ type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE,
 
 Every LinkType MUST have an `id` field of type `ID!` marked `@primary`. This is REQUIRED because the same pair of objects can be linked multiple times by the same LinkType (e.g., a patient readmitted to the same ward). The link `id` disambiguates these cases and is required for targeted deletion and history queries.
 
-**Link ID generation:** The Ontology Engine is responsible for generating link IDs before passing them to the SPI. The SPI receives a fully-formed `OntologyLink` (including `_id`) and stores it as-is. The Engine generates IDs using a UUIDv7 strategy (time-ordered, globally unique). SPI providers MUST NOT generate or override link IDs.
+**IDs:** The platform gives every object, link, action, audit record and event a UUIDv7 (time-ordered, globally unique). A caller of the SPI may pass the ID of a new link, which the provider MUST store as it is; if there is none, the provider generates it. Older IDs have other forms and stay. To a client an ID is a text without meaning.
 
 Links can carry their own properties (unlike simple GraphQL field references). Cardinality options: `ONE_TO_ONE`, `ONE_TO_MANY`, `MANY_TO_ONE`, `MANY_TO_MANY`. Note that cardinality constrains the number of *active* links at any point in time — historical (terminated) links do not count against cardinality limits.
 

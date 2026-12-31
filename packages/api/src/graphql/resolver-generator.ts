@@ -17,6 +17,7 @@
 
 import { accessTypeName, pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, LinkDirective } from '@openfoundry/odl';
+import { newId } from '@openfoundry/spi';
 import type { OntologyObject, OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory, PlatformError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { RedactionResult } from '@openfoundry/security';
@@ -939,7 +940,7 @@ function generateMutationResolver(
       if (!manifest) {
         return {
           success: false,
-          actionId: `err_${Date.now().toString(36)}`,
+          actionId: newId(),
           errors: [{ code: 'MANIFEST_NOT_FOUND', message: `No manifest registered for action "${action.name}"` }],
           affectedObjects: [],
         };

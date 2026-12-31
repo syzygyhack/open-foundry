@@ -17,7 +17,7 @@ import type {
   DateTime,
   LinkTypeDefinition,
 } from '@openfoundry/spi';
-import { SchemaGuardError, OpenFoundryError, encodeLinkCursor, decodeLinkCursor, assertCursorOrOffset } from '@openfoundry/spi';
+import { newId, SchemaGuardError, OpenFoundryError, encodeLinkCursor, decodeLinkCursor, assertCursorOrOffset } from '@openfoundry/spi';
 
 import { columnValue, fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent } from '../schema/type-mapping.js';
@@ -30,11 +30,6 @@ import type { Queryable } from '../transactions/index.js';
 
 /** Extra column getLinks selects for a row's cursor position (never a property). */
 const CURSOR_COL = '__of_cursor_us';
-
-let _counter = 0;
-function genId(): string {
-  return `lk_${Date.now().toString(36)}_${(++_counter).toString(36)}`;
-}
 
 function now(): DateTime {
   return new Date().toISOString() as DateTime;
@@ -241,9 +236,9 @@ async function insertLink(
   cardinality: LinkTypeDefinition['cardinality'],
   schema: string,
 ): Promise<OntologyLink> {
-  // Honour engine-provided ID (UUIDv7) per SPI contract, fall back to genId
+  // Honour engine-provided ID (UUIDv7) per SPI contract, or a new one
   const engineId = properties?._engineLinkId;
-  const id = typeof engineId === 'string' ? engineId : genId();
+  const id = typeof engineId === 'string' ? engineId : newId();
   const timestamp = now();
 
   // Referential integrity

@@ -3,7 +3,7 @@
  * (Section 5.3 step 6). A webhook is tried three times. What cannot be sent does not
  * undo the action.
  */
-import { randomUUID } from 'node:crypto';
+import { newId } from '@openfoundry/spi';
 import type { SideEffect } from '../manifest.js';
 import type { SideEffectHandler, SideEffectResult, SideEffectSubject } from '../executor/types.js';
 import type { SideEffectExecutorConfig } from './types.js';
@@ -63,7 +63,7 @@ export class SideEffectExecutor implements SideEffectHandler {
   private async emit({ type, data }: { type: string; data?: unknown }, { action, object }: SideEffectSubject): Promise<void> {
     if (!this.config.eventBus) throw new Misconfigured('there is no event bus');
     await this.config.eventBus.emit({
-      specversion: '1.0', id: `evt_${randomUUID()}`, type, source: `/actions/${action}`, subject: object.id, time: new Date().toISOString(),
+      specversion: '1.0', id: newId(), type, source: `/actions/${action}`, subject: object.id, time: new Date().toISOString(),
       ...(data === undefined ? {} : { data, datacontenttype: 'application/json' }),
     });
   }

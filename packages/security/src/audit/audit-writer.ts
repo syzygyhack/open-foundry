@@ -17,24 +17,12 @@ import type {
   AuditOperation,
   AuditDetail,
 } from "@openfoundry/spi";
+import { newId } from "@openfoundry/spi";
 import { getTracer, getTraceId, withSpan } from "@openfoundry/observability";
 
 import type { AuditStore } from "./types.js";
 
 const tracer = getTracer("security", "audit");
-
-let idCounter = 0;
-
-function generateAuditId(): string {
-  idCounter += 1;
-  const ts = Date.now().toString(36);
-  const seq = idCounter.toString(36).padStart(4, "0");
-  // SEC-16: Use crypto for unique IDs across distributed instances
-  const randBytes = new Uint8Array(6);
-  globalThis.crypto.getRandomValues(randBytes);
-  const rand = Array.from(randBytes, (b) => b.toString(36)).join('').slice(0, 8);
-  return `aud_${ts}_${seq}_${rand}`;
-}
 
 /**
  * Writes immutable audit records to the configured AuditStore.
@@ -70,7 +58,7 @@ export class AuditWriter {
   async write(input: AuditWriteInput): Promise<AuditRecord> {
     return withSpan(tracer, "audit.write", {}, async () => {
       const record: AuditRecord = {
-        id: generateAuditId(),
+        id: newId(),
         timestamp: new Date().toISOString(),
         traceId: input.traceId ?? getTraceId() ?? "no-trace",
         actor: input.actor,

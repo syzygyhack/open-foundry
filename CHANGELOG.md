@@ -451,6 +451,9 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **Two gateways no longer choose the same ID.** IDs were a time and a counter that began at 1 in every process, and the chart runs two gateways:
+  under load, new objects and links were refused as duplicates (640 of 9,000 in a test), and two events could have one ID. New objects, links, actions, audit records
+  and events have UUIDv7 IDs now. Those that exist stay as they are. To a client an ID is a text without meaning.
 - **A sort or an aggregate by a field that does not exist** gives `VALIDATION_ERROR` everywhere. In storage it was a database error, which is
   retryable.
 - **Saved sets no longer depend on the graph.** In the Compose stack their table was in the same schema as the graph of Apache AGE, and

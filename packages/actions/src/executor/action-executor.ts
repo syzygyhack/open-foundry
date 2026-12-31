@@ -28,7 +28,7 @@ import type {
   ConsentSubject,
   ErrorCategory,
 } from '@openfoundry/spi';
-import { ERROR_CODES, isPlatformError, OpenFoundryError } from '@openfoundry/spi';
+import { ERROR_CODES, isPlatformError, newId, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
 import { checkWritable, concernsSubjects, isReference, ruleFacts, subjectsOf, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
@@ -62,12 +62,6 @@ export const logger: ReturnType<typeof createLogger> = createLogger('action-exec
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-let _actionCounter = 0;
-
-function generateActionId(): string {
-  return `act_${Date.now().toString(36)}_${(++_actionCounter).toString(36)}`;
-}
 
 /** Where an action reads objects and links: storage, or its open transaction. */
 type Reader = Pick<Transaction, 'getObject' | 'getLinks'>;
@@ -359,7 +353,7 @@ export class ActionExecutor {
     ctx: ActionContext,
     schema: ParsedSchema,
   ): Promise<ActionResult> {
-    const actionId = generateActionId();
+    const actionId = newId();
     const actionType = manifest.action;
     const reqCtx = ctx.requestContext;
 

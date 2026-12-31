@@ -17,7 +17,7 @@
  * (auth, authz, consent) as the GraphQL layer.
  */
 
-import { isDay } from '@openfoundry/spi';
+import { newId, isDay } from '@openfoundry/spi';
 import type { OntologyObject, FilterExpression, FieldPredicate } from '@openfoundry/spi';
 import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
@@ -126,7 +126,7 @@ async function handlePatientRead(
     const ctx = {
       tenantId: req.user.tenantId,
       actorId: req.user.id,
-      traceId: `fhir-${Date.now()}`,
+      traceId: newId(),
     };
 
     const obj = await deps.objectManager.get('Patient', id, ctx);
@@ -168,7 +168,7 @@ async function handlePatientSearch(
     const ctx = {
       tenantId: req.user.tenantId,
       actorId: req.user.id,
-      traceId: `fhir-${Date.now()}`,
+      traceId: newId(),
     };
 
     // Build filter from FHIR search parameters
@@ -285,7 +285,7 @@ async function handleEncounterSearch(
     const ctx = {
       tenantId: req.user.tenantId,
       actorId: req.user.id,
-      traceId: `fhir-${Date.now()}`,
+      traceId: newId(),
     };
 
     // Authorization: check user can view this patient

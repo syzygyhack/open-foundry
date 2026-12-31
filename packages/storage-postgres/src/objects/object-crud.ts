@@ -16,7 +16,7 @@ import type {
   ObjectPage,
   DateTime,
 } from '@openfoundry/spi';
-import { OpenFoundryError } from '@openfoundry/spi';
+import { newId, OpenFoundryError } from '@openfoundry/spi';
 import { columnValue, fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 
@@ -26,11 +26,6 @@ import { PgTransaction, resolveQueryable, withTransaction } from '../transaction
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-let _counter = 0;
-function genId(): string {
-  return `pg_${Date.now().toString(36)}_${(++_counter).toString(36)}`;
-}
 
 function now(): DateTime {
   return new Date().toISOString() as DateTime;
@@ -103,7 +98,7 @@ export async function createObject(
   // (the caller's, or its own): a hard delete waiting on the row lock then
   // sees the history row, instead of one landing after it.
   return withTransaction(pool, tx, async (q) => {
-    const id = genId();
+    const id = newId();
     const timestamp = now();
 
     // Build column names and values for user properties

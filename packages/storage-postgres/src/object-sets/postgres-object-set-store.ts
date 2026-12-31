@@ -12,14 +12,13 @@
  * independent of the SPI `applySchema` DDL path (mirrors PostgresSchemaRegistry).
  */
 
-import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type {
   RequestContext,
   ObjectSetDefinition,
   ObjectSetStore,
 } from '@openfoundry/spi';
-import { OpenFoundryError } from '@openfoundry/spi';
+import { newId, OpenFoundryError } from '@openfoundry/spi';
 
 /** Error shapes match InMemoryObjectSetStore for cross-implementation parity. */
 function notFoundError(id: string): never {
@@ -89,7 +88,7 @@ export class PostgresObjectSetStore implements ObjectSetStore {
     }
     await this.ensureSchema();
 
-    const id = randomUUID();
+    const id = newId();
     const result = await this.pool.query(
       `INSERT INTO "public"."_object_sets"
         ("id", "tenant_id", "name", "description", "object_type",

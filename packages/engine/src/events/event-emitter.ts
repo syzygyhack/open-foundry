@@ -6,6 +6,7 @@
  */
 
 import type { CloudEvent, CloudEventType, RequestContext, DateTime } from '@openfoundry/spi';
+import { newId } from '@openfoundry/spi';
 import type { EventBus } from './event-bus.js';
 
 /** Describes who/what caused the state change. */
@@ -36,13 +37,6 @@ export interface LinkEventData {
   version: number;
   changes?: ChangeSet;
   causedBy?: EventCause;
-}
-
-let _eventCounter = 0;
-
-function generateEventId(): string {
-  _eventCounter++;
-  return `evt-${Date.now()}-${_eventCounter}`;
 }
 
 /**
@@ -183,7 +177,7 @@ export class EngineEventEmitter {
   ): Promise<void> {
     const event: CloudEvent<ObjectEventData | LinkEventData> = {
       specversion: '1.0',
-      id: generateEventId(),
+      id: newId(),
       source: this.source,
       type,
       subject,

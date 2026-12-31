@@ -6,8 +6,7 @@
  */
 
 import type { RequestContext, ObjectSetDefinition, ObjectSetStore } from '@openfoundry/spi';
-import { OpenFoundryError } from '@openfoundry/spi';
-import { generateUUIDv7 } from '../links/index.js';
+import { newId, OpenFoundryError } from '@openfoundry/spi';
 
 export class InMemoryObjectSetStore implements ObjectSetStore {
   private readonly store = new Map<string, ObjectSetDefinition>();
@@ -27,7 +26,7 @@ export class InMemoryObjectSetStore implements ObjectSetStore {
     const now = new Date().toISOString();
     const objectSet: ObjectSetDefinition = {
       ...def,
-      id: generateUUIDv7(),
+      id: newId(),
       createdAt: now,
       updatedAt: now,
       tenantId: ctx.tenantId,

@@ -4,7 +4,6 @@ import type { RequestContext, OntologySchema } from '@openfoundry/spi';
 import type { ParsedSchema } from '@openfoundry/odl';
 import { ObjectManager } from '../objects/object-manager.js';
 import { LinkManager } from '../links/link-manager.js';
-import { generateUUIDv7 } from '../links/uuidv7.js';
 import { EngineEventEmitter } from '../events/event-emitter.js';
 import { InMemoryEventBus } from '../events/event-bus.js';
 
@@ -702,57 +701,6 @@ describe('LinkManager', () => {
         e.type.startsWith('openfoundry.link.'),
       );
       expect(linkEvents).toHaveLength(0);
-    });
-  });
-
-  // ── UUIDv7 Generation ─────────────────────────────────────────────────
-
-  describe('UUIDv7 generation', () => {
-    it('generates valid UUIDv7 format', () => {
-      const id = generateUUIDv7();
-
-      // UUID format: 8-4-4-4-12 hex chars
-      expect(id).toMatch(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-      );
-    });
-
-    it('generates unique IDs', () => {
-      const ids = new Set<string>();
-      for (let i = 0; i < 100; i++) {
-        ids.add(generateUUIDv7());
-      }
-      expect(ids.size).toBe(100);
-    });
-
-    it('encodes timestamp in version 7 format', () => {
-      const before = Date.now();
-      const id = generateUUIDv7();
-      const after = Date.now();
-
-      // Extract timestamp from first 12 hex chars (48 bits)
-      const timestampHex = id.replace(/-/g, '').slice(0, 12);
-      const timestamp = parseInt(timestampHex, 16);
-
-      expect(timestamp).toBeGreaterThanOrEqual(before);
-      expect(timestamp).toBeLessThanOrEqual(after);
-    });
-
-    it('version nibble is 7', () => {
-      const id = generateUUIDv7();
-      // 13th hex char (0-indexed: position 12 in stripped string) is the version nibble
-      const stripped = id.replace(/-/g, '');
-      expect(stripped[12]).toBe('7');
-    });
-
-    it('variant bits are 10xx (RFC 4122)', () => {
-      const id = generateUUIDv7();
-      // 17th hex char (0-indexed: position 16 in stripped string) is the variant nibble
-      const stripped = id.replace(/-/g, '');
-      const variantNibble = parseInt(stripped[16]!, 16);
-      // Must be 8, 9, a, or b (binary 10xx)
-      expect(variantNibble).toBeGreaterThanOrEqual(8);
-      expect(variantNibble).toBeLessThanOrEqual(11);
     });
   });
 });

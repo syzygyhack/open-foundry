@@ -31,7 +31,6 @@ export {
 export {
   LinkManager,
   type LinkManagerConfig,
-  generateUUIDv7,
 } from './links/index.js';
 
 // Events

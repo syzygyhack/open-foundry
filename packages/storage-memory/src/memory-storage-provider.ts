@@ -43,6 +43,7 @@ import {
   assertFields,
   assertAggregate,
   billionths,
+  newId,
   decimalFields,
   decimalFrom,
   isDay,
@@ -59,11 +60,6 @@ import {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-let _counter = 0;
-function genId(): string {
-  return `mem_${Date.now().toString(36)}_${(++_counter).toString(36)}`;
-}
 
 function now(): DateTime {
   return new Date().toISOString() as DateTime;
@@ -467,7 +463,7 @@ export class MemoryStorageProvider implements StorageProvider {
   }
 
   /** @internal */ _doCreateObject(ctx: RequestContext, type: string, properties: Record<string, unknown>): OntologyObject {
-    const id = genId();
+    const id = newId();
     const timestamp = now();
     const obj: OntologyObject = {
       ...this._declaredNulls('object', type),
@@ -576,9 +572,9 @@ export class MemoryStorageProvider implements StorageProvider {
     properties?: Record<string, unknown>,
   ): OntologyLink {
     this._enforceCardinality(ctx, type, fromId, toId);
-    // Honour engine-provided ID (UUIDv7) per SPI contract, fall back to genId
+    // Honour engine-provided ID (UUIDv7) per SPI contract, or a new one
     const engineId = properties?._engineLinkId;
-    const id = typeof engineId === 'string' ? engineId : genId();
+    const id = typeof engineId === 'string' ? engineId : newId();
     // Links are keyed by type and ID, not tenant, so writing over an existing
     // key would replace another record: a deleted link's history, or another
     // tenant's link. Postgres rejects a reused ID within a tenant (primary key

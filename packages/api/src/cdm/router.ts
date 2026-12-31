@@ -14,7 +14,7 @@
  *   GET /api/v1/cdm/Encounter?patient={id}    → admission projection (link-kind, via AdmittedTo)
  */
 
-import { ERROR_CODES } from '@openfoundry/spi';
+import { newId, ERROR_CODES } from '@openfoundry/spi';
 import type { FilterExpression, FieldPredicate } from '@openfoundry/spi';
 import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
 import { consentGateForType, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
@@ -152,7 +152,7 @@ export function createCdmRouter(config: CdmRouterConfig) {
 }
 
 function ctxFor(user: AuthenticatedUserInfo) {
-  return { tenantId: user.tenantId, actorId: user.id, traceId: `cdm-${Date.now()}` };
+  return { tenantId: user.tenantId, actorId: user.id, traceId: newId() };
 }
 
 export async function handleObjectRead(

@@ -17,12 +17,12 @@ import type {
   TraversalResult,
   PlatformError,
 } from '@openfoundry/spi';
+import { newId } from '@openfoundry/spi';
 import type { ParsedSchema, LinkType, Cardinality } from '@openfoundry/odl';
 import { getTracer, withSpan, SpanAttributes } from '@openfoundry/observability';
 import { assertVersion, validateLinkProperties, validationError, withDefaults } from '../objects/validation.js';
 import type { Rules } from '../rules/index.js';
 import { EngineEventEmitter, type ChangeSet, type EventCause } from '../events/event-emitter.js';
-import { generateUUIDv7 } from './uuidv7.js';
 
 const tracer = getTracer('engine', 'linkManager');
 
@@ -103,7 +103,7 @@ export class LinkManager {
       // 4. Generate UUIDv7 link ID (Engine generates, SPI stores).
       //    Compliant SPI implementations accept _engineLinkId in properties
       //    and use it as the primary key. See spec: "Engine generates, SPI stores."
-      const linkId = generateUUIDv7();
+      const linkId = newId();
 
       // 5. Create via SPI
       const link = await this.storage.createLink(ctx, type, fromId, toId, {

@@ -68,7 +68,7 @@ describe("AuditWriter", () => {
       detail: makeDetail(),
     });
 
-    expect(record.id).toMatch(/^aud_/);
+    expect(record.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(record.timestamp).toBeTruthy();
     // Verify ISO 8601 format
     expect(new Date(record.timestamp).toISOString()).toBe(record.timestamp);

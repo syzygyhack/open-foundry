@@ -108,6 +108,9 @@ export type {
 export { encodeLinkCursor, decodeLinkCursor, assertCursorOrOffset } from './link-cursor.js';
 export type { LinkCursor } from './link-cursor.js';
 
+// New IDs
+export { newId } from './ids.js';
+
 // Schema guards shared by storage providers (unknown type / filter field)
 export {
   SchemaGuardError,
