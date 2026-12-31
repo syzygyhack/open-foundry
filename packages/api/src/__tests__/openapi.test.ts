@@ -112,8 +112,8 @@ describe('generateOpenApiSpec', () => {
     const get = patientsPath['get'] as Record<string, unknown>;
     const params = get['parameters'] as Array<Record<string, unknown>>;
 
-    // Should have standard params (limit, offset, sort, order) plus filter params
-    expect(params.length).toBeGreaterThan(4);
+    // Should have limit and offset plus filter params
+    expect(params.length).toBeGreaterThan(2);
 
     // Check for filter params
     const filterParams = params.filter(p => (p['name'] as string).startsWith('filter['));

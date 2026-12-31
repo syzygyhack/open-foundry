@@ -638,7 +638,8 @@ describe('GraphQL API', () => {
       expect(discharge.parameters.required).toContain('patient');
       expect(discharge.parameters.required).toContain('destination');
       expect(discharge.dryRunSupported).toBe(false);
-      expect(discharge.requiredPermissions).toEqual(['action:DischargePatient']);
+      // Its pack states none.
+      expect(discharge.requiredPermissions).toEqual([]);
     });
 
     it('filters by kind', () => {

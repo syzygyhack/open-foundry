@@ -332,6 +332,7 @@ function generateSharedTypes(): string {
     '  parameters: JSON!',
     '  returnType: JSON!',
     '  requiredPermissions: [String!]!',
+    '  requiredRoles: [String!]!',
     '  dryRunSupported: Boolean!',
     '  tags: [String!]!',
     '}',

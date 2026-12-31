@@ -15,7 +15,7 @@
  *   fooChanged(id) → PubSub filter
  */
 
-import { pluralNames } from '@openfoundry/odl';
+import { accessTypeName, pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, LinkDirective } from '@openfoundry/odl';
 import type { OntologyObject, OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ErrorCategory, PlatformError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
@@ -33,6 +33,8 @@ import {
   createFilteredSubscription,
 } from '../subscriptions/subscription-manager.js';
 import {
+  isPrimaryField,
+  isVirtualField,
   lowerFirst,
   mapPrimaryField,
   mapPrimarySort,
@@ -50,22 +52,10 @@ import {
 } from '../cdm/index.js';
 import { applyRelationshipChange } from '../relationships/router.js';
 import { applyConsentRecord } from '../consent/router.js';
+import { ACTION_RESULT, jsonSchemaOf, parametersOf } from '../json-schema.js';
 import { changeSavedSet, checkSavedSet } from '../object-sets.js';
 
 // ─── Helpers ───
-
-function isPrimaryField(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'primary');
-}
-
-/** Follows links or counts them. No part of the object: what it leads to is checked by itself. */
-function isVirtualField(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'link' || d.kind === 'computed');
-}
-
-function isParamField(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'param');
-}
 
 /**
  * Recursively collect field names referenced in a GraphQL filter object.
@@ -1006,46 +996,24 @@ function generateSubscriptionResolvers(
 function generateAvailableToolsResolver(
   schema: ParsedSchema,
 ): (_parent: unknown, args: { filter?: { kind?: string; tags?: string[] } }, _ctx: ResolverContext) => unknown[] {
-  // Pre-build tool descriptors from action types
   const tools = schema.actionTypes.map((action) => {
-    // Build JSON Schema for parameters from @param fields
-    const paramFields = action.fields.filter(isParamField);
-    const properties: Record<string, unknown> = {};
-    const required: string[] = [];
-
-    for (const field of paramFields) {
-      properties[field.name] = {
-        type: mapOdlTypeToJsonSchema(field.type.name),
-        description: field.description ?? field.name,
-      };
-      if (field.type.nonNull) {
-        required.push(field.name);
-      }
-    }
-
-    const parameters = {
-      type: 'object',
-      properties,
-      required: required.length > 0 ? required : undefined,
-    };
-
-    const returnType = {
-      type: 'object',
-      properties: {
-        success: { type: 'boolean' },
-        actionId: { type: 'string' },
-        errors: { type: 'array', items: { type: 'object' } },
-        affectedObjects: { type: 'array', items: { type: 'object' } },
-      },
-    };
-
+    const parameters = parametersOf(action);
+    // What the caller needs on the objects that it names. `none` asks for nothing.
+    const permissions = parameters.flatMap((field) => field.directives.flatMap((d) => (
+      d.kind === 'param' && d.permission !== undefined && d.permission !== 'none' ? [`${accessTypeName(field.type.name)}:${d.permission}`] : [])));
     return {
       name: action.name,
       kind: 'ACTION',
       description: action.description ?? `Execute ${action.name} action`,
-      parameters,
-      returnType,
-      requiredPermissions: [`action:${action.name}`],
+      parameters: {
+        type: 'object',
+        properties: Object.fromEntries(parameters.map((field) => [field.name, jsonSchemaOf(field, schema)])),
+        required: parameters.filter((field) => field.type.nonNull).map((field) => field.name),
+        additionalProperties: false,
+      },
+      returnType: ACTION_RESULT,
+      requiredPermissions: [...new Set(permissions)],
+      requiredRoles: action.directives.flatMap((d) => (d.kind === 'actionType' ? d.roles ?? [] : [])),
       dryRunSupported: false,
       tags: [] as string[],
     };
@@ -1350,20 +1318,4 @@ function objectSetToGraphQL(def: {
     createdAt: def.createdAt,
     updatedAt: def.updatedAt,
   };
-}
-
-function mapOdlTypeToJsonSchema(typeName: string): string {
-  const mapping: Record<string, string> = {
-    ID: 'string',
-    String: 'string',
-    Int: 'integer',
-    Float: 'number',
-    Boolean: 'boolean',
-    Date: 'string',
-    DateTime: 'string',
-    Duration: 'string',
-    JSON: 'object',
-    URI: 'string',
-  };
-  return mapping[typeName] ?? 'string';
 }

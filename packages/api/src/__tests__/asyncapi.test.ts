@@ -79,6 +79,6 @@ describe('generateAsyncApiSpec', () => {
     const idParam = params['id'] as Record<string, unknown>;
     const schema = idParam['schema'] as Record<string, unknown>;
     expect(schema['type']).toBe('string');
-    expect(schema['format']).toBe('uuid');
+    expect(schema['format']).toBeUndefined();
   });
 });

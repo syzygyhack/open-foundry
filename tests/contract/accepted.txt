@@ -1,5 +1,5 @@
 # Breaking changes made on purpose since the last release, one per line, exactly
-# as check.mjs prints them; `*` stands for one name. Describe each in CHANGELOG.md under "Breaking changes".
+# as check.mjs prints them; `*` stands for one name, `**` for anything. Describe each in CHANGELOG.md under "Breaking changes".
 # Empty this list in the first commit after a release.
 setting of api: CEL_EVALUATOR_URL removed
 chart.celEvaluator removed
@@ -37,6 +37,55 @@ openapi.paths./api/v1/facilitys/{id}/history removed
 asyncapi.channels.staffsChanged removed
 asyncapi.channels.facilitysChanged removed
 openapi.components.schemas.ErrorResponse: required added: ["error"]
+# The document says what the gateway does, as it did not before.
+openapi.paths./api/v1/*.get.parameters[limit].schema.default: 25 is now 20
+openapi.paths./api/v1/*.get.parameters[limit].schema: minimum added: 1
+openapi.paths./api/v1/*.get.parameters[offset].schema: minimum added: 0
+openapi.paths./api/v1/*.get.parameters: sort removed
+openapi.paths./api/v1/*.get.parameters: order removed
+openapi.paths./api/v1/*.get.parameters[filter[*]].schema.nullable removed
+openapi.paths./api/v1/customers.get.parameters[filter[type]].schema: enum added: ["INDIVIDUAL","ORGANIZATION"]
+openapi.paths./api/v1/customers.get.parameters[filter[riskLevel]].schema: enum added: ["LOW","MEDIUM","HIGH","VERY_HIGH","PROHIBITED"]
+openapi.paths./api/v1/customers.get.parameters[filter[kycStatus]].schema: enum added: ["PENDING","VERIFIED","EXPIRED","REJECTED"]
+openapi.paths./api/v1/*/aggregate.get removed
+openapi.paths./api/v1/*/{id}.get.parameters[id].schema.format removed
+openapi.paths./api/v1/*/{id}/links/{linkType}.get.parameters[id].schema.format removed
+openapi.paths./api/v1/*/{id}/links/{linkType}.get.parameters[limit].schema.default: 25 is now 20
+openapi.paths./api/v1/*/{id}/links/{linkType}.get.parameters[limit].schema: maximum added: 100
+openapi.paths./api/v1/*/{id}/links/{linkType}.get.parameters[limit].schema: minimum added: 1
+openapi.paths./api/v1/*/{id}/links/{linkType}.get.parameters[offset].schema: minimum added: 0
+openapi.paths./api/v1/*/{id}/history.get.parameters[id].schema.format removed
+openapi.paths./api/v1/accounts.get.parameters[filter[type]].schema: enum added: ["CHECKING","SAVINGS","INVESTMENT","CORRESPONDENT"]
+openapi.paths./api/v1/accounts.get.parameters[filter[status]].schema: enum added: ["ACTIVE","FROZEN","CLOSED","DORMANT"]
+openapi.paths./api/v1/transactions.get.parameters[filter[type]].schema: enum added: ["WIRE","ACH","CASH_DEPOSIT","CASH_WITHDRAWAL","INTERNAL_TRANSFER","FOREIGN_EXCHANGE"]
+openapi.paths./api/v1/transactions.get.parameters[filter[status]].schema: enum added: ["PENDING","CLEARED","FLAGGED","BLOCKED","REVERSED"]
+openapi.paths./api/v1/alerts.get.parameters[filter[severity]].schema: enum added: ["LOW","MEDIUM","HIGH","CRITICAL"]
+openapi.paths./api/v1/alerts.get.parameters[filter[status]].schema: enum added: ["OPEN","INVESTIGATING","ESCALATED","DISMISSED","CONFIRMED"]
+openapi.paths./api/v1/cases.get.parameters[filter[status]].schema: enum added: ["OPEN","UNDER_REVIEW","ESCALATED","CLOSED_NO_ACTION","CLOSED_SAR_FILED"]
+openapi.paths./api/v1/cases.get.parameters[filter[priority]].schema: enum added: ["LOW","MEDIUM","HIGH","CRITICAL"]
+openapi.paths./api/v1/suspiciousActivityReports.get.parameters[filter[status]].schema: enum added: ["DRAFT","SUBMITTED","ACKNOWLEDGED","REJECTED"]
+openapi.paths./api/v1/patients.get.parameters[filter[status]].schema: enum added: ["ACTIVE","DISCHARGED","DECEASED","TRANSFERRED"]
+openapi.paths./api/v1/patients.get.parameters[filter[triageCategory]].schema: enum added: ["P1_IMMEDIATE","P2_URGENT","P3_DELAYED","P4_EXPECTANT"]
+openapi.paths./api/v1/beds.get.parameters[filter[type]].schema: enum added: ["STANDARD","ICU","HDU","ISOLATION","TROLLEY"]
+openapi.paths./api/v1/beds.get.parameters[filter[status]].schema: enum added: ["AVAILABLE","OCCUPIED","CLEANING","OUT_OF_SERVICE"]
+openapi.paths./api/v1/dischargeRecords.get.parameters[filter[destination]].schema: enum added: ["HOME","CARE_HOME","VIRTUAL_WARD","TRANSFER","DECEASED"]
+openapi.paths./api/v1/suppliers.get.parameters[filter[tier]].schema: enum added: ["STRATEGIC","PREFERRED","APPROVED","PROBATION"]
+openapi.paths./api/v1/purchaseOrders.get.parameters[filter[status]].schema: enum added: ["DRAFT","SUBMITTED","CONFIRMED","IN_PRODUCTION","SHIPPED","DELIVERED","CANCELLED"]
+openapi.paths./api/v1/shipments.get.parameters[filter[status]].schema: enum added: ["PENDING","IN_TRANSIT","DELAYED","CUSTOMS_HOLD","DELIVERED","LOST"]
+openapi.paths./api/v1/shipments.get.parameters[filter[transportMode]].schema: enum added: ["SEA","AIR","ROAD","RAIL","MULTIMODAL"]
+openapi.paths./api/v1/inventoryRecords.get.parameters[filter[stockLevel]].schema: enum added: ["OVERSTOCKED","ADEQUATE","LOW","CRITICAL","STOCKOUT"]
+openapi.paths./api/v1/actions/FlagTransaction.post.requestBody.content.application/json.schema.properties.severity: enum added: ["LOW","MEDIUM","HIGH","CRITICAL"]
+openapi.paths./api/v1/actions/OpenCase.post.requestBody.content.application/json.schema.properties.priority: enum added: ["LOW","MEDIUM","HIGH","CRITICAL"]
+openapi.paths./api/v1/actions/DischargePatient.post.requestBody.content.application/json.schema.properties.destination: enum added: ["HOME","CARE_HOME","VIRTUAL_WARD","TRANSFER","DECEASED"]
+openapi.paths./api/v1/actions/RegisterPatient.post.requestBody.content.application/json.schema.properties.triageCategory: enum added: ["P1_IMMEDIATE","P2_URGENT","P3_DELAYED","P4_EXPECTANT",null]
+openapi.paths./api/v1/actions/ShipOrder.post.requestBody.content.application/json.schema.properties.transportMode: enum added: ["SEA","AIR","ROAD","RAIL","MULTIMODAL"]
+openapi.paths./api/v1/actions/ReceiveShipment.post.requestBody.content.application/json.schema.properties.stockLevel: enum added: ["OVERSTOCKED","ADEQUATE","LOW","CRITICAL","STOCKOUT"]
+openapi.components.schemas.*.properties.*.format removed
+openapi.components.schemas.*.properties.*: enum added: **
+openapi.components.schemas.*.required: ** is now required
+openapi.components.schemas.ErrorResponse.properties.error: required added: ["code","category","message","retryable","details","traceId","timestamp"]
+asyncapi.channels.*.subscribe.message.payload.properties.object.properties.id.format removed
+asyncapi.channels.*.parameters.id.schema.format removed
 openapi.paths./api/v1/actions/*.post.responses.200.content.application/json.schema.properties removed
 openapi.paths./api/v1/actions/*.post.responses.200.content.application/json.schema.type removed
 graphql: Field ConsentInput.decision changed type from String to ConsentDecision!.

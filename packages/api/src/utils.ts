@@ -167,3 +167,12 @@ export function restrictedSearchFieldNames(
   }
   return [...out];
 }
+
+export function isPrimaryField(field: FieldDefinition): boolean {
+  return field.directives.some(d => d.kind === 'primary');
+}
+
+/** Follows links or counts them. No part of the object: what it leads to is checked by itself. */
+export function isVirtualField(field: FieldDefinition): boolean {
+  return field.directives.some(d => d.kind === 'link' || d.kind === 'computed');
+}

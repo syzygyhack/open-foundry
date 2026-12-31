@@ -1,291 +1,141 @@
 /**
- * OpenAPI 3.0 specification generator.
- *
- * Produces a JSON-serializable OpenAPI 3.0.3 document from the ParsedSchema.
- * Routes mirror the auto-generated REST layer (Section 8.2):
- *
- *   GET  /api/v1/{plural}               — list with filter + pagination
- *   GET  /api/v1/{plural}/aggregate     — field aggregations
- *   GET  /api/v1/{plural}/search        — full-text search
- *   GET  /api/v1/{plural}/:id           — get by ID
- *   GET  /api/v1/{plural}/:id/links/:linkType — linked objects
- *   GET  /api/v1/{plural}/:id/history   — version history
- *   POST /api/v1/actions/{ActionName}   — execute action
+ * The OpenAPI 3.0 document of the REST API. documents.test.ts asks every route and holds
+ * its answer to what is said here.
  */
 
-import { ERROR_CATEGORIES, ERROR_CODES } from '@openfoundry/spi';
 import { pluralNames } from '@openfoundry/odl';
 import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
+import { ERROR_CATEGORIES, ERROR_CODES } from '@openfoundry/spi';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../graphql/types.js';
+import { ACTION_RESULT, jsonSchemaOf, parametersOf } from '../json-schema.js';
+import { isPrimaryField, isVirtualField } from '../utils.js';
 
-// ─── Helpers ───
+// ─── Parts ───
 
-function odlTypeToJsonSchema(typeName: string, nonNull: boolean): Record<string, unknown> {
-  const base: Record<string, unknown> = (() => {
-    switch (typeName) {
-      case 'ID': return { type: 'string', format: 'uuid' };
-      case 'String': return { type: 'string' };
-      case 'Int': return { type: 'integer' };
-      case 'Float': return { type: 'number' };
-      case 'Boolean': return { type: 'boolean' };
-      case 'DateTime': return { type: 'string', format: 'date-time' };
-      case 'Date': return { type: 'string', format: 'date' };
-      case 'JSON': return { type: 'object' };
-      default: return { type: 'string' }; // enum values, custom scalars
-    }
-  })();
-  if (!nonNull) {
-    return { ...base, nullable: true };
-  }
-  return base;
+type Json = Record<string, unknown>;
+
+const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` });
+const json = (schema: Json): Json => ({ 'application/json': { schema } });
+const answer = (description: string, schema: Json): Json => ({ description, content: json(schema) });
+const object = (properties: Json, required = Object.keys(properties)): Json => ({ type: 'object', properties, ...(required.length > 0 ? { required } : {}) });
+const list = (items: Json): Json => ({ type: 'array', items });
+const nullable = (schema: Json): Json => ({ ...schema, nullable: true });
+
+/** What every route can answer besides what it is for. */
+const ALWAYS = {
+  '401': { $ref: '#/components/responses/Unauthorized' },
+  '429': { $ref: '#/components/responses/RateLimited' },
+  '500': { $ref: '#/components/responses/Failed' },
+};
+const refusals = (reasons: Record<string, string>): Json =>
+  Object.fromEntries(Object.entries(reasons).map(([status, description]) => [status, answer(description, ref('ErrorResponse'))]));
+
+const PAGE = [
+  {
+    name: 'limit', in: 'query', schema: { type: 'integer', default: DEFAULT_PAGE_SIZE, minimum: 1, maximum: MAX_PAGE_SIZE },
+    description: 'Page size; 0 or a value that is not a number means the default, a larger value the maximum.',
+  },
+  { name: 'offset', in: 'query', schema: { type: 'integer', default: 0, minimum: 0 } },
+];
+const ID = { name: 'id', in: 'path', required: true, schema: { type: 'string' } };
+const page = (items: Json): Json => object({ data: list(items), pagination: ref('Pagination') });
+
+/** The form of a field, which in 3.0 can only be null if its type stands beside, and an enum only if it has null itself. */
+function component(field: FieldDefinition, schema: ParsedSchema, mayBeNull: boolean): Json {
+  const orNull = mayBeNull && !field.type.isList ? [null] : [];
+  const form = jsonSchemaOf(field, schema, (_name, values) => ({ type: 'string', enum: [...values, ...orNull] }));
+  // JSON has no type here, so that null is a value of it.
+  return mayBeNull && (field.type.name !== 'JSON' || field.type.isList) ? nullable(form) : form;
 }
 
-function isPrimary(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'primary');
-}
-function isComputed(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'computed');
-}
-function isLink(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'link');
-}
-function isParam(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'param');
+function objectSchema(obj: ObjectType, schema: ParsedSchema, more: Json = {}): Json {
+  return object({
+    // Every field is there. Any but the ID is null for who may not see it.
+    ...Object.fromEntries(obj.fields.filter((f) => !isVirtualField(f)).map((f) => [f.name, component(f, schema, !isPrimaryField(f))])),
+    _redactedFields: { ...nullable(list({ type: 'string' })), description: 'Fields that are null because the caller may not see them' },
+    _consentRestricted: { type: 'boolean', description: 'Everything but the ID is null, as somebody has not consented' },
+    ...more,
+  });
 }
 
-// ─── Schema helpers ───
+// ─── Objects ───
 
-function objectSchema(obj: ObjectType): Record<string, unknown> {
-  const props: Record<string, unknown> = {};
-  const required: string[] = [];
+function objectPaths(obj: ObjectType, schema: ParsedSchema): Json {
+  const { Many, many } = pluralNames(obj);
+  const base = `/api/v1/${many}`;
+  const get = (operationId: string, summary: string, parameters: Json[], ok: Json, reasons: Record<string, string>): Json => ({
+    get: { tags: [obj.name], summary, operationId, parameters, responses: { '200': ok, ...refusals(reasons), ...ALWAYS } },
+  });
+  const links = schema.linkTypes.filter((l) => l.from === obj.name || l.to === obj.name).map((l) => l.name);
+  const ofOne = { '403': 'No permission for this object', '404': 'Not found' };
 
-  for (const field of obj.fields) {
-    if (isComputed(field) || isLink(field)) continue;
-    const key = isPrimary(field) ? field.name : field.name;
-    props[key] = odlTypeToJsonSchema(field.type.name, field.type.nonNull);
-    if (field.type.nonNull) required.push(key);
-  }
-  // System fields
-  props['_redactedFields'] = { type: 'array', items: { type: 'string' }, nullable: true };
-  props['_consentRestricted'] = { type: 'boolean' };
+  return {
+    [base]: get(`list${Many}`, `List ${obj.name} objects`, [
+      ...PAGE,
+      // A list and JSON have no plain value that could stand in an address.
+      ...obj.fields.filter((f) => !isVirtualField(f) && !f.type.isList && f.type.name !== 'JSON' && f.type.name !== 'GeoPoint').map((f) => ({
+        name: `filter[${f.name}]`, in: 'query', schema: jsonSchemaOf({ ...f, description: undefined }, schema), description: `Only those whose ${f.name} is this`,
+      })),
+    ], answer('Objects that the caller may see', page(ref(obj.name))), { '400': 'A filter that cannot be understood', '403': 'A filter on a field that is hidden from the caller' }),
 
-  const schema: Record<string, unknown> = { type: 'object', properties: props };
-  if (required.length > 0) schema['required'] = required;
-  return schema;
-}
-
-function actionInputSchema(action: ActionType): Record<string, unknown> {
-  const props: Record<string, unknown> = {};
-  const required: string[] = [];
-  for (const field of action.fields) {
-    if (!isParam(field)) continue;
-    props[field.name] = odlTypeToJsonSchema(field.type.name, field.type.nonNull);
-    if (field.type.nonNull) required.push(field.name);
-  }
-  const schema: Record<string, unknown> = { type: 'object', properties: props };
-  if (required.length > 0) schema['required'] = required;
-  return schema;
-}
-
-// ─── Path generators ───
-
-function objectPaths(obj: ObjectType): Record<string, unknown> {
-  const { Many, many: plural } = pluralNames(obj);
-  const tag = obj.name;
-  const ref = `#/components/schemas/${obj.name}`;
-  const paths: Record<string, unknown> = {};
-
-  // GET /api/v1/{plural}
-  paths[`/api/v1/${plural}`] = {
-    get: {
-      tags: [tag],
-      summary: `List ${obj.name} objects`,
-      operationId: `list${Many}`,
-      parameters: [
-        { name: 'limit', in: 'query', schema: { type: 'integer', default: 25, maximum: 100 } },
-        { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 } },
-        { name: 'sort', in: 'query', schema: { type: 'string' }, description: 'Sort field' },
-        { name: 'order', in: 'query', schema: { type: 'string', enum: ['asc', 'desc'] } },
-        ...obj.fields
-          .filter(f => !isPrimary(f) && !isComputed(f) && !isLink(f))
-          .map(f => ({
-            name: `filter[${f.name}]`,
-            in: 'query' as const,
-            schema: odlTypeToJsonSchema(f.type.name, false),
-            description: `Filter by ${f.name}`,
-          })),
-      ],
-      responses: {
-        '200': {
-          description: `List of ${obj.name} objects`,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: {
-                  data: { type: 'array', items: { $ref: ref } },
-                  pagination: { $ref: '#/components/schemas/Pagination' },
-                },
-              },
-            },
-          },
+    [`${base}/aggregate`]: {
+      post: {
+        tags: [obj.name], summary: `Count and sum ${obj.name} objects`, operationId: `aggregate${Many}`,
+        requestBody: { required: true, content: json(ref('Aggregation')) },
+        responses: {
+          '200': answer('One group for each combination of the values of `groupBy`', object({ data: ref('AggregateResult') })),
+          ...refusals({ '400': 'Something in it does not exist, or cannot be understood', '403': 'It names a field that is hidden from the caller' }), ...ALWAYS,
         },
-        '401': { $ref: '#/components/responses/Unauthorized' },
-        '429': { $ref: '#/components/responses/RateLimited' },
       },
     },
-  };
 
-  // GET /api/v1/{plural}/aggregate
-  paths[`/api/v1/${plural}/aggregate`] = {
-    get: {
-      tags: [tag],
-      summary: `Aggregate ${obj.name} objects`,
-      operationId: `aggregate${Many}`,
-      parameters: [
-        { name: 'fields', in: 'query', required: true, schema: { type: 'string' }, description: 'Comma-separated field:function pairs (e.g. age:avg,salary:sum)' },
-        { name: 'groupBy', in: 'query', schema: { type: 'string' }, description: 'Field to group by' },
-      ],
-      responses: {
-        '200': { description: 'Aggregation result', content: { 'application/json': { schema: { type: 'object' } } } },
-        '401': { $ref: '#/components/responses/Unauthorized' },
+    [`${base}/search`]: get(`search${Many}`, `Full-text search ${obj.name} objects`, [
+      { name: 'q', in: 'query', required: true, schema: { type: 'string' }, description: 'Search query' },
+      {
+        name: 'fields', in: 'query', schema: { type: 'string' },
+        description: 'Fields to search, comma-separated; the parameter may be repeated. '
+          + 'Omitted or empty: the provider\'s default text fields, or, for a caller with field '
+          + 'restrictions, that caller\'s visible String properties. Only separators (`,`) searches nothing. '
+          + 'On PostgreSQL, a name that is not a text column of the type is a 400 VALIDATION_ERROR.',
       },
-    },
-  };
+      ...PAGE,
+    ], answer('Search results, best match first', page(object({ node: ref(obj.name), score: { type: 'number' } }))), { '400': 'Missing q, or a field that cannot be searched', '403': 'A named field is redacted for the caller' }),
 
-  // GET /api/v1/{plural}/search
-  paths[`/api/v1/${plural}/search`] = {
-    get: {
-      tags: [tag],
-      summary: `Full-text search ${obj.name} objects`,
-      operationId: `search${Many}`,
-      parameters: [
-        { name: 'q', in: 'query', required: true, schema: { type: 'string' }, description: 'Search query' },
-        {
-          name: 'fields', in: 'query', schema: { type: 'string' },
-          description: 'Fields to search, comma-separated; the parameter may be repeated. '
-            + 'Omitted or empty: the provider\'s default text fields, or, for a caller with field '
-            + 'restrictions, that caller\'s visible String properties. Only separators (`,`) searches nothing. '
-            + 'On PostgreSQL, a name that is not a text column of the type is a 400 VALIDATION_ERROR.',
-        },
-        {
-          name: 'limit', in: 'query', schema: { type: 'integer', default: 20, minimum: 1, maximum: 100 },
-          description: 'Page size; 0 or a value that is not a number means the default, a larger value the maximum.',
-        },
-        { name: 'offset', in: 'query', schema: { type: 'integer', default: 0, minimum: 0 } },
-      ],
-      responses: {
-        '200': {
-          description: 'Search results, best match first',
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: {
-                  data: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: { node: { $ref: ref }, score: { type: 'number' } },
-                    },
-                  },
-                  pagination: { $ref: '#/components/schemas/Pagination' },
-                },
-              },
-            },
-          },
-        },
-        '400': { description: 'Missing q, or a field that cannot be searched' },
-        '401': { $ref: '#/components/responses/Unauthorized' },
-        '403': { description: 'A named field is redacted for the caller' },
-      },
-    },
-  };
+    [`${base}/{id}`]: get(`get${obj.name}`, `Get ${obj.name} by ID`, [ID], answer(`${obj.name} object`, object({ data: ref(obj.name) })), ofOne),
 
-  // GET /api/v1/{plural}/{id}
-  paths[`/api/v1/${plural}/{id}`] = {
-    get: {
-      tags: [tag],
-      summary: `Get ${obj.name} by ID`,
-      operationId: `get${obj.name}`,
-      parameters: [
-        { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
-      ],
-      responses: {
-        '200': {
-          description: `${obj.name} object`,
-          content: { 'application/json': { schema: { type: 'object', properties: { data: { $ref: ref } } } } },
-        },
-        '401': { $ref: '#/components/responses/Unauthorized' },
-        '404': { description: 'Not found' },
-      },
-    },
-  };
+    [`${base}/{id}/links/{linkType}`]: get(`get${obj.name}Links`, `Get the links of a ${obj.name}`, [
+      ID,
+      { name: 'linkType', in: 'path', required: true, schema: { type: 'string' }, description: links.length > 0 ? `One of ${links.join(', ')}` : `No link type has a ${obj.name} at an end` },
+      { name: 'direction', in: 'query', schema: { type: 'string', enum: ['outbound', 'inbound'], default: 'outbound' }, description: `Outbound if the link type leads from ${obj.name}, inbound if it leads to it` },
+      ...PAGE,
+    ], answer('Links, not the objects that they lead to', page(ref('Link'))), { '400': 'No such direction', '403': 'No permission for this object', '404': 'No such link type' }),
 
-  // GET /api/v1/{plural}/{id}/links/{linkType}
-  paths[`/api/v1/${plural}/{id}/links/{linkType}`] = {
-    get: {
-      tags: [tag],
-      summary: `Get linked objects from ${obj.name}`,
-      operationId: `get${obj.name}Links`,
-      parameters: [
-        { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
-        { name: 'linkType', in: 'path', required: true, schema: { type: 'string' } },
-        { name: 'limit', in: 'query', schema: { type: 'integer', default: 25 } },
-        { name: 'offset', in: 'query', schema: { type: 'integer', default: 0 } },
-      ],
-      responses: {
-        '200': { description: 'Linked objects', content: { 'application/json': { schema: { type: 'object' } } } },
-        '401': { $ref: '#/components/responses/Unauthorized' },
-        '404': { description: 'Not found' },
-      },
-    },
+    [`${base}/{id}/history`]: get(`get${obj.name}History`, `Get all versions of a ${obj.name}`, [ID], answer('Versions, oldest first', object({
+      data: list(objectSchema(obj, schema, { _version: { type: 'integer' }, _updatedAt: { type: 'string', format: 'date-time' } })),
+    })), ofOne),
   };
-
-  // GET /api/v1/{plural}/{id}/history
-  paths[`/api/v1/${plural}/{id}/history`] = {
-    get: {
-      tags: [tag],
-      summary: `Get version history of ${obj.name}`,
-      operationId: `get${obj.name}History`,
-      parameters: [
-        { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
-      ],
-      responses: {
-        '200': { description: 'Version history', content: { 'application/json': { schema: { type: 'object' } } } },
-        '401': { $ref: '#/components/responses/Unauthorized' },
-        '404': { description: 'Not found' },
-      },
-    },
-  };
-
-  return paths;
 }
 
-const actionResult = (description: string) => ({
-  description,
-  content: { 'application/json': { schema: { $ref: '#/components/schemas/ActionResult' } } },
-});
+// ─── Actions ───
 
+const actionResult = (description: string): Json => answer(description, ref('ActionResult'));
 /** The action itself can say so, or what is around it. */
-const failed = (description: string) => ({
-  description,
-  content: { 'application/json': { schema: { oneOf: [{ $ref: '#/components/schemas/ActionResult' }, { $ref: '#/components/schemas/ErrorResponse' }] } } },
-});
+const failed = (description: string): Json => answer(description, { oneOf: [ref('ActionResult'), ref('ErrorResponse')] });
 
-function actionPath(action: ActionType): Record<string, unknown> {
+function actionPath(action: ActionType, schema: ParsedSchema): Json {
+  const parameters = parametersOf(action);
   return {
     [`/api/v1/actions/${action.name}`]: {
       post: {
         tags: ['Actions'],
-        summary: `Execute ${action.name}`,
+        summary: action.description ?? `Execute ${action.name}`,
         operationId: `execute${action.name}`,
         requestBody: {
           required: true,
-          content: {
-            'application/json': {
-              schema: actionInputSchema(action),
-            },
-          },
+          content: json(object(
+            Object.fromEntries(parameters.map((f) => [f.name, component(f, schema, !f.type.nonNull)])),
+            parameters.filter((f) => f.type.nonNull).map((f) => f.name),
+          )),
         },
         responses: {
           '200': actionResult('Done'),
@@ -293,71 +143,68 @@ function actionPath(action: ActionType): Record<string, unknown> {
           '409': actionResult('Refused: the state of the data does not allow it'),
           '422': actionResult('Refused: a parameter or a value is wrong'),
           '400': failed('The body cannot be read'),
+          ...ALWAYS,
           '500': failed('Not done, through a fault of the platform. Nothing was written'),
           '504': failed('Not done, as it took too long. Nothing was written'),
-          '401': { $ref: '#/components/responses/Unauthorized' },
-          '429': { $ref: '#/components/responses/RateLimited' },
         },
       },
     },
   };
 }
 
-/**
- * Governance paths that are not derived from the ODL schema — the care-team
- * relationship grant/revoke API (v0.2.0 A1) and the consent-record API (A2).
- * Mounted unconditionally in server.ts; documented here so client generation and
- * contract checks see the full REST surface.
- */
-function governancePaths(): Record<string, unknown> {
-  const errorContent = { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } };
-  const relationshipBody = {
-    required: true,
-    content: {
-      'application/json': {
-        schema: {
-          type: 'object',
-          required: ['user', 'relation', 'objectType', 'objectId'],
-          properties: {
-            user: { type: 'string', description: 'Subject user id (bare or `user:<id>`).' },
-            relation: { type: 'string', description: 'A directly-grantable `[user]` relation from the merged FGA model.' },
-            objectType: { type: 'string', description: 'Object type (e.g. Patient, Ward).' },
-            objectId: { type: 'string' },
-          },
-        },
-      },
+// ─── Saved sets, relationships and consent ───
+
+function savedSetPaths(): Json {
+  const body = (required: boolean): Json => ({ required: true, content: json(required ? { allOf: [ref('SavedSetInput')], required: ['name', 'objectType'] } : ref('SavedSetInput')) });
+  const one = answer('The saved set', object({ data: ref('SavedSet') }));
+  const missing = { '403': 'It belongs to somebody else', '404': 'Not found' };
+  const op = (operationId: string, summary: string, responses: Json, more: Json = {}): Json => ({ tags: ['Saved sets'], summary, operationId, ...more, responses: { ...responses, ...ALWAYS } });
+  const byId = { parameters: [ID] };
+  return {
+    '/api/v1/object-sets': {
+      get: op('listObjectSets', 'List saved sets: those of the caller and those that are public', { '200': answer('Saved sets', object({ data: list(ref('SavedSet')) })) },
+        { parameters: [{ name: 'objectType', in: 'query', schema: { type: 'string' }, description: 'Only those of this type' }] }),
+      post: op('createObjectSet', 'Save a set', { '201': one, ...refusals({ '400': 'It could not be run' }) }, { requestBody: body(true) }),
+    },
+    '/api/v1/object-sets/{id}': {
+      get: op('getObjectSet', 'Get a saved set', { '200': one, ...refusals(missing) }, byId),
+      put: op('updateObjectSet', 'Change a saved set. What is left out stays; `objectType` cannot change', { '200': one, ...refusals({ '400': 'It could not be run', ...missing }) }, { ...byId, requestBody: body(false) }),
+      delete: op('deleteObjectSet', 'Delete a saved set', { '204': { description: 'Deleted' }, ...refusals(missing) }, byId),
+    },
+    '/api/v1/object-sets/{id}/execute': {
+      get: op('executeObjectSet', 'The objects of a saved set that the caller may see', {
+        '200': answer('Objects of the type of the set', page({ type: 'object', additionalProperties: true })), ...refusals({ '400': 'It cannot be run', ...missing, '403': 'It is somebody else\'s, or names a field that is hidden from the caller' }),
+      }, { parameters: [ID, ...PAGE] }),
+    },
+    '/api/v1/object-sets/{id}/aggregate': {
+      get: op('aggregateObjectSet', 'The aggregation of a saved set, over all objects that match', {
+        '200': answer('Groups', object({ data: ref('AggregateResult') })), ...refusals({ '400': 'It has no aggregation, or one that cannot be run', ...missing, '403': 'It is somebody else\'s, or names a field that is hidden from the caller' }),
+      }, byId),
     },
   };
+}
+
+function governancePaths(): Json {
+  const relationship = (operationId: string, summary: string, done: 'granted' | 'revoked'): Json => ({
+    tags: ['Governance'], summary, operationId,
+    requestBody: {
+      required: true,
+      content: json(object({
+        user: { type: 'string', description: 'Subject user id (bare or `user:<id>`).' },
+        relation: { type: 'string', description: 'A relation that can be given to a user, by the permission rules of the packs.' },
+        objectType: { type: 'string', description: 'Object type (e.g. Patient, Ward).' },
+        objectId: { type: 'string' },
+      })),
+    },
+    responses: {
+      '200': answer(`Relationship ${done}`, object({ data: object({ subject: { type: 'string' }, relation: { type: 'string' }, object: { type: 'string' }, [done]: { type: 'boolean' } }) })),
+      ...refusals({ '400': 'Invalid/non-grantable relation or missing field', '403': 'Caller lacks a granter role', '404': 'No such object in the caller\'s tenant' }), ...ALWAYS,
+    },
+  });
   return {
     '/api/v1/relationships': {
-      post: {
-        tags: ['Governance'],
-        summary: 'Grant a directly-assignable ReBAC relationship (care-team)',
-        operationId: 'grantRelationship',
-        requestBody: relationshipBody,
-        responses: {
-          '200': { description: 'Relationship granted' },
-          '400': { description: 'Invalid/non-grantable relation or missing field', content: errorContent },
-          '403': { description: 'Caller lacks a granter role', content: errorContent },
-          '404': { description: 'No such object in the caller\'s tenant', content: errorContent },
-          '401': { $ref: '#/components/responses/Unauthorized' },
-          '429': { $ref: '#/components/responses/RateLimited' },
-        },
-      },
-      delete: {
-        tags: ['Governance'],
-        summary: 'Revoke a directly-assignable ReBAC relationship',
-        operationId: 'revokeRelationship',
-        requestBody: relationshipBody,
-        responses: {
-          '200': { description: 'Relationship revoked' },
-          '400': { description: 'Invalid/non-grantable relation or missing field', content: errorContent },
-          '403': { description: 'Caller lacks a granter role', content: errorContent },
-          '404': { description: 'No such object in the caller\'s tenant', content: errorContent },
-          '401': { $ref: '#/components/responses/Unauthorized' },
-          '429': { $ref: '#/components/responses/RateLimited' },
-        },
-      },
+      post: relationship('grantRelationship', 'Give a user a relation to an object', 'granted'),
+      delete: relationship('revokeRelationship', 'Take a relation away', 'revoked'),
     },
     '/api/v1/consent': {
       post: {
@@ -366,122 +213,75 @@ function governancePaths(): Record<string, unknown> {
         operationId: 'recordConsent',
         requestBody: {
           required: true,
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                required: ['subject', 'decision'],
-                properties: {
-                  subject: { type: 'string', description: 'Consent subject id.' },
-                  subjectType: { type: 'string', description: 'The object type of the subject. Required if the packs name more than one under "dataSubjects".' },
-                  purpose: { type: 'string', description: 'One that the packs name; default is that of the type of the subject.' },
-                  decision: { type: 'string', enum: ['GRANT', 'DENY'] },
-                  evidence: { type: 'string' },
-                },
-              },
-            },
-          },
+          content: json(object({
+            subject: { type: 'string', description: 'Consent subject id.' },
+            subjectType: { type: 'string', description: 'The object type of the subject. Required if the packs name more than one under "dataSubjects".' },
+            purpose: { type: 'string', description: 'One that the packs name; default is that of the type of the subject.' },
+            decision: { type: 'string', enum: ['GRANT', 'DENY'] },
+            evidence: { type: 'string' },
+          }, ['subject', 'decision'])),
         },
         responses: {
-          '200': { description: 'Consent recorded' },
-          '400': { description: 'Validation error (unknown purpose / missing or invalid decision / missing subject)', content: errorContent },
-          '403': { description: 'Caller lacks a consent-recorder role', content: errorContent },
-          '401': { $ref: '#/components/responses/Unauthorized' },
-          '429': { $ref: '#/components/responses/RateLimited' },
+          '200': answer('Consent recorded', object({ data: object({ subject: { type: 'string' }, purpose: { type: 'string' }, decision: { type: 'string', enum: ['GRANT', 'DENY'] }, recorded: { type: 'boolean' } }) })),
+          ...refusals({ '400': 'Validation error (unknown purpose / missing or invalid decision / missing subject)', '403': 'Caller lacks a consent-recorder role' }), ...ALWAYS,
         },
       },
     },
   };
 }
 
+// ─── Shared components ───
+
+function sharedSchemas(): Json {
+  const text = { type: 'string' };
+  const time = { type: 'string', format: 'date-time' };
+  const order = list(object({ field: text, direction: { type: 'string', enum: ['asc', 'desc'] } }));
+  const filter = {
+    type: 'object', additionalProperties: true,
+    description: 'One of { field, operator, value }, { and: [...] }, { or: [...] } and { not: ... }. Operators: eq, neq, gt, gte, lt, lte, in, contains, startsWith, exists.',
+  };
+  const aggregation = object({
+    fields: list(object({ field: { ...text, description: 'A field, or `*` to count objects' }, fn: { ...text, description: 'COUNT, SUM, AVG, MIN or MAX' }, alias: text }, ['field', 'fn'])),
+    groupBy: list(text), filter, orderBy: { ...order, description: 'By a field of `groupBy`, or an alias' }, limit: { type: 'integer' }, offset: { type: 'integer' },
+  }, ['fields']);
+  const set = {
+    name: text, description: nullable(text), objectType: text, filter: nullable(filter), orderBy: nullable(order),
+    limit: nullable({ type: 'integer', minimum: 1 }), aggregation: nullable(aggregation), isPublic: { type: 'boolean' },
+  };
+  return {
+    Pagination: object({
+      totalCount: { type: 'integer', description: 'Matching objects across all pages' },
+      limit: { type: 'integer' }, offset: { type: 'integer' }, hasNextPage: { type: 'boolean' }, hasPreviousPage: { type: 'boolean' },
+    }),
+    Link: {
+      ...object({ _id: text, _type: text, _fromType: text, _fromId: text, _toType: text, _toId: text, _version: { type: 'integer' }, _createdAt: time }),
+      additionalProperties: true, description: 'With the fields of its type',
+    },
+    Aggregation: aggregation,
+    AggregateResult: object({
+      groups: list(object({ keys: { type: 'object', additionalProperties: true }, values: { type: 'object', additionalProperties: { type: 'number', nullable: true } } })),
+      totalGroups: { type: 'integer' },
+    }),
+    SavedSetInput: object(set, []),
+    SavedSet: object({ id: text, ...set, createdBy: text, createdAt: time, updatedAt: time }),
+    ActionResult: object({ data: ACTION_RESULT }),
+    ErrorResponse: object({
+      error: object({
+        code: { ...text, description: `One of ${Object.keys(ERROR_CODES).join(', ')}, or one that a storage provider adds` },
+        category: { ...text, description: `One of ${ERROR_CATEGORIES.join(', ')}` },
+        message: text, retryable: { type: 'boolean' }, details: { type: 'object', additionalProperties: true }, traceId: text, timestamp: time,
+      }),
+    }),
+  };
+}
+
 // ─── Public API ───
 
 /**
- * Generate an OpenAPI 3.0.3 specification from a ParsedSchema.
- *
- * @param version - Spec version string (defaults to '1.0.0').
+ * @param version - Version of the document (defaults to '1.0.0').
  *                  Dump CLIs pass the platform version from package.json.
  */
 export function generateOpenApiSpec(schema: ParsedSchema, version = '1.0.0'): Record<string, unknown> {
-  // Merge all paths
-  let paths: Record<string, unknown> = {};
-  for (const obj of schema.objectTypes) {
-    paths = { ...paths, ...objectPaths(obj) };
-  }
-  for (const action of schema.actionTypes) {
-    paths = { ...paths, ...actionPath(action) };
-  }
-  // Governance APIs (A1 relationships, A2 consent) — not ODL-derived.
-  paths = { ...paths, ...governancePaths() };
-
-  // Component schemas
-  const schemas: Record<string, unknown> = {};
-  for (const obj of schema.objectTypes) {
-    schemas[obj.name] = objectSchema(obj);
-  }
-
-  // Enum schemas
-  for (const e of schema.enums) {
-    schemas[e.name] = {
-      type: 'string',
-      enum: e.values.map(v => v.name),
-    };
-  }
-
-  // Shared schemas
-  schemas['Pagination'] = {
-    type: 'object',
-    // As the list, search and link routes return it.
-    properties: {
-      totalCount: { type: 'integer', description: 'Matching objects across all pages' },
-      limit: { type: 'integer' },
-      offset: { type: 'integer' },
-      hasNextPage: { type: 'boolean' },
-      hasPreviousPage: { type: 'boolean' },
-    },
-    required: ['totalCount', 'limit', 'offset', 'hasNextPage', 'hasPreviousPage'],
-  };
-  schemas['ActionResult'] = {
-    type: 'object',
-    properties: {
-      data: {
-        type: 'object',
-        properties: {
-          success: { type: 'boolean' },
-          actionId: { type: 'string' },
-          errors: {
-            type: 'array', nullable: true,
-            items: { type: 'object', properties: { code: { type: 'string' }, message: { type: 'string' }, path: { type: 'string' } }, required: ['code', 'message'] },
-          },
-          affectedObjects: {
-            type: 'array',
-            items: { type: 'object', properties: { typeName: { type: 'string' }, id: { type: 'string' }, changeType: { type: 'string', enum: ['CREATED', 'UPDATED', 'DELETED'] } } },
-          },
-        },
-        required: ['success', 'actionId', 'errors', 'affectedObjects'],
-      },
-    },
-    required: ['data'],
-  };
-  schemas['ErrorResponse'] = {
-    type: 'object',
-    required: ['error'],
-    properties: {
-      error: {
-        type: 'object',
-        properties: {
-          code: { type: 'string', description: `One of ${Object.keys(ERROR_CODES).join(', ')}, or one that a storage provider adds` },
-          category: { type: 'string', description: `One of ${ERROR_CATEGORIES.join(', ')}` },
-          message: { type: 'string' },
-          retryable: { type: 'boolean' },
-          details: { type: 'object' },
-          traceId: { type: 'string' },
-          timestamp: { type: 'string', format: 'date-time' },
-        },
-      },
-    },
-  };
-
   return {
     openapi: '3.0.3',
     info: {
@@ -493,35 +293,21 @@ export function generateOpenApiSpec(schema: ParsedSchema, version = '1.0.0'): Re
     servers: [
       { url: '/', description: 'Current server' },
     ],
-    paths,
+    paths: Object.assign({}, ...schema.objectTypes.map((obj) => objectPaths(obj, schema)), ...schema.actionTypes.map((action) => actionPath(action, schema)), savedSetPaths(), governancePaths()) as Json,
     components: {
-      schemas,
-      securitySchemes: {
-        bearerAuth: {
-          type: 'http',
-          scheme: 'bearer',
-          bearerFormat: 'JWT',
-        },
+      schemas: {
+        ...Object.fromEntries(schema.objectTypes.map((obj) => [obj.name, objectSchema(obj, schema)])),
+        ...Object.fromEntries(schema.enums.map((e) => [e.name, { type: 'string', enum: e.values.map((v) => v.name) }])),
+        ...sharedSchemas(),
       },
+      securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
       responses: {
-        Unauthorized: {
-          description: 'Authentication required',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' },
-            },
-          },
-        },
+        Unauthorized: answer('Authentication required', ref('ErrorResponse')),
+        Failed: answer('A fault of the platform', ref('ErrorResponse')),
         RateLimited: {
           description: 'Rate limit exceeded',
-          headers: {
-            'Retry-After': { schema: { type: 'integer' }, description: 'Seconds until the rate limit resets' },
-          },
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ErrorResponse' },
-            },
-          },
+          headers: { 'Retry-After': { schema: { type: 'integer' }, description: 'Seconds until the rate limit resets' } },
+          content: json(ref('ErrorResponse')),
         },
       },
     },

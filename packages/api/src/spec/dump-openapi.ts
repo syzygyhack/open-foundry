@@ -32,7 +32,7 @@ async function main(): Promise<void> {
   const spec = generateOpenApiSpec(parsed, readPlatformVersion());
 
   const content = output.endsWith('.yaml') || output.endsWith('.yml')
-    ? yamlStringify(spec, { lineWidth: 120 })
+    ? yamlStringify(spec, { lineWidth: 120, aliasDuplicateObjects: false })
     : JSON.stringify(spec, null, 2);
 
   mkdirSync(dirname(resolve(output)), { recursive: true });

@@ -58,6 +58,8 @@ function narrowed(before, after, path, found = []) {
       } else if (!(key in after)) found.push(`${path}.${key} removed`);
       else narrowed(value, after[key], `${path}.${key}`, found);
     }
+    // An answer that promises more takes nothing away. A request that asks for more does.
+    if (/\.responses\.\w+\.content\b/.test(path)) return found;
     for (const key of ['required', 'enum', 'pattern', ...Object.keys(LIMITS)]) {
       if (key in after && !(key in before) && after[key] !== false) found.push(`${path}: ${key} added: ${JSON.stringify(after[key])}`);
     }
@@ -199,8 +201,8 @@ try {
 
 const found = new Set(breaks);
 const accepted = new Set(now('tests/contract/accepted.txt').split('\n').filter((line) => line && !line.startsWith('#')));
-// `*` stands for one name, for what changed in the same way for every action or type.
-const matches = (entry, line) => entry === line || (entry.includes('*') && new RegExp(`^${entry.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('\\w+')}$`).test(line));
+// `*` stands for one name, and `**` for anything, for what changed in the same way for every action or type.
+const matches = (entry, line) => entry === line || (entry.includes('*') && new RegExp(`^${entry.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('\\w+').replaceAll('\\w+\\w+', '.*')}$`).test(line));
 const unexpected = [...found].filter((line) => !accepted.has(line) && ![...accepted].some((entry) => matches(entry, line)));
 const stale = [...accepted].filter((entry) => ![...found].some((line) => matches(entry, line)));
 for (const line of unexpected) console.error(`BREAKING  ${line}`);

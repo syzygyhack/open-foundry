@@ -37,6 +37,12 @@ describe('the packs of the gateway', () => {
     expect(loadPacks().packs.map((p) => p.name)).toEqual(['core', 'nhs-acute']);
   });
 
+  it('are written into YAML without aliases, of which a reader may take many for an attack', { timeout: 60_000 }, () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'spec-')), 'openapi.yaml');
+    execFileSync(process.execPath, [resolve(import.meta.dirname, '../../dist/spec/dump-openapi.js'), file], { env: { ...process.env, DOMAIN_PACKS: 'nhs-acute' } });
+    expect(readFileSync(file, 'utf-8')).not.toMatch(/(: |- )[&*]a\d+$/m);
+  });
+
   it('decide what the written GraphQL schema has, as in the gateway', { timeout: 60_000 }, () => {
     const file = join(mkdtempSync(join(tmpdir(), 'spec-')), 'schema.graphql');
     const written = (packs: string): string => {

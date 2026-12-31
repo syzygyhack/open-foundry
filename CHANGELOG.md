@@ -41,6 +41,12 @@ are called out under **Breaking changes**.
   `facilitiesChanged`; `staffMembers` in place of `staffs`. If a type of your own pack ends in a consonant and `y`, or in `s`, `x`, `z`, `ch` or `sh`, or declares a
   `plural`, its names change too. The old names are not kept.
 - **Six GraphQL types that no query used are gone:** those for bulk actions, which do not exist.
+- **The OpenAPI document says what the gateway does.** Left out are `sort` and `order` of lists, which nothing read, and IDs are texts, not
+  UUIDs. New are saved sets, the `direction` of links, the form of every answer, and what can go wrong. Aggregates are a `POST`, as they always
+  were. Clients that were generated from the old document have to be generated again.
+- **`availableTools` states the real permissions:** those of the pack, such as `patient:can_admit`, in place of a made-up `action:AdmitPatient`. The new
+  `requiredRoles` lists the roles of which the caller needs one. Enums, lists and dates are described as such.
+- **`direction` of a list of links is `outbound` or `inbound`;** anything else is refused.
 - **`GET /admin/packs` needs a login with the role `admin`.** It answered anybody.
 - **An action is refused if a rule in it cannot be evaluated.** An effect whose
   `condition` failed to evaluate was skipped while the rest was applied, and a
@@ -415,6 +421,8 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **A value of the wrong form in the filter of a REST list is a 400, not a 500 that asks to be tried again,** such as
+  `filter[beds]=abc` or a date that is none.
 - **An action no longer fails because telling others about it did.** If the handler of a side effect threw an error, the caller got
   a 500 although everything was written.
 - **If rules cannot be evaluated for a moment, the caller is told so,** and not that the data or the parameters are wrong.

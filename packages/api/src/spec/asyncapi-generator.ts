@@ -34,7 +34,7 @@ function changeEventSchema(obj: ObjectType): Record<string, unknown> {
         type: 'object',
         description: `${obj.name} object snapshot after the change.`,
         properties: {
-          id: { type: 'string', format: 'uuid' },
+          id: { type: 'string' },
           _type: { type: 'string', const: obj.name },
         },
       },
@@ -85,7 +85,7 @@ export function generateAsyncApiSpec(schema: ParsedSchema, version = '1.0.0'): R
       parameters: {
         id: {
           description: `ID of the ${obj.name} to watch`,
-          schema: { type: 'string', format: 'uuid' },
+          schema: { type: 'string' },
         },
       },
     };

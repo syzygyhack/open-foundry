@@ -1688,7 +1688,7 @@ Actions and Functions are designed to be invocable as tools by external AI agent
 
 #### 5.7.1 Tool Discovery Endpoint
 
-> **Partly built.** `availableTools` lists actions, not functions. `dryRunSupported` is always false and `tags` is empty.
+> **Partly built.** `availableTools` lists actions, not functions. `dryRunSupported` is always false and `tags` is empty. `requiredPermissions` are those that the pack states on the parameters, as `patient:can_admit`; `requiredRoles` are those of `@actionType(roles: ...)`, of which the caller needs one, or none if the list is empty. The consent of whoever an object is about comes on top.
 
 ```graphql
 type Query {
@@ -1708,6 +1708,7 @@ type ToolDescriptor {
   parameters: JSON!          # JSON Schema for input parameters
   returnType: JSON!          # JSON Schema for output
   requiredPermissions: [String!]!
+  requiredRoles: [String!]!
   dryRunSupported: Boolean!
   tags: [String!]!
 }

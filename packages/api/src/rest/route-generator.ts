@@ -16,7 +16,7 @@
  */
 
 import { pluralNames } from '@openfoundry/odl';
-import type { ParsedSchema, ObjectType, ActionType, FieldDefinition } from '@openfoundry/odl';
+import type { ParsedSchema, ObjectType, ActionType } from '@openfoundry/odl';
 import type { OntologyObject, OntologyLink, FilterExpression, AggregateQuery, AggregateField, AggregateFunction, SearchQuery, ObjectSetDefinition } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext, ActionResult } from '@openfoundry/actions';
@@ -27,6 +27,8 @@ import type { RestRequest, RestResponse, RestRoute } from './types.js';
 import { createRestErrorResponse, mapErrorToHttpStatus, wrapErrorToRest } from './errors.js';
 import {
   aggregateSortSourceFields,
+  isPrimaryField,
+  isVirtualField,
   mapPrimaryField,
   mapPrimarySort,
   restrictedFieldNames,
@@ -41,15 +43,6 @@ import {
 import { checkSavedSet, changeSavedSet, isGiven, limitedTo } from '../object-sets.js';
 
 // ─── Helpers ───
-
-function isPrimaryField(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'primary');
-}
-
-/** Follows links or counts them. No part of the object: what it leads to is checked by itself. */
-function isVirtualField(field: FieldDefinition): boolean {
-  return field.directives.some(d => d.kind === 'link' || d.kind === 'computed');
-}
 
 /**
  * Recursively collect field names referenced in an SPI FilterExpression.
@@ -104,15 +97,31 @@ function objectToRest(obj: OntologyObject, objectType: ObjectType): Record<strin
  */
 function parseQueryFilter(
   query: Record<string, unknown>,
+  { fields }: ObjectType,
 ): FilterExpression | undefined {
   const predicates: FilterExpression[] = [];
 
   const refuse = (message: string): never => {
     throw new OpenFoundryError({ code: 'INVALID_FILTER', category: 'validation', message });
   };
-  const addPredicate = (fieldName: string, value: unknown): void => {
-    if (typeof value !== 'string') refuse(`filter[${fieldName}] takes one value, which the field must be equal to.`);
-    predicates.push({ field: fieldName, operator: 'eq', value });
+  const read = (field: string, text: string): unknown => {
+    const type = fields.find(({ name }) => name === field)?.type.name;
+    if (type === 'Boolean') return text === 'true' || (text === 'false' ? false : refuse(`filter[${field}] takes true or false.`));
+    if (type === 'Date' || type === 'DateTime') {
+      // Date.parse takes the 30th of February for the 1st of March, so the day is looked at by itself.
+      const [, day, rest] = /^(\d{4}-\d\d-\d\d)(T.+)?$/.exec(text) ?? [];
+      const isDay = day !== undefined && !Number.isNaN(Date.parse(day)) && new Date(day).toISOString().startsWith(day);
+      if (!isDay || Number.isNaN(Date.parse(text)) || (type === 'Date' && rest !== undefined)) refuse(`filter[${field}] takes a ${type === 'Date' ? 'date such as 2026-01-31' : 'time such as 2026-01-31T09:30:00Z'}.`);
+      return text;
+    }
+    if (type !== 'Int' && type !== 'Float') return text;
+    const number = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN;
+    if (!(type === 'Int' ? number === (number | 0) : Number.isFinite(number))) refuse(`filter[${field}] takes a ${type === 'Int' ? 'whole ' : ''}number.`);
+    return number;
+  };
+  const addPredicate = (field: string, value: unknown): void => {
+    if (typeof value !== 'string') return refuse(`filter[${field}] takes one value, which the field must be equal to.`);
+    predicates.push({ field, operator: 'eq', value: read(field, value) });
   };
 
   // Express's default (qs) query parser turns `filter[specialty]=x` into a
@@ -291,7 +300,7 @@ function generateListRoute(
         // A field the type does not declare is rejected by storage with a
         // non-retryable 400 INVALID_FILTER (it used to surface as a retryable
         // 500 on Postgres and an empty page on the memory provider).
-        const parsedFilter = parseQueryFilter(req.query);
+        const parsedFilter = parseQueryFilter(req.query, obj);
         const userFilter = parsedFilter
           ? mapPrimaryField(parsedFilter, obj.fields.find((f) => isPrimaryField(f))?.name)
           : undefined;
@@ -512,10 +521,13 @@ function generateLinksRoute(
         }
 
         const { offset, limit } = parsePagination(req.query);
-        const direction = (req.query['direction'] as string) || 'outbound';
+        const direction = req.query['direction'] ?? 'outbound';
+        if (direction !== 'outbound' && direction !== 'inbound') {
+          throw new OpenFoundryError({ code: 'INVALID_ARGUMENT', category: 'validation', message: '"direction" is "outbound" or "inbound".' });
+        }
 
         const read = (range: { limit: number; offset: number }) => deps.linkManager.getLinks(
-          id, linkType, direction as 'inbound' | 'outbound', range, requestContext,
+          id, linkType, direction, range, requestContext,
         );
         // A link needs the consent of a data subject at either end. Consent
         // drops links, so it is applied before the page is cut.
