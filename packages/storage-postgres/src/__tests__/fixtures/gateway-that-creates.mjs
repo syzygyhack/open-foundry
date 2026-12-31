@@ -8,12 +8,16 @@ await provider.applySchema(ctx, JSON.parse(SCHEMA));
 await new Promise((done) => { setTimeout(done, Number(START) - Date.now()); });
 
 const failed = [];
-await Promise.all(Array.from({ length: Number(COUNT) }, async (_, n) => {
-  try {
-    const { _id } = await provider.createObject(ctx, 'TwoItem', { n });
-    await provider.createLink(ctx, 'TwoLink', _id, _id);
-  } catch (err) {
-    failed.push(err.message);
+let next = 0;
+// No more at once than there are connections: on a slow machine the others would wait too long for one.
+await Promise.all(Array.from({ length: 10 }, async () => {
+  for (let n = next++; n < Number(COUNT); n = next++) {
+    try {
+      const { _id } = await provider.createObject(ctx, 'TwoItem', { n });
+      await provider.createLink(ctx, 'TwoLink', _id, _id);
+    } catch (err) {
+      failed.push(err.message);
+    }
   }
 }));
 await provider.close();

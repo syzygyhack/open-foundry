@@ -1156,7 +1156,7 @@ All metrics MUST be exported via the OpenTelemetry SDK and MAY be scraped by Pro
 
 ### 4.6 Lineage and Provenance
 
-> **Not built.** The table and a recorder exist but are not used.
+> **Partly built.** Each version of an object keeps the ID of the action that wrote it in the column `_written_by`, and so does its history. A link has no history and keeps that of its last change. For a seed it is `seed:<pack>:<ref>`, and for a link of a seed `seed:<pack>:<link type>:<from>-><to>`. The audit record of the action says who did it and when. The column is null in what v0.4 wrote. The API does not give it, and there are no records for single values.
 
 Open Foundry tracks value provenance so operators can answer: where did this value come from, when, and through which transformation path.
 

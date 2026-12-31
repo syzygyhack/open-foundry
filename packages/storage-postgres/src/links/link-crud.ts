@@ -61,7 +61,7 @@ function rowToLink(row: Record<string, unknown>): OntologyLink {
   // Map remaining columns (user-defined link properties)
   const systemCols = new Set([
     '_tenant_id', '_id', '_type', '_from_type', '_from_id',
-    '_to_type', '_to_id', '_version', '_created_at', '_updated_at', '_deleted_at',
+    '_to_type', '_to_id', '_version', '_created_at', '_updated_at', '_deleted_at', '_written_by',
   ]);
   for (const [key, value] of Object.entries(row)) {
     if (!systemCols.has(key)) {
@@ -250,10 +250,10 @@ async function insertLink(
   // Build column names and values
   const systemCols = [
     '"_tenant_id"', '"_id"', '"_type"', '"_from_type"', '"_from_id"',
-    '"_to_type"', '"_to_id"', '"_version"', '"_created_at"', '"_updated_at"',
+    '"_to_type"', '"_to_id"', '"_version"', '"_created_at"', '"_updated_at"', '"_written_by"',
   ];
   const systemVals: unknown[] = [
-    ctx.tenantId, id, type, fromType, fromId, toType, toId, 1, timestamp, timestamp,
+    ctx.tenantId, id, type, fromType, fromId, toType, toId, 1, timestamp, timestamp, ctx.writtenBy ?? null,
   ];
 
   // Strip _engineLinkId from user-facing properties before persisting.
@@ -318,9 +318,10 @@ export async function updateLink(
   const setClauses: string[] = [
     `"_version" = "_version" + 1`,
     `"_updated_at" = $1`,
+    `"_written_by" = $2`,
   ];
-  const params: unknown[] = [timestamp];
-  let paramIdx = 2;
+  const params: unknown[] = [timestamp, ctx.writtenBy ?? null];
+  let paramIdx = 3;
 
   for (const [key, value] of propEntries) {
     setClauses.push(`${pgIdent(snakeCase(key))} = $${paramIdx}`);
@@ -376,9 +377,9 @@ export async function deleteLink(
   const table = linkTableName(type, schema);
   const timestamp = now();
 
-  const sql = `UPDATE ${table} SET "_deleted_at" = $1, "_updated_at" = $1, "_version" = "_version" + 1 WHERE "_tenant_id" = $2 AND "_id" = $3 AND "_deleted_at" IS NULL RETURNING *`;
+  const sql = `UPDATE ${table} SET "_deleted_at" = $1, "_updated_at" = $1, "_version" = "_version" + 1, "_written_by" = $4 WHERE "_tenant_id" = $2 AND "_id" = $3 AND "_deleted_at" IS NULL RETURNING *`;
 
-  const result = await q.query(sql, [timestamp, ctx.tenantId, linkId]);
+  const result = await q.query(sql, [timestamp, ctx.tenantId, linkId, ctx.writtenBy ?? null]);
   if (result.rows.length === 0) {
     throw new OpenFoundryError({ code: 'LINK_NOT_FOUND', category: 'not_found', message: `Link ${type}:${linkId} not found or already deleted` });
   }

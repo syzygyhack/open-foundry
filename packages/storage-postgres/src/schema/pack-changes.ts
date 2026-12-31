@@ -242,6 +242,11 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
     }
   };
 
+  /** Tables of v0.4 do not have it, and what they hold stays without: nobody can tell any more. */
+  const writer = (...names: string[]): void => {
+    for (const t of names) if (tables.get(t)!.columns.size > 0 && !tables.get(t)!.columns.has('_written_by')) toHold(`ALTER TABLE ${at(t)} ADD COLUMN "_written_by" TEXT`);
+  };
+
   /** The tables themselves, without the indexes that depend on what is declared. */
   const missing = (table: string, statements: string[]): void => {
     if (tables.has(table)) return;
@@ -255,6 +260,7 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
     const [main, past, lookup] = generateObjectTableDDL({ ...type, indexes: [] }, dataSchema);
     missing(table, [main!]);
     missing(history, [past!, lookup!]);
+    writer(table, history);
     if (!isNew) await fields(type.name, table, history, type.properties);
     if (isNew) await newIndexes(type, table);
     else await indexesOf(type, table);
@@ -265,6 +271,7 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
       toHold(...generateLinkTableDDL(type, dataSchema));
       continue;
     }
+    writer(table);
     await fields(type.name, table, undefined, type.properties ?? []);
     await ends(type, table);
   }

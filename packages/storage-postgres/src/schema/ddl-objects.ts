@@ -19,7 +19,8 @@ const SYSTEM_COLUMNS = `
   "_version" INTEGER NOT NULL DEFAULT 1,
   "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  "_deleted_at" TIMESTAMPTZ`;
+  "_deleted_at" TIMESTAMPTZ,
+  "_written_by" TEXT`;
 
 /**
  * Generate DDL for an ObjectType table.

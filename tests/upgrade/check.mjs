@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import {
-  HERE, OPENFGA, USERS, call, contents, deployScript, down, gatewayReady, observe, permissions, rowCounts, sql, startGateway, until, up, useImages,
+  HERE, OPENFGA, USERS, call, contents, contentsOfV04, deployScript, down, gatewayReady, observe, permissions, rowCounts, sql, startGateway, until, up, useImages, writers,
 } from './stack.mjs';
 
 const FIXTURE = `${HERE}/v0.4.5`;
@@ -88,12 +88,16 @@ try {
   writeFileSync(join(scratch, 'fixture.sql'), gunzipSync(readFileSync(`${FIXTURE}/database.sql.gz`)));
   deployScript('restore.sh', join(scratch, 'fixture.sql'));
   assert.deepEqual(rowCounts(), read('rows'), 'the restored database has every row');
-  const restored = contents();
+  const restored = contentsOfV04();
 
   up(['openfga', 'issuer', ...(released ? ['cel-evaluator'] : [])]);
   await until('OpenFGA', async () => (await fetch(`${OPENFGA}/healthz`)).ok);
   await startGateway({ OPENFGA_STORE_ID: openfgaStore });
-  assert.deepEqual(ours(contents()), ours(restored), 'starting the gateway changes no record');
+  assert.deepEqual(ours(contentsOfV04()), ours(restored), 'starting the gateway changes no record');
+  const named = () => Object.entries(writers()).filter(([, writer]) => writer !== '');
+  assert.deepEqual(named(), [], 'nobody is named for what v0.4 wrote');
+  const has = (column) => sql(`SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = '${column}' ORDER BY 1`);
+  if (!released) assert.equal(has('_written_by'), has('_deleted_at'), 'every table of objects, history and links can name a writer');
   await samePermissions();
   assert.deepEqual(await observe(), expected(), 'every user sees what they saw, but for the intended changes');
 
@@ -104,6 +108,8 @@ try {
   assert.equal(body?.data?.success, true, `a discharge works: ${status} ${JSON.stringify(body)}`);
   assert.equal((await call(clinicianA, 'GET', `/patients/${patient}`)).status, 403, 'and ends the ward\'s access');
   assert.equal(sql(`SELECT count(*) FROM audit.audit_records WHERE op_action_type = 'DischargePatient'`), '2', 'and is audited');
+
+  if (!released) assert.deepEqual(new Set(named().map(([, writer]) => writer)), new Set([body.data.actionId]), 'the discharge is named in what it wrote');
 
   // Its own backup restores to the same state, and the services come back.
   const before = contents();

@@ -95,6 +95,12 @@ async function environment(packNames: string[], maxPoolSize: number) {
     async run(name: string, params: Record<string, unknown>) {
       const result = await executor.execute(packs.manifests.get(name)!, params, actor, { requestContext: ctx }, packs.schema);
       if (result.success) ran.add(name);
+      // Whatever an action writes, objects and links, names it.
+      for (const { type, id } of result.affectedObjects) {
+        const table = `"${dataSchema}"."${type.replace(/(?<!^)([A-Z])/g, '_$1').toLowerCase()}"`;
+        const { rows } = await storage.pool.query(`SELECT "_written_by" w FROM ${table} WHERE "_id" = $1`, [id]);
+        expect(rows, `${name}: ${type}`).toEqual([{ w: result.actionId }]);
+      }
       return result;
     },
     async close() {

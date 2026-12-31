@@ -41,7 +41,7 @@ import { SchemaGuardError, assertAggregate, decimalFields, assertFields, assertO
 
 // ─── Module imports ───
 import { createLogger } from '@openfoundry/observability';
-import { generateAuditDDL, generateConsentDDL, generateLineageDDL } from './schema/index.js';
+import { generateAuditDDL, generateConsentDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
 import { moveOwnTables, settleSavedSets, typesUnderV04 } from './schema/own-tables.js';
 import { columnTypes } from './column-value.js';
@@ -337,7 +337,7 @@ export class PostgresStorageProvider implements StorageProvider {
           const { statements, record, outdated } = await plan(q, true);
           old = outdated;
           await moveOwnTables(q);
-          for (const stmt of [...generateAuditDDL(), ...generateConsentDDL(), ...generateLineageDDL(), ...statements]) await q.query(stmt);
+          for (const stmt of [...generateAuditDDL(), ...generateConsentDDL(), ...statements]) await q.query(stmt);
           if (!outdated) await settleSavedSets(q, schema);
           if (record) await this._record(q, schema, now);
         });

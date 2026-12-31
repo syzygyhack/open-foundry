@@ -3,7 +3,7 @@
  *
  * Each LinkType gets a dedicated table with:
  * - System columns: _tenant_id, _id, _type, _from_type, _from_id, _to_type,
- *   _to_id, _version, _created_at, _updated_at, _deleted_at
+ *   _to_id, _version, _created_at, _updated_at, _deleted_at, _written_by
  * - Property columns from the link type definition
  */
 
@@ -36,7 +36,8 @@ export function generateLinkTableDDL(linkType: LinkTypeDefinition, schema = 'pub
   "_version" INTEGER NOT NULL DEFAULT 1,
   "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  "_deleted_at" TIMESTAMPTZ${propertySection},
+  "_deleted_at" TIMESTAMPTZ,
+  "_written_by" TEXT${propertySection},
   PRIMARY KEY ("_tenant_id", "_id")
 );`;
   statements.push(table);

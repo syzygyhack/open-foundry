@@ -53,7 +53,7 @@ function rowToObject(row: Record<string, unknown>): OntologyObject {
   // Map remaining columns (user-defined properties)
   const systemCols = new Set([
     '_tenant_id', '_id', '_type', '_version',
-    '_created_at', '_updated_at', '_deleted_at',
+    '_created_at', '_updated_at', '_deleted_at', '_written_by',
   ]);
   for (const [key, value] of Object.entries(row)) {
     if (!systemCols.has(key)) {
@@ -103,8 +103,8 @@ export async function createObject(
 
     // Build column names and values for user properties
     const propEntries = Object.entries(properties);
-    const systemCols = ['"_tenant_id"', '"_id"', '"_type"', '"_version"', '"_created_at"', '"_updated_at"'];
-    const systemVals = [ctx.tenantId, id, type, 1, timestamp, timestamp];
+    const systemCols = ['"_tenant_id"', '"_id"', '"_type"', '"_version"', '"_created_at"', '"_updated_at"', '"_written_by"'];
+    const systemVals = [ctx.tenantId, id, type, 1, timestamp, timestamp, ctx.writtenBy ?? null];
 
     const propCols = propEntries.map(([k]) => pgIdent(snakeCase(k)));
     const propVals = propEntries.map(([, v]) => columnValue(v));
@@ -176,9 +176,10 @@ export async function updateObject(
     const setClauses: string[] = [
       `"_version" = "_version" + 1`,
       `"_updated_at" = $1`,
+      `"_written_by" = $2`,
     ];
-    const params: unknown[] = [timestamp];
-    let paramIdx = 2;
+    const params: unknown[] = [timestamp, ctx.writtenBy ?? null];
+    let paramIdx = 3;
 
     for (const [key, value] of propEntries) {
       setClauses.push(`${pgIdent(snakeCase(key))} = $${paramIdx}`);
@@ -245,9 +246,9 @@ export async function softDeleteObject(
     const table = tableName(type, schema);
     const timestamp = now();
 
-    const sql = `UPDATE ${table} SET "_deleted_at" = $1, "_version" = "_version" + 1, "_updated_at" = $1 WHERE "_tenant_id" = $2 AND "_id" = $3 AND "_deleted_at" IS NULL RETURNING *`;
+    const sql = `UPDATE ${table} SET "_deleted_at" = $1, "_version" = "_version" + 1, "_updated_at" = $1, "_written_by" = $4 WHERE "_tenant_id" = $2 AND "_id" = $3 AND "_deleted_at" IS NULL RETURNING *`;
 
-    const result = await q.query(sql, [timestamp, ctx.tenantId, id]);
+    const result = await q.query(sql, [timestamp, ctx.tenantId, id, ctx.writtenBy ?? null]);
     if (result.rows.length === 0) {
       throw new OpenFoundryError({ code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `Object ${type}:${id} not found or already deleted` });
     }

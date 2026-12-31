@@ -16,7 +16,6 @@ export {
   generateLinkTableDDL,
   generateAuditDDL,
   generateConsentDDL,
-  generateLineageDDL,
   pgType,
   pgIdent,
   snakeCase,

@@ -73,6 +73,13 @@ describe('seeds', () => {
     expect(links.items).toMatchObject([{ source: 'seed' }]);
   });
 
+  it('are named as what wrote each object and link', async () => {
+    const [objects, links] = [vi.spyOn(storage, 'createObject'), vi.spyOn(storage, 'createLink')];
+    await start(seed([{ from: 'p', to: 'a' }]));
+    expect(objects.mock.calls.map(([by]) => by.writtenBy)).toEqual(['seed:a', 'seed:b', 'seed:p']);
+    expect(links.mock.calls.map(([by]) => by.writtenBy)).toEqual(['seed:test:AdmittedTo:p->a']);
+  });
+
   it('gives the same links at every start, for their permissions', async () => {
     const first = await start(seed([{ from: 'p', to: 'a' }]));
     expect(first).toMatchObject({ objects: 3, links: 1, skippedObjects: 0 });

@@ -114,6 +114,8 @@ export interface RequestContext {
   tenantId: string;
   actorId?: string;
   traceId?: string;
+  /** What writes: the ID of an action, or `seed:` and the ref of a seed. Each version that is written keeps it. */
+  writtenBy?: string;
 }
 
 // ---------------------------------------------------------------------------

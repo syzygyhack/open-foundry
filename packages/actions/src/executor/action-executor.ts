@@ -484,7 +484,7 @@ export class ActionExecutor {
     const beforeStates: Map<string, Record<string, unknown>> = new Map();
     const afterStates: Map<string, Record<string, unknown>> = new Map();
 
-    const txn = await this.config.storage.beginTransaction(reqCtx);
+    const txn = await this.config.storage.beginTransaction({ ...reqCtx, writtenBy: actionId });
 
     try {
       for (const effect of manifest.effects) {

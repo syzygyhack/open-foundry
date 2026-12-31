@@ -144,8 +144,15 @@ const eachTable = (columns) => {
 /** The number of rows in every table. */
 export const rowCounts = () => Object.fromEntries(Object.entries(eachTable('count(*)')).map(([t, n]) => [t, Number(n)]));
 /** A digest of everything in every table. Zeros at the end of a number do not count: 1.50 is 1.5. */
-const row = String.raw`regexp_replace(regexp_replace(t::text, '(\.\d*[1-9])0+(?=[,)])', '\1', 'g'), '\.0+(?=[,)])', '', 'g')`;
-export const contents = () => eachTable(`md5(coalesce(string_agg(${row}, E'\\n' ORDER BY ${row}), ''))`);
+const digest = (row) => {
+  const text = String.raw`regexp_replace(regexp_replace((${row})::text, '(\.\d*[1-9])0+(?=[,}])', '\1', 'g'), '\.0+(?=[,}])', '', 'g')`;
+  return eachTable(`md5(coalesce(string_agg(${text}, E'\\n' ORDER BY ${text}), ''))`);
+};
+export const contents = () => digest('to_jsonb(t)');
+/** Without the column that v0.4 does not have. */
+export const contentsOfV04 = () => digest("to_jsonb(t) - '_written_by'");
+/** Whom each table names as the writer of what it holds. */
+export const writers = () => eachTable(`coalesce(string_agg(DISTINCT to_jsonb(t) ->> '_written_by', ','), '')`);
 
 /** The permissions OpenFGA holds, and the model it checks them with. */
 export async function permissions(store) {

@@ -143,6 +143,8 @@ it does not start, changes nothing, and says in the log what is in the way, with
 possible. For the operator:
 
 - **Make a backup first.** v0.4 does not start on a database that this release has used.
+- **Coming from v0.4, stop its gateways first.** One that still runs beside the new ones would credit its changes to
+  the action before, as it does not know the column that names the writer.
 - **Writes wait while an index is made:** about a second for a million objects, and ten for one for search. Do
   it when that does no harm.
 - **During a rolling update the old gateways go on** with the old packs, for some seconds beside the new

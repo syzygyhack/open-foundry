@@ -45,7 +45,7 @@ function historyRowToObject(row: Record<string, unknown>): OntologyObject {
   // Map remaining columns (user-defined properties)
   const systemCols = new Set([
     '_tenant_id', '_id', '_type', '_version',
-    '_created_at', '_updated_at', '_deleted_at',
+    '_created_at', '_updated_at', '_deleted_at', '_written_by',
     '_history_id', '_history_created_at',
   ]);
   for (const [key, value] of Object.entries(row)) {

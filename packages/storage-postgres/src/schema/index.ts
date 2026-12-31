@@ -6,7 +6,6 @@
  * - History tables for temporal queries
  * - Link tables with directional references
  * - Audit schema and tables
- * - Lineage (provenance) schema and tables
  */
 
 import type { OntologySchema } from '@openfoundry/spi';
@@ -14,13 +13,11 @@ import { generateObjectTableDDL } from './ddl-objects.js';
 import { generateLinkTableDDL } from './ddl-links.js';
 import { generateAuditDDL } from './ddl-audit.js';
 import { generateConsentDDL } from './ddl-consent.js';
-import { generateLineageDDL } from './ddl-lineage.js';
 
 export { generateObjectTableDDL } from './ddl-objects.js';
 export { generateLinkTableDDL } from './ddl-links.js';
 export { generateAuditDDL } from './ddl-audit.js';
 export { generateConsentDDL } from './ddl-consent.js';
-export { generateLineageDDL } from './ddl-lineage.js';
 export { pgType, pgIdent, snakeCase, pgIndexMethod } from './type-mapping.js';
 
 /**
@@ -31,8 +28,6 @@ export interface DDLGenerationOptions {
   dataSchema?: string;
   /** Whether to include audit DDL. Default: true. */
   includeAudit?: boolean;
-  /** Whether to include lineage DDL. Default: true. */
-  includeLineage?: boolean;
   /** Whether to include consent DDL. Default: true. */
   includeConsent?: boolean;
 }
@@ -49,8 +44,6 @@ export interface GeneratedDDL {
   audit: string[];
   /** DDL for consent schema and tables. */
   consent: string[];
-  /** DDL for lineage schema and tables. */
-  lineage: string[];
   /** All statements in execution order. */
   all: string[];
 }
@@ -65,7 +58,6 @@ export function generateDDL(
   const {
     dataSchema = 'public',
     includeAudit = true,
-    includeLineage = true,
     includeConsent = true,
   } = options;
 
@@ -74,7 +66,6 @@ export function generateDDL(
     linkTables: [],
     audit: [],
     consent: [],
-    lineage: [],
     all: [],
   };
 
@@ -98,19 +89,13 @@ export function generateDDL(
     result.consent.push(...generateConsentDDL());
   }
 
-  // Lineage
-  if (includeLineage) {
-    result.lineage.push(...generateLineageDDL());
-  }
-
   // Combine all in execution order:
-  // 1. Audit + consent + lineage schemas first (schema creation)
+  // 1. Audit + consent schemas first (schema creation)
   // 2. Object tables
   // 3. Link tables
   result.all = [
     ...result.audit,
     ...result.consent,
-    ...result.lineage,
     ...result.objectTables,
     ...result.linkTables,
   ];

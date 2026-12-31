@@ -3,7 +3,7 @@
  *
  * Verifies that DDL generated from OntologySchema produces valid SQL
  * for object tables, history tables, link tables,
- * audit schema, and lineage tables.
+ * and audit schema.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -13,7 +13,6 @@ import {
   generateObjectTableDDL,
   generateLinkTableDDL,
   generateAuditDDL,
-  generateLineageDDL,
   pgType,
   pgIdent,
   snakeCase,
@@ -323,46 +322,6 @@ describe('generateAuditDDL', () => {
   });
 });
 
-// ─── Lineage DDL tests ───
-
-describe('generateLineageDDL', () => {
-  it('creates lineage schema', () => {
-    const ddl = generateLineageDDL();
-    expect(ddl[0]).toBe('CREATE SCHEMA IF NOT EXISTS "lineage";');
-  });
-
-  it('creates field_provenance table with all FieldProvenance fields', () => {
-    const ddl = generateLineageDDL();
-    const createTable = ddl[1]!;
-
-    expect(createTable).toContain('"lineage"."field_provenance"');
-    expect(createTable).toContain('"tenant_id" TEXT NOT NULL');
-    expect(createTable).toContain('"object_type" TEXT NOT NULL');
-    expect(createTable).toContain('"object_id" TEXT NOT NULL');
-    expect(createTable).toContain('"field" TEXT NOT NULL');
-    expect(createTable).toContain('"value_hash" TEXT NOT NULL');
-    expect(createTable).toContain('"produced_at" TIMESTAMPTZ NOT NULL');
-    expect(createTable).toContain('"source" JSONB NOT NULL');
-  });
-
-  it('creates indexes for provenance lookups', () => {
-    const ddl = generateLineageDDL();
-    const allDDL = ddl.join('\n');
-
-    expect(allDDL).toContain('"idx_field_provenance_object"');
-    expect(allDDL).toContain('"idx_field_provenance_field"');
-    expect(allDDL).toContain('"idx_field_provenance_hash"');
-  });
-
-  it('lineage tables are in separate lineage schema', () => {
-    const ddl = generateLineageDDL();
-    // All table/index statements reference the lineage schema
-    for (const stmt of ddl.slice(1)) {
-      expect(stmt).toContain('"lineage".');
-    }
-  });
-});
-
 // ─── Full schema DDL generation tests ───
 
 describe('generateDDL', () => {
@@ -373,11 +332,9 @@ describe('generateDDL', () => {
     expect(result.linkTables.length).toBeGreaterThan(0);
     expect(result.audit.length).toBeGreaterThan(0);
     expect(result.consent.length).toBeGreaterThan(0);
-    expect(result.lineage.length).toBeGreaterThan(0);
     expect(result.all.length).toBe(
       result.audit.length +
       result.consent.length +
-      result.lineage.length +
       result.objectTables.length +
       result.linkTables.length
     );
@@ -401,16 +358,14 @@ describe('generateDDL', () => {
     }
   });
 
-  it('respects options to exclude audit, consent, lineage', () => {
+  it('respects options to exclude audit and consent', () => {
     const result = generateDDL(nhsSchema, {
       includeAudit: false,
       includeConsent: false,
-      includeLineage: false,
     });
 
     expect(result.audit).toHaveLength(0);
     expect(result.consent).toHaveLength(0);
-    expect(result.lineage).toHaveLength(0);
     expect(result.all.length).toBe(
       result.objectTables.length + result.linkTables.length
     );
@@ -433,7 +388,7 @@ describe('generateDDL', () => {
       }
     }
 
-    // Audit and lineage should still use their own schemas
+    // Audit should still use its own schema
     for (const stmt of result.audit) {
       if (stmt.includes('CREATE TABLE') || stmt.includes('CREATE INDEX')) {
         expect(stmt).toContain('"audit".');
@@ -441,7 +396,7 @@ describe('generateDDL', () => {
     }
   });
 
-  it('audit and lineage tables are in separate schemas from data tables', () => {
+  it('audit tables are in a separate schema from data tables', () => {
     const result = generateDDL(nhsSchema);
 
     // Audit is in "audit" schema
@@ -451,11 +406,5 @@ describe('generateDDL', () => {
       expect(stmt).not.toContain('"public".');
     }
 
-    // Lineage is in "lineage" schema
-    const lineageTableStmts = result.lineage.filter(s => s.includes('CREATE TABLE'));
-    for (const stmt of lineageTableStmts) {
-      expect(stmt).toContain('"lineage".');
-      expect(stmt).not.toContain('"public".');
-    }
   });
 });

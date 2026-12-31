@@ -56,6 +56,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "nhs_number" TEXT,
         "family_name" TEXT,
         "given_name" TEXT,
@@ -72,6 +73,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "nhs_number" TEXT,
         "family_name" TEXT,
         "given_name" TEXT,
@@ -90,6 +92,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "name" TEXT,
         "capacity" INTEGER,
         PRIMARY KEY ("_tenant_id", "_id")
@@ -104,6 +107,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "name" TEXT,
         "capacity" INTEGER,
         "_history_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -120,6 +124,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "bed_number" TEXT,
         "status" TEXT,
         PRIMARY KEY ("_tenant_id", "_id")
@@ -134,6 +139,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "bed_number" TEXT,
         "status" TEXT,
         "_history_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -154,6 +160,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "id" TEXT,
         "reason" TEXT,
         PRIMARY KEY ("_tenant_id", "_id")
@@ -176,6 +183,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "id" TEXT,
         PRIMARY KEY ("_tenant_id", "_id")
       );
@@ -197,6 +205,7 @@ describeWithPg('Link CRUD, Traversal, Temporal (PostgreSQL integration)', () => 
         "_created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         "_deleted_at" TIMESTAMPTZ,
+        "_written_by" TEXT,
         "id" TEXT,
         PRIMARY KEY ("_tenant_id", "_id")
       );

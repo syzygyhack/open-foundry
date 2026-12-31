@@ -52,7 +52,7 @@ function rowToObject(row: Record<string, unknown>): OntologyObject {
 
   const systemCols = new Set([
     '_tenant_id', '_id', '_type', '_version',
-    '_created_at', '_updated_at', '_deleted_at',
+    '_created_at', '_updated_at', '_deleted_at', '_written_by',
     '_search_score', '_total_count',
   ]);
   for (const [key, value] of Object.entries(row)) {
@@ -148,7 +148,7 @@ export async function searchObjects(
 ): Promise<SearchResult> {
   const declared = given ?? [];
   // The column of a field that no pack declares any more is still there. It is not searched.
-  const searchable = (column: string): boolean => given === undefined || column.startsWith('_') || given.some((name) => physicalName(snakeCase(name)) === column);
+  const searchable = (column: string): boolean => column !== '_written_by' && (given === undefined || column.startsWith('_') || given.some((name) => physicalName(snakeCase(name)) === column));
   const q = resolveQueryable(pool, tx);
   const table = tableName(type, schema);
 

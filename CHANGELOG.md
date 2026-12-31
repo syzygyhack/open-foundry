@@ -332,6 +332,8 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **The database says what wrote each version of an object,** in the column `_written_by` of its table and its history: the ID of the action, or the seed. A link has no history
+  and names what changed it last. What v0.4 wrote stays without. Stop the gateways of v0.4 before the first start of this release: they do not know the column.
 - **The type `Decimal`,** for numbers that must be exact, with up to 29 digits before the point and 9 after it. It is exact in storage, filters, sorting,
   `sum`, `min`, `max` and rules, which compare it with numbers and with `decimal('10.50')`.
 - **A pack can change its types.** The gateway makes the tables what the pack says when it starts, if no data gets lost, and otherwise

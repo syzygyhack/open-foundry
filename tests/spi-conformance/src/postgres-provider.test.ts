@@ -9,15 +9,13 @@
  *
  * Every factory call gets its own data schema, so each test starts with empty
  * object and link tables and its own migration ledger. The previous provider is
- * closed and its schema dropped. One store sits outside the data schema: the
- * lineage table, from which the conformance tenants' rows are deleted between tests.
+ * closed and its schema dropped.
  */
 
 import { afterAll, describe } from 'vitest';
 import { PostgresStorageProvider } from '@openfoundry/storage-postgres';
 import { runConformanceSuite } from './suite.js';
 import type { KnownFailures } from './known-failures.js';
-import { tenantA, tenantB, tenantC } from './fixtures.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
 
@@ -41,7 +39,6 @@ if (!PG_TEST_URL) {
     password: decodeURIComponent(u.password),
     maxPoolSize: 4,
   };
-  const tenants = [tenantA, tenantB, tenantC].map((t) => t.tenantId);
 
   let seq = 0;
   let current: { provider: PostgresStorageProvider; schema: string } | undefined;
@@ -67,17 +64,6 @@ if (!PG_TEST_URL) {
       // later drop) a schema this run did not create.
       await provider.pool.query(`CREATE SCHEMA "${schema}"`);
       created = true;
-      // Lineage is tenant-keyed and shared across data schemas: clear only
-      // the conformance tenants' rows, so nothing else in the database is hit.
-      const lineage = await provider.pool.query<{ t: string | null }>(
-        `SELECT to_regclass('lineage.field_provenance')::text AS t`,
-      );
-      if (lineage.rows[0]?.t) {
-        await provider.pool.query(
-          `DELETE FROM lineage.field_provenance WHERE tenant_id = ANY($1)`,
-          [tenants],
-        );
-      }
     } catch (err) {
       if (created) {
         await provider.pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`).catch(() => undefined);

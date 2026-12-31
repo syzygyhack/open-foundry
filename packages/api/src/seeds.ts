@@ -105,7 +105,7 @@ export async function applySeeds(
       try {
         fields = withIds(type, given);
         if (await skip()) continue;
-        const { _id: id } = await objectManager.create(type, fields, ctx);
+        const { _id: id } = await objectManager.create(type, fields, { ...ctx, writtenBy: `seed:${ref}` });
         ids.set(ref, id);
         logger.info(`Seed: created ${type} '${id}' (${ref})`);
         result.objects++;
@@ -129,7 +129,7 @@ export async function applySeeds(
           logger.info(`Seed: link ${type} ${link.fromId}→${link.toId} ${state === 'there' ? 'already exists' : 'has been removed since'}, skipping`);
         } else {
           try {
-            await linkManager.createLink(type, link.fromId, link.toId, fields, ctx);
+            await linkManager.createLink(type, link.fromId, link.toId, fields, { ...ctx, writtenBy: `seed:${seed.packName}:${type}:${from}->${to}` });
             result.links++;
             state = 'there';
           } catch (err) {

@@ -45,7 +45,7 @@ function rowToObject(row: Record<string, unknown>): OntologyObject {
 
   const systemCols = new Set([
     '_tenant_id', '_id', '_type', '_version',
-    '_created_at', '_updated_at', '_deleted_at',
+    '_created_at', '_updated_at', '_deleted_at', '_written_by',
   ]);
   for (const [key, value] of Object.entries(row)) {
     if (!systemCols.has(key)) {
@@ -77,7 +77,7 @@ function rowToLink(row: Record<string, unknown>): OntologyLink {
 
   const systemCols = new Set([
     '_tenant_id', '_id', '_type', '_from_type', '_from_id',
-    '_to_type', '_to_id', '_version', '_created_at', '_updated_at', '_deleted_at',
+    '_to_type', '_to_id', '_version', '_created_at', '_updated_at', '_deleted_at', '_written_by',
   ]);
   for (const [key, value] of Object.entries(row)) {
     if (!systemCols.has(key)) {
