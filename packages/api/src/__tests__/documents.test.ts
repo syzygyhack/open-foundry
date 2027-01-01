@@ -9,6 +9,7 @@ import { EngineEventEmitter, InMemoryObjectSetStore, LinkManager, ObjectManager,
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { PostgresStorageProvider } from '@openfoundry/storage-postgres';
 import { generateConsentRoutes } from '../consent/router.js';
+import { generateEmergencyRoutes } from '../emergency/router.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { generateRelationshipRoutes } from '../relationships/router.js';
@@ -73,7 +74,7 @@ const ajv = new Ajv({ strict: false, formats: { date: isDay, 'date-time': isTime
 ajv.addSchema({ $id: 'doc', components: jsonSchema(document.components) });
 
 const templated = (pattern: string): string => pattern.replace(/:(\w+)/g, '{$1}');
-const routes = () => [...generateRestRoutes(schema, deps), ...generateRelationshipRoutes(deps, new Map([['ward', new Set(['editor'])]]) as never), ...generateConsentRoutes(deps)];
+const routes = () => [...generateRestRoutes(schema, deps), ...generateRelationshipRoutes(deps, new Map([['ward', new Set(['editor'])]]) as never), ...generateConsentRoutes(deps), ...generateEmergencyRoutes(deps)];
 
 /** Asks a route, and holds the answer to the document. */
 async function ask(method: string, pattern: string, status: number, request: Partial<RestRequest> = {}): Promise<any> {
@@ -111,11 +112,11 @@ beforeAll(async () => {
   const linkManager = new LinkManager({ storage, schema, eventEmitter });
   deps = {
     schema, storage, auditWriter: { write: async () => undefined }, objectManager, linkManager, objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
-    dataSubjects: new Map([['Nurse', { purpose: 'CARE' }]]), consentPurposes: ['CARE'],
+    dataSubjects: new Map([['Nurse', { purpose: 'CARE', emergencyAccess: 'viewer' }]]), consentPurposes: ['CARE'],
     access: fakeAccess({ schema, storage, dataSubjects: new Map([['Nurse', { purpose: 'CARE' }]]) }),
     // Says that `beds` is hidden, and gives it.
     fields: { visible: () => undefined, redact: (_roles: readonly string[], _type: string, data: object) => ({ data, _redactedFields: ['beds'] }) },
-    authorizationService: { writeRelationship: async () => undefined, deleteRelationship: async () => undefined },
+    emergencies: { open: async () => ({ id: 'e', expiresAt: '2026-07-01T10:30:00Z' }), end: async (_caller: unknown, id: string) => (id === 'e' ? { subject: { type: 'Nurse', id: 'n' }, ended: [] } : undefined) },
     grants: { add: async () => undefined, remove: async () => undefined },
     manifestRegistry: { get: () => ({}) },
     actionExecutor: { execute: async () => ({ success: true, actionId: 'a', errors: [], affectedObjects: [{ type: 'Ward', id: ward, changeType: 'updated' }] }) },
@@ -234,6 +235,11 @@ describe('the OpenAPI document', () => {
     (deps as any).consentService = { recordConsent: async () => undefined };
     await ask('POST', '/api/v1/consent', 200, { body: { subject: nurse, decision: 'GRANT' } });
     await ask('POST', '/api/v1/consent', 404, { body: { subject: 'nobody', decision: 'GRANT' } });
+    await ask('POST', '/api/v1/emergency-access', 400, { body: {} });
+    await ask('POST', '/api/v1/emergency-access', 200, { body: { subject: nurse, reason: 'r' } });
+    await ask('POST', '/api/v1/emergency-access', 403, { body: { subject: 'nobody', reason: 'r' } });
+    await ask('DELETE', '/api/v1/emergency-access/:id', 204, { params: { id: 'e' } });
+    await ask('DELETE', '/api/v1/emergency-access/:id', 404, { params: { id: 'other' } });
   });
 });
 

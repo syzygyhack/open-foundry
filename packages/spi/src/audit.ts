@@ -59,10 +59,12 @@ export interface AuditDetail {
   /** Of a grant: who got what. */
   subject?: string;
   relation?: string;
-  /** Of a consent that was recorded. */
+  /** Of a consent that was recorded, and of emergency access. */
   subjectType?: string;
   purpose?: string;
   decision?: string;
+  /** The ID of an emergency access that was opened or ended. */
+  emergencyAccess?: string;
   /** Consents that an action recorded. */
   consent?: { subjectType: string; subject: string; purpose: string; decision: string }[];
 }

@@ -335,6 +335,20 @@ type ConsentResult {
   recorded: Boolean!
 }
 
+input EmergencyAccessInput {
+  subject: ID!
+  subjectType: String
+  reason: String!
+}
+
+type EmergencyAccess {
+  id: ID!
+  subjectType: String!
+  subject: ID!
+  purpose: String!
+  expiresAt: DateTime!
+}
+
 input IDFilter {
   eq: ID
   ne: ID
@@ -2274,6 +2288,8 @@ type Mutation {
   grantRelationship(input: RelationshipInput!): RelationshipResult!
   revokeRelationship(input: RelationshipInput!): RelationshipResult!
   recordConsent(input: ConsentInput!): ConsentResult!
+  openEmergencyAccess(input: EmergencyAccessInput!): EmergencyAccess!
+  endEmergencyAccess(id: ID!): Boolean!
 }
 
 type Subscription {

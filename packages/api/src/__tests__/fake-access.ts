@@ -49,6 +49,7 @@ export function fakeAccess({ schema, storage, dataSubjects = new Map() }: World,
     consenting: async (caller, type, ids, through) => new Set(through === 'links' ? ids
       : (await those(await all(caller, type, named(ids), { includeDeleted: true }), (o) => isOpen(caller, o))).map((o) => o._id)),
     allowing: async (caller, type, ids) => new Set(await those(ids, (id) => consents({ type, id }, caller))),
+    permits: async (caller, permission, type, id) => (await standing(caller, permission, type, [id])).has(id),
     change: async ({ tenantId, userId }, _changes, work) => {
       const txn = await storage.beginTransaction({ tenantId, actorId: userId });
       try {
@@ -91,6 +92,7 @@ export function accessThrough(objects: Pick<ObjectManager, 'get' | 'query' | 'se
     standing: vi.fn<Access['standing']>(async (_caller, _permission, type, ids) => new Map(ids.filter((id) => may(type, id)).map((id) => [id, 'allowed']))),
     consenting: all,
     allowing: all,
+    permits: async (_caller, _permission, type, id) => may(type, id),
     change: async () => { throw new Error('This test changes nobody\'s access'); },
     visible: ({ tenantId, userId }) => {
       const ctx = { tenantId, actorId: userId };

@@ -32,7 +32,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { expressMiddleware } from '@as-integrations/express5';
 import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
-import { PostgresAccess, PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore, importAccess, notImported } from '@openfoundry/storage-postgres';
+import { PostgresAccess, PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresEmergencyStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore, importAccess, notImported } from '@openfoundry/storage-postgres';
 import {
   ObjectManager,
   LinkManager,
@@ -51,6 +51,7 @@ import { createFhirRouter } from './fhir/index.js';
 import { createCdmRouter } from './cdm/index.js';
 import { generateRelationshipRoutes, grantableOf } from './relationships/router.js';
 import { generateConsentRoutes } from './consent/router.js';
+import { generateEmergencyRoutes } from './emergency/router.js';
 import { checkConsentSettings } from './consent/settings.js';
 import { InMemorySubscribableEventBus, SubscriptionManager } from './subscriptions/index.js';
 import type { SubscribableEventBus } from './subscriptions/index.js';
@@ -434,6 +435,7 @@ async function main(): Promise<void> {
     objectSetManager,
     auditWriter: securityAuditWriter,
     grants: new PostgresGrantStore(storage.pool),
+    emergencies: new PostgresEmergencyStore(storage.pool),
     grantAllowlist,
     granterRoles,
     consentRecorderRoles,
@@ -710,6 +712,7 @@ async function main(): Promise<void> {
     ...generateRestRoutes(schema, deps),
     ...generateRelationshipRoutes(deps, grantAllowlist),
     ...generateConsentRoutes(deps),
+    ...generateEmergencyRoutes(deps),
   ];
   for (const route of restRoutes) {
     const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'delete';

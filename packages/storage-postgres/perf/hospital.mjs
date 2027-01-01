@@ -82,6 +82,7 @@ export const access = (dataSchema) => createAccessSql({
     // Not the permission that is asked for, so it has to be looked up as well.
     purposes: { patient: CARE },
     exemptions: { patient: 'care_team' },
+    emergencies: ['patient'],
   },
 });
 

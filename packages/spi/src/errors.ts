@@ -62,6 +62,7 @@ export const ERROR_CODES = {
   PROVIDER_ERROR: 'system',
   NOT_CONFIGURED: 'system',
   CONSENT_WRITE_FAILED: 'system',
+  EMERGENCY_ACCESS_WRITE_FAILED: 'system',
   RELATIONSHIP_WRITE_FAILED: 'system',
   OPERATION_TIMEOUT: 'timeout',
 } as const satisfies Record<string, ErrorCategory>;

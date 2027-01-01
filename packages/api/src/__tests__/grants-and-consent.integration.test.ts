@@ -189,7 +189,8 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
 
   it('takes no decision for somebody who is not in the tenant, and names nobody in the audit', async () => {
     const other = (await storage.createObject({ ...ctx, tenantId: `${tenantId}-b` }, 'Patient', { nhsNumber: '2', name: 'B', dateOfBirth: '1950-01-01', status: 'ACTIVE' }))._id;
-    for (const id of [other, 'nobody']) {
+    // The audit keeps what earlier runs wrote, so that the ID has to be new.
+    for (const id of [other, `nobody-${tenantId}`]) {
       expect(await decide('DENY', {}, id)).toMatchObject({ ok: false, code: 'OBJECT_NOT_FOUND', category: 'not_found' });
       expect([await rows('consent.consent_records', id), await rows('access.consent', id)]).toEqual([[], []]);
       expect((await storage.pool.query('SELECT 1 FROM audit.audit_records WHERE op_object_id = $1', [id])).rows).toEqual([]);

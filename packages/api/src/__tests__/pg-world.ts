@@ -41,7 +41,7 @@ export async function pgWorld(
   return {
     async close(): Promise<void> {
       await storage.pool.query(`DROP SCHEMA "${dataSchema}" CASCADE`);
-      for (const table of ['grants', 'consent', 'opt_outs']) await storage.pool.query(`DELETE FROM access.${table} WHERE tenant_id LIKE $1`, [`${dataSchema}-%`]);
+      for (const table of ['grants', 'consent', 'opt_outs', 'emergency']) await storage.pool.query(`DELETE FROM access.${table} WHERE tenant_id LIKE $1`, [`${dataSchema}-%`]);
       await storage.close();
     },
 

@@ -111,6 +111,15 @@ export class Facts {
     await this.db.query(`INSERT INTO "${this.accessName}"."opt_outs" ("tenant_id", "subject_type", "subject_id") VALUES ($1, $2, $3)`, [tenant, type, id]);
   }
 
+  /** Emergency access of ann, for an hour if nothing else is said. */
+  async emergency(type: string, id: string, purpose: string, { user = 'ann', tenant = 't1', minutes = 60, ended = false } = {}): Promise<void> {
+    await this.db.query(
+      `INSERT INTO "${this.accessName}"."emergency" ("id", "tenant_id", "user_id", "subject_type", "subject_id", "purpose", "reason", "expires_at", "ended_at")
+       VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'r', now() + $6 * interval '1 minute', CASE WHEN $7 THEN now() END)`,
+      [tenant, user, type, id, purpose, minutes, ended],
+    );
+  }
+
   async grant(type: string, id: string, relation: string, user: string, tenant = 't1'): Promise<void> {
     await this.db.query(
       `INSERT INTO "${this.accessName}"."grants" ("tenant_id", "object_type", "object_id", "relation", "user_id") VALUES ($1, $2, $3, $4, $5)`,

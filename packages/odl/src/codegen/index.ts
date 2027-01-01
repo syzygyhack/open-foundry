@@ -423,6 +423,20 @@ function generateSharedTypes(): string {
     '  decision: ConsentDecision!',
     '  recorded: Boolean!',
     '}',
+    '',
+    'input EmergencyAccessInput {',
+    '  subject: ID!',
+    '  subjectType: String',
+    '  reason: String!',
+    '}',
+    '',
+    'type EmergencyAccess {',
+    '  id: ID!',
+    '  subjectType: String!',
+    '  subject: ID!',
+    '  purpose: String!',
+    '  expiresAt: DateTime!',
+    '}',
   ].join('\n');
 }
 
@@ -641,6 +655,9 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   mutationFields.push('  revokeRelationship(input: RelationshipInput!): RelationshipResult!');
   // Consent record (v0.2.0 A2) — mirror REST /api/v1/consent.
   mutationFields.push('  recordConsent(input: ConsentInput!): ConsentResult!');
+  // For an hour, the refusal of one person does not count for the caller. Mirrors REST /api/v1/emergency-access.
+  mutationFields.push('  openEmergencyAccess(input: EmergencyAccessInput!): EmergencyAccess!');
+  mutationFields.push('  endEmergencyAccess(id: ID!): Boolean!');
   if (mutationFields.length > 0) {
     sections.push(['type Mutation {', ...mutationFields, '}'].join('\n'));
   }

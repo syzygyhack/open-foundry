@@ -10418,6 +10418,107 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "500":
           $ref: "#/components/responses/Failed"
+  /api/v1/emergency-access:
+    post:
+      tags:
+        - Governance
+      operationId: openEmergencyAccess
+      summary: "See somebody who refused, in an emergency: for an hour, their decision does not count for the caller"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subject:
+                  type: string
+                  description: The ID of the person.
+                subjectType:
+                  type: string
+                  description: The object type of the person. Required if the packs have emergency access to more than one.
+                reason:
+                  type: string
+                  maxLength: 1000
+                  description: Why. It is kept with the access.
+              required:
+                - subject
+                - reason
+      responses:
+        "200":
+          description: Opened
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      subjectType:
+                        type: string
+                      subject:
+                        type: string
+                      purpose:
+                        type: string
+                      expiresAt:
+                        type: string
+                        format: date-time
+                    required:
+                      - id
+                      - subjectType
+                      - subject
+                      - purpose
+                      - expiresAt
+                required:
+                  - data
+        "400":
+          description: Something is missing, or the packs have no emergency access to this type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The caller lacks the permission that the pack names for it, or there is nobody with this ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Failed"
+  /api/v1/emergency-access/{id}:
+    delete:
+      tags:
+        - Governance
+      operationId: endEmergencyAccess
+      summary: "End it before the hour is over: all that the caller has open to this person"
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Ended, or it had ended already
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: The caller has opened no such access
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/Failed"
 components:
   schemas:
     Customer:
@@ -12058,7 +12159,8 @@ components:
                 EFFECT_EXECUTION_ERROR, CARDINALITY_VIOLATION, VERSION_CONFLICT, OPTIMISTIC_LOCK_FAILED, NOT_FOUND,
                 OBJECT_NOT_FOUND, LINK_NOT_FOUND, TYPE_NOT_FOUND, OBJECT_SET_NOT_FOUND, MANIFEST_NOT_FOUND,
                 RATE_LIMITED, QUOTA_EXCEEDED, INTERNAL_ERROR, PROVIDER_ERROR, NOT_CONFIGURED, CONSENT_WRITE_FAILED,
-                RELATIONSHIP_WRITE_FAILED, OPERATION_TIMEOUT, or one that a storage provider adds
+                EMERGENCY_ACCESS_WRITE_FAILED, RELATIONSHIP_WRITE_FAILED, OPERATION_TIMEOUT, or one that a storage
+                provider adds
             category:
               type: string
               description: One of validation, authorization, consent, conflict, rate_limit, quota, not_found, system, timeout

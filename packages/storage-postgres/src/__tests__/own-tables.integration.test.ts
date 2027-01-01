@@ -101,6 +101,10 @@ describe.skipIf(!PG_TEST_URL)('the tables of the platform itself', () => {
         request.release();
       }
     }
+    // One that a later release adds is made, though the types of the packs are the same.
+    await provider.pool.query('DROP TABLE access.emergency');
+    await provider.applySchema(ctx, schema);
+    expect((await provider.pool.query('SELECT 1 FROM access.emergency')).rows).toEqual([]);
     await provider.pool.query('DROP TABLE public._declared_types, public._domain_packs, public.ward, public.ward_history');
   }, 30_000);
 

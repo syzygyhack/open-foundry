@@ -66,6 +66,7 @@ export { PostgresConsentStore } from './consent/postgres-consent-store.js';
 // ─── Grants ───
 export { PostgresGrantStore } from './access/grants.js';
 export type { Grant } from './access/grants.js';
+export { PostgresEmergencyStore } from './access/emergency.js';
 export { createAccessSql, PostgresAccess } from './access/index.js';
 export type { AccessSql, AccessSqlOptions, Caller, ConsentRules, Standing, SubjectSource } from './access/index.js';
 export type { VisibleObjects } from './access/postgres-access.js';

@@ -2129,7 +2129,7 @@ Permissions, grants and consent are in the same database as the objects. If it c
 
 ### 7.2 Audit Trail
 
-> **Partly built.** Actions, relationship changes and consent records are audited. Reads, queries and some refused actions are not. The record of an action is written after it has been committed. Retention cannot be configured.
+> **Partly built.** Actions, relationship changes, consent records and emergency access are audited. Reads, queries and some refused actions are not. The record of an action is written after it has been committed. Retention cannot be configured.
 
 Every operation produces an immutable audit record.
 
@@ -2169,9 +2169,10 @@ interface AuditRecord {
     consentDecision?: 'granted' | 'denied' | 'not_required';
     subject?: string;                        // Of a grant
     relation?: string;
-    subjectType?: string;                    // Of a consent
+    subjectType?: string;                    // Of a consent, and of emergency access
     purpose?: string;
     decision?: string;
+    emergencyAccess?: string;                // The ID of one that was opened (`create`) or ended (`update`)
     consent?: { subjectType: string; subject: string; purpose: string; decision: string }[];  // That an action recorded
   };
 }
@@ -2181,7 +2182,7 @@ An audit record MUST NOT hold the values of fields, evidence of consent, or text
 
 Audit records are stored in an append-only log, separate from the ontology store. The database refuses to modify or delete them. The one exception is that the values in a record of v0.4 can be taken out. Retention is configurable per deployment.
 
-A grant, a revocation or a decision about consent that is made through the API is stored in one transaction with its audit record. If the record cannot be stored, nothing has changed. The record of an action, which can also hold decisions, is written just after it commits.
+A grant, a revocation, a decision about consent, or emergency access that is opened or ended through the API is stored in one transaction with its audit record. If the record cannot be stored, nothing has changed. The record of an action, which can also hold decisions, is written just after it commits.
 
 Audit records MUST include the OpenTelemetry `traceId` so that they can be correlated with distributed traces for debugging.
 
@@ -2309,15 +2310,13 @@ Consent is taken back by recording a `DENY`:
 
 #### 7.3.5 What a Refusal Does Not Stop
 
-> **Partly built.** There is no emergency access yet.
-
 A pack can say where a refusal must not stand in the way:
 
 | Declaration | Meaning |
 |---|---|
 | `@param(despiteRefusal: true)` | The action goes on although a person whom the object is about refused, or has decided nothing. Nobody is asked |
 | `@link(showWithheld: true)` | The list has a withheld object in its place, with its ID and `_consentRestricted: true`, and every other field null, as if it was asked for by its ID. Otherwise it is left out |
-| `dataSubjects.<Type>.emergencyAccess` | The permission with which somebody can see a person who refused, in an emergency |
+| `dataSubjects.<Type>.emergencyAccess` | The permission with which somebody can see a person who refused, in an emergency. Without it there is no emergency access to people of this type |
 
 1. `despiteRefusal` MUST be on an object that is about a data subject, in the pack that names that subject under `dataSubjects`.
 2. It is for what the parameter gives, and for nothing else. If the action reaches the same person in another way (by another parameter, a path, or a link that it deletes), their consent is needed there as always, unless that parameter has `despiteRefusal` too. The caller needs the permission of the parameter all the same.
@@ -2325,6 +2324,15 @@ A pack can say where a refusal must not stand in the way:
    Events and webhooks of the action are sent for those who refused, too.
 3. `showWithheld` MUST be on a list of objects that are about data subjects, by a link type that can lead to several of them. It is for that field in GraphQL. Links themselves are still left out (Section 7.3.1), and what the caller has no permission for never shows.
 4. The two arguments are `true`, or left out.
+
+**Emergency access.** `openEmergencyAccess` (GraphQL) and `POST /api/v1/emergency-access` take a person and a `reason`. For one hour the decision of this person, an opt-out, or the lack of a decision does not count for the user who opened it, for the purpose of the type of the person.
+
+1. It gives no permission. Whoever opens it MUST have the permission that the pack names, on that person. Without it, or if there is nobody with this ID, the answer is the same: `FORBIDDEN`.
+2. It counts wherever consent does: for the person and for records about them, in lists, totals, links, histories, actions, subscriptions, FHIR and CDM. A record that is about somebody else too still needs their consent.
+3. It ends after an hour, or when the one who opened it ends it, with `endEmergencyAccess` or `DELETE /api/v1/emergency-access/{id}`. This ends all that they have open to this person. To end one that is over changes nothing.
+4. Somebody who loses the permission that opened it within the hour keeps the access to what they still have another permission for, such as the record of a discharge.
+5. Opening and ending are stored together with their audit record, or not at all. An attempt without permission is audited, without the ID that was given. The reason is kept with the access, in `access.emergency`, and is not in the audit.
+6. The refusal itself stays on record, and counts for everybody else.
 
 ### 7.4 Authentication
 
@@ -2713,7 +2721,7 @@ Codes of the platform:
 | `rate_limit` | `RATE_LIMITED` |
 | `quota` | `QUOTA_EXCEEDED` |
 | `not_found` | `NOT_FOUND`, `OBJECT_NOT_FOUND`, `LINK_NOT_FOUND`, `TYPE_NOT_FOUND`, `OBJECT_SET_NOT_FOUND`, `MANIFEST_NOT_FOUND` |
-| `system` | `INTERNAL_ERROR`, `PROVIDER_ERROR`, `NOT_CONFIGURED`, `CONSENT_WRITE_FAILED`, `RELATIONSHIP_WRITE_FAILED` |
+| `system` | `INTERNAL_ERROR`, `PROVIDER_ERROR`, `NOT_CONFIGURED`, `CONSENT_WRITE_FAILED`, `RELATIONSHIP_WRITE_FAILED`, `EMERGENCY_ACCESS_WRITE_FAILED` |
 | `timeout` | `OPERATION_TIMEOUT` |
 
 None of them goes away or changes its category within a major version; new ones can come. A storage provider may add its own.

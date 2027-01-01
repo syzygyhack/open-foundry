@@ -1,4 +1,4 @@
-import type { DataSubjects, ObjectManager, LinkManager, ObjectSetManager } from '@openfoundry/engine';
+import type { ObjectManager, LinkManager, ObjectSetManager } from '@openfoundry/engine';
 import type { ActionExecutor, ActionManifest } from '@openfoundry/actions';
 import type {
   AuditWriter,
@@ -7,7 +7,8 @@ import type {
 } from '@openfoundry/security';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type { ConsentManager, RequestContext, StorageProvider } from '@openfoundry/spi';
-import type { PostgresGrantStore } from '@openfoundry/storage-postgres';
+import type { CompiledPacks } from '@openfoundry/packs';
+import type { PostgresEmergencyStore, PostgresGrantStore } from '@openfoundry/storage-postgres';
 import type { Access } from '../access.js';
 
 /**
@@ -37,6 +38,8 @@ export interface ApiDependencies {
   storage: StorageProvider;
   /** Where grants are kept. */
   grants: PostgresGrantStore;
+  /** Where emergency access to somebody who refused is kept. */
+  emergencies: PostgresEmergencyStore;
   manifestRegistry?: ManifestRegistry;
   objectSetManager?: ObjectSetManager;
   /**
@@ -57,7 +60,7 @@ export interface ApiDependencies {
    */
   consentRecorderRoles?: readonly string[];
   /** The types of people whose consent counts, as the packs say, and what reads of them and actions on them are for. */
-  dataSubjects: DataSubjects;
+  dataSubjects: CompiledPacks['dataSubjects'];
   /** What consent can be recorded for, as the packs say. */
   consentPurposes: readonly string[];
   /**

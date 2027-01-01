@@ -39,6 +39,7 @@ import {
 } from '../cdm/index.js';
 import { applyRelationshipChange } from '../relationships/router.js';
 import { applyConsentRecord } from '../consent/router.js';
+import { endEmergencyAccess, openEmergencyAccess } from '../emergency/router.js';
 import { ACTION_RESULT, jsonSchemaOf, parametersOf } from '../json-schema.js';
 import { changeSavedSet, checkSavedSet } from '../object-sets.js';
 
@@ -245,6 +246,7 @@ export function generateResolvers(
 
   // Consent record resolver (v0.2.0 A2).
   generateConsentResolvers(resolvers, deps);
+  generateEmergencyResolvers(resolvers, deps);
 
   return { resolvers, pubsub };
 }
@@ -715,6 +717,17 @@ function generateConsentResolvers(resolvers: ResolverMap, deps: ApiDependencies)
     }
     return result.data;
   };
+}
+
+/** As the REST routes `/api/v1/emergency-access`. */
+function generateEmergencyResolvers(resolvers: ResolverMap, deps: ApiDependencies): void {
+  const answer = async <T>(result: ReturnType<typeof openEmergencyAccess> | ReturnType<typeof endEmergencyAccess>, { requestContext: { traceId } }: ResolverContext): Promise<T> => {
+    const done = await result.catch((err: unknown) => { throw wrapError(err, traceId); });
+    if (!done.ok) throw createOpenFoundryError({ code: done.code, category: done.category, message: done.message, retryable: done.category === 'system', traceId });
+    return done.data as T;
+  };
+  resolvers['Mutation']!['openEmergencyAccess'] = (_parent: unknown, { input }: { input: unknown }, ctx: ResolverContext) => answer(openEmergencyAccess(deps, input, ctx), ctx);
+  resolvers['Mutation']!['endEmergencyAccess'] = (_parent: unknown, { id }: { id: string }, ctx: ResolverContext) => answer(endEmergencyAccess(deps, id, ctx), ctx);
 }
 
 function objectSetToGraphQL(def: {

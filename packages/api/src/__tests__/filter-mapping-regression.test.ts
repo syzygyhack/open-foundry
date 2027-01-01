@@ -56,6 +56,7 @@ function mockDeps(): ApiDependencies {
     access: accessThrough(objectManager),
     fields: new FieldPermissions(),
     grants: {} as ApiDependencies['grants'],
+    emergencies: {} as unknown as ApiDependencies['emergencies'],
     consentService: {} as ApiDependencies['consentService'],
     linkManager: {} as ApiDependencies['linkManager'],
     actionExecutor: {} as ApiDependencies['actionExecutor'],

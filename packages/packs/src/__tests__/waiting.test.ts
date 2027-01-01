@@ -39,7 +39,7 @@ const WORKS = [
   '@link', '@link(type)', '@link(direction)', '@link(history)', '@link(showWithheld)',
   '@relation', '@relation(name)',
   ...of('pack', `format name version namespace description dependencies capabilities dataSubjects consentPurposes
-    schema actions permissions fieldPermissions seeds dataSubject.purpose dataSubject.exemption`),
+    schema actions permissions fieldPermissions seeds dataSubject.purpose dataSubject.exemption dataSubject.emergencyAccess`),
   ...of('field-permissions', 'objectType alwaysVisible fieldsByRole hidden'),
   ...of('seeds', 'objects objects.type objects.ref objects.fields links links.type links.from links.to links.fields'),
   ...of('action', `action preconditions preconditions.expr preconditions.error effects sideEffects
@@ -66,7 +66,7 @@ describe('the words of a pack', () => {
 
   it('that wait are these', () => {
     expect(Object.keys(WAITING).sort()).toEqual([
-      '@computed', '@indexed, beside @searchable', '@objectType(auditReads)', 'action: webhook.object', 'pack: dataSubject.emergencyAccess',
+      '@computed', '@indexed, beside @searchable', '@objectType(auditReads)', 'action: webhook.object',
     ].sort());
   });
 });

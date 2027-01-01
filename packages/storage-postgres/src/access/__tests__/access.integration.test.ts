@@ -376,6 +376,46 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect(await ask(setup, question, true)).toBe(expected);
   });
 
+  // ── Emergency access of ann to patient p ──
+
+  const inEmergency = (f: Facts): AccessSql => accessSql(f, { consent: { ...consent, emergencies: ['patient'] } });
+  const open = (options: { type?: string; id?: string; purpose?: string; user?: string; tenant?: string; minutes?: number; ended?: boolean } = {}): Setup => (f) => {
+    const { type = 'Patient', id = 'p', purpose = CARE, ...rest } = options;
+    return f.emergency(type, id, purpose, rest);
+  };
+  const refused = person(decide('refused'));
+  const twoPeople = (type: string, q: string): Setup => all(people({ p: 'refused', q }), about(type, ['p', 'q']));
+  it.each<[string, boolean, Question, Setup]>([
+    ['one who refused', true, PATIENT, all(refused, open())],
+    ['one who has not decided', true, PATIENT, all(person(), open())],
+    ['one who opted out, for a carer', true, PATIENT, all(person(carer(), optOut()), open())],
+    ['one whose decision could not be placed', true, PATIENT, all(person(decide('unplaced')), open())],
+    ['one who granted it', true, PATIENT, all(person(decide('granted')), open())],
+    ['a user without permission', false, { ...PATIENT, user: 'bob' }, all(refused, open({ user: 'bob' }))],
+    ['opened by somebody else', false, PATIENT, all(refused, open({ user: 'bob' }))],
+    ['to somebody else', false, PATIENT, all(refused, (f) => f.object('Patient', 'q'), open({ id: 'q' }))],
+    ['to somebody of another type with the same ID', false, PATIENT, all(refused, open({ type: 'Customer' }))],
+    ['in another tenant', false, PATIENT, all(refused, open({ tenant: 't2' }))],
+    ['for another purpose', false, PATIENT, all(refused, open({ purpose: KYC }))],
+    ['run out', false, PATIENT, all(refused, open({ minutes: -1 }))],
+    ['ended', false, PATIENT, all(refused, open({ ended: true }))],
+    ['run out, and another to somebody else', false, PATIENT, all(refused, open({ minutes: -1 }), open({ id: 'q' }))],
+    ['ended, and another that is open', true, PATIENT, all(refused, open({ ended: true }), open())],
+    ...['Transfer', 'Referral', 'Report', 'Notice'].map((type): [string, boolean, Question, Setup] => [`a ${type} about them`, true, record(type), all(people({ p: 'refused' }), about(type, ['p']), open())]),
+    ...['Report', 'Notice'].flatMap((type): [string, boolean, Question, Setup][] => [
+      [`a ${type} about them and somebody else who refused`, false, record(type), all(twoPeople(type, 'refused'), open())],
+      [`a ${type} about them and somebody who consents`, true, record(type), all(twoPeople(type, 'granted'), open())],
+      [`a ${type} about two, with access to both`, true, record(type), all(twoPeople(type, 'refused'), open(), open({ id: 'q' }))],
+      [`a ${type} linked to them twice`, true, record(type), all(people({ p: 'refused' }), about(type, ['p', 'p']), open())],
+    ]),
+    ['an account that is about a customer who refuses too', false, ACCOUNT, all(account(decide('refused'), customer('refused')), open())],
+    ['a type that has no emergency access', false, CUSTOMER, all(account(customer('refused')), open({ type: 'Customer', id: 'c', purpose: KYC }))],
+  ])('emergency access, %s: %s', async (_what, expected, question, setup) => {
+    expect(await ask(setup, question, true, inEmergency)).toBe(expected);
+    // Without it in the packs, the same facts give nothing more than a decision does.
+    if (expected && !_what.includes('granted')) expect(await ask(setup, question, true)).toBe(false);
+  });
+
   it('asks a patient and a customer with one ID apart', async () => {
     const same = (patient: string, other: string): Setup => async (f) => {
       await f.object('Patient', 'x');

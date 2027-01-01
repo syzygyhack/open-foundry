@@ -8,6 +8,8 @@ import type { AggregateQuery, AggregateResult, FilterExpression, ObjectPage, Ont
 import { accessTypeName } from '@openfoundry/odl';
 import type { PostgresStorageProvider } from '../postgres-storage-provider.js';
 import { withRetry } from '../retry.js';
+import { resolveQueryable } from '../transactions/index.js';
+import { pgTransactionOf } from '../transactions/spi-transactions.js';
 import type { AccessSql, ReadFrom } from './index.js';
 import { SMALL } from './lists.js';
 import type { AccessChange } from './lock.js';
@@ -54,6 +56,14 @@ export class PostgresAccess {
   async standing(caller: Caller, permission: string, type: string, ids: readonly string[]): Promise<Map<string, Standing>> {
     const rows = await this.ask<{ _id: string; consented: boolean }>(this.sql.standing(accessTypeName(type), permission), caller, ids);
     return new Map(rows.map(({ _id, consented }) => [_id, consented ? 'allowed' : 'withheld']));
+  }
+
+  /** Whether the caller has the permission on the object, whoever consents, asked within a transaction of `change`. */
+  async permits(caller: Caller, permission: string, type: string, id: string, txn: Transaction): Promise<boolean> {
+    const { tenantId, userId } = known(caller);
+    const db = resolveQueryable(this.storage.pool, pgTransactionOf(this.storage.pool, txn));
+    const { rows } = await db.query<{ allowed: boolean }>(this.sql.permissionOnly.check(accessTypeName(type), permission), [tenantId, userId, id]);
+    return rows[0]!.allowed;
   }
 
   /** Of these objects, deleted or not, those for which everybody whom they are about, or whom their links name, consents. It says nothing about permission. */

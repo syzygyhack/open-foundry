@@ -555,13 +555,13 @@ actions stopped by a precondition are not in it.
 | `id`, `timestamp`, `trace_id` | The record, when it was written, and the request, as in the logs |
 | `tenant_id` | The tenant. Null in an old record whose tenant is not certain |
 | `actor_type`, `actor_id`, `actor_roles`, `actor_ip` | Who |
-| `op_type` | `action`; `link` and `unlink` for a grant and its end; `update` for a consent |
+| `op_type` | `action`; `link` and `unlink` for a grant and its end; `update` for a consent; `create` and `update` for emergency access that is opened and ended |
 | `op_action_type`, `op_action_id` | The action, and the ID of this one. The versions of objects that it wrote have that ID in `_written_by` |
-| `op_object_type`, `op_object_id` | What a grant or a refusal is about. For a consent, `consent` and the person |
+| `op_object_type`, `op_object_id` | What a grant or a refusal is about. For a consent, `consent` and the person; for emergency access, `emergency_access` and the person |
 | `pack`, `pack_version` | Whose action it was |
 | `changes` | What an action wrote: `[{ "type", "id", "change", "before", "after", "fields" }]`. `change` is `created`, `updated` or `deleted`, `before` and `after` are versions, and `fields` the names of the fields that it wrote. A link also has its ends, `from` and `to` |
 | `code` | Why it was refused or failed, such as `CONSENT_DENIED` |
-| `detail` | `result`: `success`, `denied` or `error`. For a grant `subject` and `relation`; for a consent `subjectType`, `purpose` and `decision`. Consents that an action recorded are in `consent` |
+| `detail` | `result`: `success`, `denied` or `error`. For a grant `subject` and `relation`; for a consent `subjectType`, `purpose` and `decision`. Consents that an action recorded are in `consent`. For emergency access `subjectType`, `purpose`, and its ID in `emergencyAccess`, by which `access.emergency` has the reason |
 
 No record holds a value, evidence, or the text of an error. What a field held is in the history of the
 object, by the version. An ID that somebody typed is only recorded if it was found in their tenant, or if they were allowed to

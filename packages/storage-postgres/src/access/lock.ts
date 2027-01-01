@@ -30,7 +30,8 @@ export type AccessChange =
   | { kind: 'endLink'; link: string }
   | { kind: 'setField'; type: string; field: string }
   | { kind: 'decision'; decision: 'granted' | 'refused' | 'unplaced' | 'withdrawn' }
-  | { kind: 'optOut'; optedOut: boolean };
+  | { kind: 'optOut'; optedOut: boolean }
+  | { kind: 'emergency'; change: 'opened' | 'ended' };
 
 type LockRules = Pick<AccessSqlOptions, 'schema' | 'sources' | 'consent'>;
 
@@ -75,6 +76,8 @@ function takesAccessAway(change: AccessChange, { schema, sources, consent }: Loc
       return change.decision !== 'granted';
     case 'optOut':
       return change.optedOut !== false;
+    case 'emergency':
+      return change.change !== 'opened';
     default:
       throw new Error(`Access lock: not a known change: ${JSON.stringify(change satisfies never)}`);
   }

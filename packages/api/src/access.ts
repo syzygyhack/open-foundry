@@ -10,7 +10,7 @@ import type { AccessSql, AccessSqlOptions, PostgresAccess, SubjectSource } from 
 import { createAccessSql } from '@openfoundry/storage-postgres';
 
 /** What the API asks about access. `PostgresAccess` answers; the names are so that a test can. */
-export type Access = Pick<PostgresAccess, 'everyoneMay' | 'standing' | 'consenting' | 'allowing' | 'visible' | 'change'>;
+export type Access = Pick<PostgresAccess, 'everyoneMay' | 'standing' | 'consenting' | 'allowing' | 'visible' | 'change' | 'permits'>;
 
 type People = CompiledPacks['dataSubjects'];
 
@@ -45,6 +45,7 @@ export function accessSqlOf(
     consent: {
       subjects: Object.fromEntries(schema.objectTypes.map((type) => [accessTypeName(type.name), subjectsOf(schema, type, dataSubjects)])),
       purposes: Object.fromEntries(people.map(([type, { purpose }]) => [type, purpose])),
+      emergencies: people.flatMap(([type, { emergencyAccess }]) => (emergencyAccess === undefined ? [] : [type])),
       ...(exemption && { exemptions: Object.fromEntries(people.flatMap(([type, subject]) => (subject.exemption === undefined ? [] : [[type, subject.exemption]]))) }),
     },
   });

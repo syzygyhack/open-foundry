@@ -8,5 +8,4 @@ export const WAITING: Readonly<Record<string, string>> = {
   '@indexed, beside @searchable': 'only one of the two indexes is made',
   '@objectType(auditReads)': 'reads are not audited',
   'action: webhook.object': 'the receiver is not told which object the webhook is about',
-  'pack: dataSubject.emergencyAccess': 'there is no emergency access',
 };

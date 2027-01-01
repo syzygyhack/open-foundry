@@ -363,6 +363,9 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **Emergency access to somebody who refused.** `openEmergencyAccess` in GraphQL, or `POST /api/v1/emergency-access`, with a reason: for an hour the refusal of one person does not count for the user who opened it.
+  They need the permission that the pack names with `emergencyAccess` under `dataSubjects`; in the NHS pack it is `editor`, which whoever is assigned to the ward has. It gives no permission by itself, and is in the audit.
+  `endEmergencyAccess` or `DELETE /api/v1/emergency-access/{id}` ends it earlier. The names are taken: no pack can have a type `EmergencyAccess`.
 - **A pack can say where a refusal of consent does not stand in the way.** With `@param(despiteRefusal: true)` an action goes on for somebody who refused, as discharge and transfer do in the NHS pack: a ward
   could not discharge them. With `@link(showWithheld: true)` a list says that somebody is withheld.
 - **A recorded decision about consent says who recorded it,** and the type of the person: columns `recorded_by` and `subject_type` of `consent.consent_records`. They are empty in older records.

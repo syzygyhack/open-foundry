@@ -19,16 +19,16 @@ const PLATFORM_TYPES = new Set([
   'PageInfo', 'Pagination', 'ErrorResponse', 'SortDirection', 'ChangeType', 'AffectedObject', 'ToolKind', 'ToolDescriptor',
   'ActionError', 'ActionReference', 'AggregateFunction', 'AggregateGroup', 'AggregateResult',
   'AuditRecord', 'BulkActionJob', 'BulkItemError', 'BulkJob', 'BulkJobStatus', 'BulkProgress', 'BulkSummary',
-  'ConsentDecision', 'ConsentRecord', 'ConsentResult', 'ObjectSet', 'RelationshipResult', 'SearchHit', 'SearchResult', 'User',
+  'ConsentDecision', 'ConsentRecord', 'ConsentResult', 'EmergencyAccess', 'ObjectSet', 'RelationshipResult', 'SearchHit', 'SearchResult', 'User',
 ]);
 
 /** Further names of the platform, by where they are. */
 const PLATFORM_CLAIMS = {
   // No pack can use these endings itself, but its types and actions make such names.
-  type: ['AggregateFieldInput', 'BulkActionInput', 'ConsentInput', 'CreateObjectSetInput', 'RelationshipInput', 'ToolFilter', 'UpdateObjectSetInput'],
+  type: ['AggregateFieldInput', 'BulkActionInput', 'ConsentInput', 'CreateObjectSetInput', 'EmergencyAccessInput', 'RelationshipInput', 'ToolFilter', 'UpdateObjectSetInput'],
   query: ['availableTools', 'objectSet', 'objectSets', 'cdmMetadata', 'cdmRecord', 'cdmRecords', 'cdmEncounters', 'searchAll', 'bulkActionJob', 'bulkActionJobs'],
-  mutation: ['createObjectSet', 'updateObjectSet', 'deleteObjectSet', 'grantRelationship', 'revokeRelationship', 'recordConsent', 'revokeConsent', 'submitBulkAction', 'cancelBulkAction'],
-  path: ['actions', 'admin', 'audit', 'bulk', 'cdm', 'consent', 'object-sets', 'objectSets', 'openapi.json', 'relationships', 'search'],
+  mutation: ['createObjectSet', 'updateObjectSet', 'deleteObjectSet', 'grantRelationship', 'revokeRelationship', 'recordConsent', 'revokeConsent', 'openEmergencyAccess', 'endEmergencyAccess', 'submitBulkAction', 'cancelBulkAction'],
+  path: ['actions', 'admin', 'audit', 'bulk', 'cdm', 'consent', 'emergency-access', 'object-sets', 'objectSets', 'openapi.json', 'relationships', 'search'],
   access: ['user'],
 };
 

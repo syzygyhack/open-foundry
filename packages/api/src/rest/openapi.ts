@@ -228,6 +228,30 @@ function governancePaths(): Json {
         },
       },
     },
+    '/api/v1/emergency-access': {
+      post: {
+        tags: ['Governance'], operationId: 'openEmergencyAccess',
+        summary: 'See somebody who refused, in an emergency: for an hour, their decision does not count for the caller',
+        requestBody: {
+          required: true,
+          content: json(object({
+            subject: { type: 'string', description: 'The ID of the person.' },
+            subjectType: { type: 'string', description: 'The object type of the person. Required if the packs have emergency access to more than one.' },
+            reason: { type: 'string', maxLength: 1000, description: 'Why. It is kept with the access.' },
+          }, ['subject', 'reason'])),
+        },
+        responses: {
+          '200': answer('Opened', object({ data: object({ id: { type: 'string' }, subjectType: { type: 'string' }, subject: { type: 'string' }, purpose: { type: 'string' }, expiresAt: { type: 'string', format: 'date-time' } }) })),
+          ...refusals({ '400': 'Something is missing, or the packs have no emergency access to this type', '403': 'The caller lacks the permission that the pack names for it, or there is nobody with this ID' }), ...ALWAYS,
+        },
+      },
+    },
+    '/api/v1/emergency-access/{id}': {
+      delete: {
+        tags: ['Governance'], operationId: 'endEmergencyAccess', summary: 'End it before the hour is over: all that the caller has open to this person', parameters: [ID],
+        responses: { '204': { description: 'Ended, or it had ended already' }, ...refusals({ '404': 'The caller has opened no such access' }), ...ALWAYS },
+      },
+    },
   };
 }
 

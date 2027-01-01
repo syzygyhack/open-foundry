@@ -163,6 +163,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     access: accessThrough(objectManager),
     fields: new FieldPermissions(),
     grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
+    emergencies: {} as unknown as ApiDependencies['emergencies'],
     authenticator: {} as unknown as ApiDependencies['authenticator'],
     manifestRegistry: {
       get: (name: string) => ({

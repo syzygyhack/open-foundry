@@ -28,6 +28,8 @@ describe('which lock a change needs', () => {
     ['exclusive', { kind: 'revoke' }],
     ['shared', { kind: 'createObject' }],
     ['exclusive', { kind: 'deleteObject' }],
+    ['shared', { kind: 'emergency', change: 'opened' }],
+    ['exclusive', { kind: 'emergency', change: 'ended' }],
     ['shared', { kind: 'createLink', link: 'AdmittedTo' }],
     ['exclusive', { kind: 'createLink', link: 'ReportAbout' }],
     // A new report about someone known; then someone new, named in a report that exists.

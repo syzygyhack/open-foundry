@@ -44,6 +44,8 @@ export interface ConsentRules {
    * or an opt-out still counts. Relations by type of person.
    */
   exemptions?: Readonly<Record<string, string>>;
+  /** The types of people to whom a user can have emergency access, for which their decision does not count. */
+  emergencies?: readonly string[];
 }
 
 export interface AccessSqlOptions {
@@ -161,6 +163,20 @@ export function generateAccessDDL(accessSchema = 'access'): string[] {
   "recorded_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY ("tenant_id", "subject_type", "subject_id")
 );`,
+    // Each stays, as a record, when it has ended or run out.
+    `CREATE TABLE IF NOT EXISTS ${schema}."emergency" (
+  "id" TEXT PRIMARY KEY,
+  "tenant_id" TEXT NOT NULL,
+  "user_id" TEXT NOT NULL,
+  "subject_type" TEXT NOT NULL,
+  "subject_id" TEXT NOT NULL,
+  "purpose" TEXT NOT NULL,
+  "reason" TEXT NOT NULL,
+  "opened_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  "expires_at" TIMESTAMPTZ NOT NULL,
+  "ended_at" TIMESTAMPTZ
+);`,
+    `CREATE INDEX IF NOT EXISTS "idx_emergency_open" ON ${schema}."emergency" ("tenant_id", "user_id", "subject_type", "expires_at") WHERE "ended_at" IS NULL;`,
     ...generateImportDDL(schema),
   ];
 }
@@ -186,6 +202,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
   const subjectsOf = new Map(Object.entries(consent?.subjects ?? {}));
   const purposes = new Map(Object.entries(consent?.purposes ?? {}));
   const exemptions = new Map(Object.entries(consent?.exemptions ?? {}));
+  const emergencies = new Set(consent?.emergencies ?? []);
   const isPerson = (type: string): boolean => subjectsOf.get(type)?.some(({ kind }) => kind === 'self') ?? false;
 
   const typeName = (type: string): string => {
@@ -244,6 +261,16 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     `${alias}."tenant_id" = ${TENANT}`,
     `${alias}."subject_type" = ${literal(typeName(type))}`,
     `${alias}."subject_id" = ${id}`,
+  ];
+
+  /** What this user has open now to people of this type, for the purpose that their consent is asked for. */
+  const emergency = (alias: string, type: string): string[] => [
+    `${alias}."tenant_id" = ${TENANT}`,
+    `${alias}."user_id" = ${USER}`,
+    `${alias}."subject_type" = ${literal(typeName(type))}`,
+    `${alias}."purpose" = ${escapeLiteral(purposes.get(type)!)}`,
+    `${alias}."ended_at" IS NULL`,
+    `${alias}."expires_at" > now()`,
   ];
 
   // ── Putting them together ──
@@ -333,7 +360,11 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
       `NOT EXISTS (${read('1', `${accessSchema}."opt_outs" "_x"`, optOut('"_x"', type, `${row}."_id"`))} OFFSET 0)`,
       ...(relation === held ? [] : [permits(type, relation, row)]),
     ].join(' AND ');
-    return `CASE COALESCE(${decided}, 'none') WHEN 'granted' THEN TRUE WHEN 'none' THEN (${exempt}) ELSE FALSE END`;
+    const allows = `CASE COALESCE(${decided}, 'none') WHEN 'granted' THEN TRUE WHEN 'none' THEN (${exempt}) ELSE FALSE END`;
+    if (!emergencies.has(type)) return allows;
+    // First whether the user has any, which is asked once for a query: hardly anybody has.
+    const open = (more: string[]): string => `EXISTS (${read('1', `${accessSchema}."emergency" "_e"`, [...emergency('"_e"', type), ...more])}`;
+    return `(${allows} OR ((SELECT ${open([])})) AND ${open([`"_e"."subject_id" = ${row}."_id"`])} OFFSET 0)))`;
   };
 
   /**
@@ -433,7 +464,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     pathsOf(type, relation);
     if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
   }
-  for (const type of purposes.keys()) if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
+  for (const type of [...purposes.keys(), ...emergencies]) if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
   for (const [type, subjects] of subjectsOf) {
     if (isPerson(type) && !purposes.get(type)) throw new Error(`Consent: it is not said for what the consent of "${type}" is asked`);
     for (const subject of subjects) {

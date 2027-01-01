@@ -18,10 +18,12 @@ capabilities:
 
 # Reads of patients, and actions on them, need consent for this purpose. Who may view the
 # patient needs no recorded decision, where the deployment allows that (NHS Act 2006, s251).
+# Who may edit the patient can see one who refused for an hour, in an emergency.
 dataSubjects:
   Patient:
     purpose: DIRECT_CARE
     exemption: viewer
+    emergencyAccess: editor
 
 # What else consent can be recorded for.
 consentPurposes:
