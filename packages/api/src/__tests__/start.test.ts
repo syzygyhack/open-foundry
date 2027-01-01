@@ -130,6 +130,19 @@ describe('a setting that is a number', () => {
   });
 });
 
+it.skipIf(!PG_TEST_URL)('a gateway stays when the database cuts its idle connections, as in a restart or a failover', { timeout: 60_000 }, async ({ onTestFinished }) => {
+  const { POSTGRES_URL, sql, drop } = await database(`start_cut_${process.pid}`);
+  onTestFinished(drop);
+  await withGateway({ ...BASE, NODE_ENV: 'development', POSTGRES_URL }, async (url) => {
+    const status = async () => (await fetch(`${url}/api/v1/customers`)).status;
+    expect(await status()).toBe(200);
+    const cut = await sql('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()');
+    expect(cut.length).toBeGreaterThan(0);
+    await new Promise((done) => { setTimeout(done, 500); });
+    expect(await status()).toBe(200);
+  });
+});
+
 it.skipIf(!PG_TEST_URL)('a gateway on a database of v0.4 brings over who was given what, and needs OpenFGA no more after that', { timeout: 120_000 }, async ({ onTestFinished }) => {
   const { POSTGRES_URL, sql, drop } = await database(`start_import_${process.pid}`);
   onTestFinished(drop);

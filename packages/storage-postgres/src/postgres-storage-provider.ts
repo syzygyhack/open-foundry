@@ -263,6 +263,10 @@ export class PostgresStorageProvider implements StorageProvider {
       // permission check takes far longer than running it.
       options: '-c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=1 -c jit=off',
     } satisfies PoolConfig);
+    // A restart or a failover of the database cuts every connection. Without somebody who listens, that ends the
+    // process. The pool opens new ones, and a transaction that was on one fails with its next query.
+    this._pool.on('connect', (client) => { client.on('error', (err) => { logger.warn({ err: err.message }, 'The database has closed a connection'); }); });
+    this._pool.on('error', () => undefined);
     this._dataSchema = config.dataSchema ?? 'public';
     this._defaultIsolationLevel = config.defaultIsolationLevel ?? 'READ COMMITTED';
 
