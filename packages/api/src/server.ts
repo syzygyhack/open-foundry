@@ -33,7 +33,7 @@ import helmet from 'helmet';
 import { expressMiddleware } from '@as-integrations/express5';
 import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore } from '@openfoundry/storage-postgres';
+import { PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore, importAccess } from '@openfoundry/storage-postgres';
 import {
   ObjectManager,
   LinkManager,
@@ -72,6 +72,7 @@ import {
   linkTupleMapOf,
   writeAccessModel,
   missingSettings,
+  readTuples,
   wholeNumber,
 } from './config.js';
 import { settleMode } from './environment.js';
@@ -415,6 +416,20 @@ async function main(): Promise<void> {
         const message = err instanceof Error ? err.message : 'unknown';
         if (!message.includes('does not exist')) logger.warn({ err: message, linkType: l.type }, 'Seed: failed to remove ReBAC tuple');
       }
+    }
+  }
+
+  // ── What v0.4 kept in OpenFGA, and decisions about consent without a type of person ──
+  // Before anybody is served, and once. The permission checks in SQL will read it. A gateway with
+  // older packs, as in the middle of an update, leaves it to one that knows all types.
+  if (storage instanceof PostgresStorageProvider && !outdated) {
+    const [url, store] = [process.env['OPENFGA_URL'], process.env['OPENFGA_STORE_ID']];
+    const imported = await importAccess(storage.pool, {
+      schema, sources: relations, grantable: grantAllowlist, people: [...dataSubjects.keys()], ...(!isDev && url && store && { tuples: readTuples(url, store) }),
+    });
+    if (imported) {
+      logger.info(`Access: imported ${imported.grants} grant(s), ${imported.decisions} decision(s) about consent and ${imported.optOuts} opt-out(s)`);
+      if (imported.report > 0) logger.warn(`Access: ${imported.report} line(s) of what was imported are not certain, and give nobody access. See the table access.import_report`);
     }
   }
 

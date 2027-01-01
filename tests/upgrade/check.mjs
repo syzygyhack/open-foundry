@@ -112,6 +112,30 @@ try {
     // Fails if the records can be deleted.
     sql("DO $$ BEGIN DELETE FROM audit.audit_records; RAISE 'deleted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END $$");
   }
+  if (!released) {
+    const imported = (columns, table) => sql(`SELECT concat_ws(' ', ${columns}) FROM access.${table} ORDER BY 1`).split('\n');
+    const { wardA, wardB, patients: p } = objects;
+    const consultant = 'pg_my7gjoln_6';
+    // Each is one that capture.mjs made on purpose.
+    assert.deepEqual(imported("kind, '|', tenant_id, object_type, object_id, relation, other, '|', reason", 'import_report'), [
+      `grant set aside | consultant ${consultant} owner user:clin-a | the permission rules have no such grant`,
+      'grant set aside | patient does-not-exist clinician user:clin-a | there is no such object',
+      `grant set aside | ward ${wardB} assigned user:nurse-b | more than one tenant has an object with this ID`,
+      `grant set aside | ward ${wardB} assigned user:shared | more than one tenant has an object with this ID`,
+      'relation from now on | purchase_order ordered_from | 1 more objects refer to another one in a field, which v0.4 did not count',
+      `relation only in OpenFGA | patient ${p.leaves} admitted_to ward:${wardA} | no link says so, so the access that it gave ends`,
+      `relation only in the database | trust-a patient ${p.moves} admitted_to ward:${wardB} | a link says so, so the access that it gives begins`,
+    ]);
+    // Every other grant is there, in the tenant of its object.
+    const given = read('openfga').tuples.filter(({ user }) => user.startsWith('user:')).map(({ user, relation, object }) => `${object.split(':')[1]} ${relation} ${user.slice(5)}`);
+    const aside = [`${consultant} owner clin-a`, 'does-not-exist clinician clin-a', `${wardB} assigned nurse-b`, `${wardB} assigned shared`];
+    assert.deepEqual(imported('object_id, relation, user_id', 'grants').sort(), given.filter((grant) => !aside.includes(grant)).sort(), 'every grant that is certain came over');
+    assert.deepEqual(imported("tenant_id, object_id", "grants WHERE tenant_id <> 'trust-a'"), [`trust-b ${objects.wardOther}`, `trust-b ${p.other}`]);
+    const decided = (id, decision, tenant = 'trust-a') => `${tenant} Patient ${id} DIRECT_CARE ${decision}`;
+    assert.deepEqual(imported('tenant_id, subject_type, subject_id, purpose, decision', 'consent').sort(),
+      [...['stays', 'moves', 'leaves', 'waits'].map((name) => decided(p[name], 'granted')), decided(p.refuses, 'refused'), decided(p.other, 'granted', 'trust-b')].sort(), 'the last decision of everybody came over');
+    assert.deepEqual(imported('tenant_id, subject_type, subject_id', 'opt_outs'), [`trust-a Patient ${p.stays}`]);
+  }
   await samePermissions();
   assert.deepEqual(await observe(), expected(), 'every user sees what they saw, but for the intended changes');
 
@@ -136,8 +160,8 @@ try {
     assert.equal((await call(adminA, 'POST', '/relationships', { user: 'new-nurse', relation: 'clinician', objectType: 'Patient', objectId: patient })).status, 200);
     assert.equal((await call(adminA, 'POST', '/consent', { subject: patient, decision: 'DENY', evidence: 'letter' })).status, 200);
     assert.equal((await call(adminA, 'POST', '/consent', { subject: 'nobody', decision: 'DENY' })).status, 404);
-    assert.equal(sql(`SELECT concat_ws(' ', tenant_id, object_type, relation, user_id, granted_by) FROM access.grants`), 'trust-a Patient clinician new-nurse admin-a');
-    assert.equal(sql(`SELECT concat_ws(' ', tenant_id, subject_type, purpose, decision, recorded_by) FROM access.consent`), 'trust-a Patient DIRECT_CARE refused admin-a');
+    assert.equal(sql(`SELECT concat_ws(' ', tenant_id, object_type, relation, user_id, granted_by) FROM access.grants WHERE granted_by IS NOT NULL`), 'trust-a Patient clinician new-nurse admin-a');
+    assert.equal(sql(`SELECT concat_ws(' ', tenant_id, subject_type, purpose, decision, recorded_by) FROM access.consent WHERE recorded_by IS NOT NULL`), 'trust-a Patient DIRECT_CARE refused admin-a');
     assert.equal(sql(`SELECT count(*), count(subject_type), count(recorded_by) FROM consent.consent_records`), '8|1|1', 'and older decisions stay as they are');
   }
 

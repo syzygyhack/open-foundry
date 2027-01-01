@@ -67,6 +67,8 @@ export type { ConsentStoreInterface } from './consent/postgres-consent-store.js'
 // ─── Grants ───
 export { PostgresGrantStore } from './access/grants.js';
 export type { Grant } from './access/grants.js';
+export { importAccess } from './access/import.js';
+export type { AccessImported, RelationTuple } from './access/import.js';
 
 // ─── Schema Registry (persistent ODL SchemaRegistry) ───
 export { PostgresSchemaRegistry } from './schema-registry/postgres-schema-registry.js';

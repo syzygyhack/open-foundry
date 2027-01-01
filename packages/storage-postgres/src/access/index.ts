@@ -19,6 +19,7 @@ import { escapeLiteral } from 'pg';
 import { pgIdent, pgType, physicalName, snakeCase } from '../schema/type-mapping.js';
 import type { AccessChange, AccessLockMode } from './lock.js';
 import { accessLockFor } from './lock.js';
+import { generateImportDDL } from './import.js';
 
 /** What stands behind an object relation such as `admitted_to`. */
 export type ObjectRelationSource =
@@ -134,6 +135,7 @@ export function generateAccessDDL(accessSchema = 'access'): string[] {
   "recorded_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY ("tenant_id", "subject_type", "subject_id")
 );`,
+    ...generateImportDDL(schema),
   ];
 }
 

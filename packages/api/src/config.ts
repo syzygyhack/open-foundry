@@ -5,7 +5,7 @@
  * for production deployment. Dev mode uses in-memory stubs instead.
  */
 
-import type { PostgresStorageConfig } from '@openfoundry/storage-postgres';
+import type { PostgresStorageConfig, RelationTuple } from '@openfoundry/storage-postgres';
 import type { ConsentExemption, OpenFgaClientInterface, OidcAuthenticator } from '@openfoundry/security';
 import { AuthenticationError, AuthorizationService } from '@openfoundry/security';
 import type { LinkTupleMap, SecurityLayer } from '@openfoundry/actions';
@@ -91,6 +91,20 @@ export async function writeAccessModel(
     if (final || attempt >= attempts) throw new Error(`The permission rules could not be written to OpenFGA: ${reason}`);
     await new Promise((resolve) => { setTimeout(resolve, waitMs); });
   }
+}
+
+/** All that the store holds, page by page, whatever rules it was written under. */
+export async function* readTuples(apiUrl: string, storeId: string): AsyncGenerator<RelationTuple[], void, undefined> {
+  let token = '';
+  do {
+    const response = await fetch(`${apiUrl}/stores/${storeId}/read`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page_size: 100, ...(token && { continuation_token: token }) }), signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) throw new Error(`The permissions could not be read from OpenFGA: ${response.status} ${await response.text()}`);
+    const page = (await response.json()) as { tuples: { key: { user: string; relation: string; object: string; condition?: unknown }; timestamp: string }[]; continuation_token: string };
+    yield page.tuples.map(({ key, timestamp }) => ({ user: key.user, relation: key.relation, object: key.object, at: timestamp, conditional: Boolean(key.condition) }));
+    token = page.continuation_token;
+  } while (token);
 }
 
 /**

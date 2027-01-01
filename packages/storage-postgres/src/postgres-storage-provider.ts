@@ -337,8 +337,11 @@ export class PostgresStorageProvider implements StorageProvider {
           await moveOwnTables(q);
           // Even a statement that finds nothing to do locks its table, against a request that has written there and goes on to an object.
           if (!(await ownTablesAreSettled(q))) {
+            const isNew = (await q.query<{ it: boolean }>(`SELECT to_regclass('consent.consent_records') IS NULL it`)).rows[0]!.it;
             await settleOldAudit(q);
             for (const stmt of [...generateAuditDDL(), ...generateConsentDDL(), ...generateAccessDDL()]) await q.query(stmt);
+            // Without this mark, grants of v0.4 may still be in OpenFGA.
+            if (isNew) await q.query(`INSERT INTO access.imported (what) VALUES ('grants')`);
           }
           for (const stmt of statements) await q.query(stmt);
           if (!outdated) await settleSavedSets(q, schema);
