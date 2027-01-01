@@ -1,14 +1,15 @@
 /**
  * A hospital in PostgreSQL, large enough to measure permissions on.
  *
- * Tables come from our schema code, with what v0.5 plans on top: indexes for
- * lists, and IDs compared as bytes.
+ * Tables come from our schema code. Without `real` they have what is planned for lists
+ * on top: an index in the order of a page, and IDs compared as bytes.
  */
 import { parseAccessRules, parseOdl } from '@openfoundry/odl';
 import { createAccessSql, generateAccessDDL } from '../dist/access/index.js';
 import { generateAuditDDL } from '../dist/schema/ddl-audit.js';
 import { generateLinkTableDDL } from '../dist/schema/ddl-links.js';
 import { generateObjectTableDDL } from '../dist/schema/ddl-objects.js';
+import { planChanges } from '../dist/schema/pack-changes.js';
 
 /** A connection to a database that is only for this, and a name that nothing else has: all of these scripts write. */
 export function connection(name) {
@@ -109,7 +110,7 @@ export const USERS = {
  * admissions if `ended`. Wards 981 to 990 hold those who arrived in the last days, and
  * with `wave` wards 931 to 980 too: a stretch of 6% that most people see nothing of.
  */
-export async function build(db, name, { patients, admitted, ended, wave }) {
+export async function build(db, name, { patients, admitted, ended, wave, real }) {
   connection(name);
   const s = `"${name}"`;
   const a = `"${name}_access"`;
@@ -140,7 +141,7 @@ export async function build(db, name, { patients, admitted, ended, wave }) {
   // IDs compared as bytes: the language of the database costs half as much again.
   const ids = await db.query(`SELECT format('%I.%I', table_schema, table_name) AS t, string_agg(format('ALTER COLUMN %I TYPE text COLLATE "C"', column_name), ', ') AS c
     FROM information_schema.columns WHERE data_type = 'text' AND (table_schema = $2 OR (table_schema = $1 AND (column_name LIKE '\\_%' OR (table_name = 'note' AND column_name = 'patient')))) GROUP BY 1`, [name, `${name}_access`]);
-  for (const { t, c } of ids.rows) await db.query(`ALTER TABLE ${t} ${c}`);
+  if (!real) for (const { t, c } of ids.rows) await db.query(`ALTER TABLE ${t} ${c}`);
 
   // How things are nested: 1,000 wards, 100 units, 20 sites, 5 trusts. The last ward is
   // alone in a unit, a site and a trust of its own.
@@ -194,7 +195,21 @@ export async function build(db, name, { patients, admitted, ended, wave }) {
   await grant(`'trustAndWard'`, 'Trust', 'manager', `SELECT 'trust' || g, g FROM generate_series(1, 4) g`);
   await grant(`'trustAndWard'`, 'Ward', 'assigned', wards(7, 7));
   await db.query(`DROP TABLE people`);
-  for (const sql of indexes) await db.query(sql);
+  if (real) {
+    // What a gateway adds to tables of v0.4 when it starts.
+    const properties = ({ fields }) => fields.filter((f) => f.name !== 'id').map((f) => ({ name: f.name, type: f.type.name }));
+    const { statements, problems } = await planChanges(db, {
+      version: 1,
+      objectTypes: schema.objectTypes.map((type) => ({ name: type.name, properties: properties(type) })),
+      linkTypes: schema.linkTypes.map((type) => ({ name: type.name, fromType: type.from, toType: type.to, cardinality: type.cardinality, properties: [] })),
+    }, name);
+    if (problems.length > 0) throw new Error(problems.map(({ text }) => text).join('\n'));
+    const start = Date.now();
+    for (const { text } of statements) await db.query(text);
+    console.log(`${statements.length} changes at the start of the gateway took ${Date.now() - start} ms`);
+  } else {
+    for (const sql of indexes) await db.query(sql);
+  }
   await db.query(`CREATE SCHEMA IF NOT EXISTS "audit"`);
   for (const sql of generateAuditDDL()) await db.query(sql);
   await db.query(`CREATE TABLE IF NOT EXISTS "public"."outbox" ("id" BIGSERIAL PRIMARY KEY, "tenant_id" TEXT NOT NULL, "topic" TEXT NOT NULL, "payload" JSONB NOT NULL, "sent_at" TIMESTAMPTZ)`);

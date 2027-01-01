@@ -357,6 +357,8 @@ are called out under **Breaking changes**.
 - **A pack can change its types.** The gateway makes the tables what the pack says when it starts, if no data gets lost, and otherwise
   changes nothing and says what is in the way. Until now any new field or type kept it from starting for good. See "Changing a Pack" in
   `docs/external-domain-packs.md`. `odl diff` tells you beforehand.
+- **Indexes at references and live links.** The first start adds one for each field that refers to an object and for the ends of each type of link, if it has none. It took two
+  seconds for a million objects. A filter on a reference no longer reads the whole table.
 - **Any PostgreSQL 17 will do, with an ordinary role.** The extension Apache AGE is not needed any more, and neither is a
   superuser. A database that began with v0.4 keeps the graph as it is; see "Database prerequisites" in `deploy/README.md`
   before you remove anything.
@@ -477,6 +479,7 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **A pack whose long names of types and fields run into the same name for three indexes starts.** The gateway looked for a free name without end.
 - **A grant, a revocation or a decision about consent through the API is stored together with its audit record,** or not at all. If the audit failed, the change stood without a record, and the caller got
   an error.
 - **To take a permission away waits for a grant of the same one that is under way.** It could be confirmed first, and the access came after it.

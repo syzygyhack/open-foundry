@@ -408,6 +408,69 @@ describe.skipIf(!PG_TEST_URL)('a changed pack, on filled tables', () => {
     });
   });
 
+  it('has an index wherever permissions are looked up: at references, and at both ends of live links', async () => {
+    const ONE = { name: 'PcOne', fromType: 'PcItem', toType: 'PcBox', cardinality: 'MANY_TO_ONE' as const };
+    const after = schemaOf([...BEFORE.objectTypes[0]!.properties, text('box', { type: 'PcBox' }), text('kind', { type: 'PcKind', values: ['a'] })]);
+    after.objectTypes.push({ name: 'PcNew', properties: [text('item', { type: 'PcItem' })] });
+    after.linkTypes.push(ONE);
+    const lookups = async () => (await admin.pool.query<{ i: string }>(
+      `SELECT regexp_replace(indexdef, '^CREATE (UNIQUE )?INDEX \\S+ ON \\S+\\.(\\S+) USING btree ', '\\1\\2 ') i FROM pg_indexes WHERE schemaname = $1 AND indexdef LIKE '%_deleted_at%' ORDER BY 1`, [dataSchema])).rows.map(({ i }) => i.replace(' WHERE (_deleted_at IS NULL)', ''));
+    const links = ['pc_in (_tenant_id, _from_id, _to_id) INCLUDE (_type, _from_type, _to_type)', 'pc_in (_tenant_id, _to_id, _from_id) INCLUDE (_type, _from_type, _to_type)'];
+    expect(await lookups()).toEqual(links);
+
+    // A database of v0.4 has the tables, and none of these.
+    await admin.pool.query((await admin.pool.query<{ q: string }>(`SELECT string_agg(format('DROP INDEX %I.%I', schemaname, indexname), ';') q FROM pg_indexes WHERE schemaname = $1 AND indexdef LIKE '%_deleted_at%'`, [dataSchema])).rows[0]!.q);
+    await start(after);
+    const all = await lookups();
+    expect(all).toEqual([
+      ...links,
+      'pc_item (_tenant_id, box)',
+      'pc_new (_tenant_id, item)',
+      // A unique index leads to the one link at that end.
+      'pc_one (_tenant_id, _to_id, _from_id) INCLUDE (_type, _from_type, _to_type)',
+      'UNIQUE pc_one (_tenant_id, _from_id)',
+    ]);
+    const before = await everything();
+    await start(after);
+    expect(await everything()).toEqual(before);
+
+    // Any text can be long, and one that is too long for an index could not be stored.
+    const long = [...'x'.repeat(3)].map(() => Array.from({ length: 4000 }, () => Math.random().toString(36).slice(2, 4)).join('')).join('');
+    const plain = schemaOf([...BEFORE.objectTypes[0]!.properties, text('box'), text('kind', { type: 'PcKind', values: ['a'] })]);
+    const now = await start({ ...plain, objectTypes: [...plain.objectTypes, after.objectTypes[2]!], linkTypes: [...plain.linkTypes, ONE] });
+    expect(await now.createObject(ctx, 'PcItem', { box: long })).toMatchObject({ box: long });
+    expect(await lookups()).not.toContain('pc_item (_tenant_id, box)');
+  });
+
+  it('gives no index the name of a table', async () => {
+    const after = schemaOf([...BEFORE.objectTypes[0]!.properties, text('box', { type: 'PcBox' })], [{ field: 'name', indexType: 'BTREE' }]);
+    after.objectTypes.push({ name: 'RefPcItemBox', properties: [text('label')] }, { name: 'IdxPcItemName', properties: [text('label')] });
+    after.linkTypes.push({ name: 'LivePcInTo', fromType: 'PcItem', toType: 'PcBox', cardinality: 'MANY_TO_MANY', properties: [] });
+    const now = await start(after);
+    for (const type of ['RefPcItemBox', 'IdxPcItemName']) await now.createObject(ctx, type, { label: 'l' });
+    // Nor if the type comes later.
+    after.objectTypes.push({ name: 'RefRefPcItemBoxItem', properties: [text('label')] }, { name: 'LivePcInFrom', properties: [text('label')] });
+    await (await start(after)).createObject(ctx, 'LivePcInFrom', { label: 'l' });
+  });
+
+  it('gives every index a name of its own, also if several long ones are the same', async () => {
+    const field = 'careTeamDischargeMedicationReconciliationCoordinator';
+    const types: [string, string][] = [['PcPatient', field], ['PcPatientCare', 'teamDischargeMedicationReconciliationCoordinator'], ['PcPatientCareTeam', 'dischargeMedicationReconciliationCoordinator']];
+    const after = schemaOf(BEFORE.objectTypes[0]!.properties);
+    after.objectTypes.push(...types.map(([name, reference]) => ({ name, properties: [text(reference, { type: 'PcBox' })] })));
+    await start(after);
+    const { rows } = await admin.pool.query(`SELECT 1 FROM pg_indexes WHERE schemaname = $1 AND indexname LIKE '\\_ref\\_%'`, [dataSchema]);
+    expect(rows).toHaveLength(3);
+  });
+
+  it('leaves the indexes of the operator alone', async () => {
+    await admin.pool.query(`CREATE UNIQUE INDEX _ref_mine ON ${dataSchema}.pc_item (_tenant_id, name) WHERE _deleted_at IS NULL`);
+    await admin.pool.query(`CREATE INDEX _ref_mine_too ON ${dataSchema}.pc_item (_tenant_id, name) WHERE note = 'x'`);
+    const before = await everything();
+    await start(BEFORE);
+    expect(await everything()).toEqual(before);
+  });
+
   it('is applied once when several gateways start together', async () => {
     const after = schemaOf([...BEFORE.objectTypes[0]!.properties, text('colour')], [unique('name')]);
     const all = await Promise.all([1, 2, 3, 4].map(() => start(after)));

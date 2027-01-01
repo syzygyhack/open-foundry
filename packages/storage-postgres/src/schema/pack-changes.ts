@@ -96,7 +96,11 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
     if (lock) await q.query(`LOCK TABLE ${names.map(at).join(', ')} IN SHARE ROW EXCLUSIVE MODE`);
   };
   const tables = await readTables(q, dataSchema);
-  const taken = new Set([...tables.values()].flatMap(({ indexes }) => indexes.map(({ name }) => name)));
+  // Tables and indexes have their names from one pot.
+  const taken = new Set([
+    ...tables.keys(), ...[...tables.values()].flatMap(({ indexes }) => indexes.map(({ name }) => name)),
+    ...[...ontology.objectTypes, ...ontology.linkTypes].map(({ name }) => physicalName(snakeCase(name))),
+  ]);
   const plan: Plan = { statements: [], problems: [] };
   const todo = (...all: string[]): void => { plan.statements.push(...all.map((text) => ({ text, holds: false }))); };
   const toHold = (...all: string[]): void => { plan.statements.push(...all.map((text) => ({ text, holds: true }))); };
@@ -115,7 +119,7 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
   /** A name for an index or constraint that is not taken, also after PostgreSQL has cut it to its length. */
   const nameFor = (base: string): string => {
     let name = pgStoredName(base) === base && !taken.has(base) ? base : `${pgStoredName(base).slice(0, 48)}_${createHash('sha256').update(base).digest('hex').slice(0, 12)}`;
-    while (taken.has(name)) name = `${name.slice(0, 60)}_2`;
+    for (let n = 2, first = name; taken.has(name); n += 1) name = `${first}_${n}`;
     taken.add(name);
     return name;
   };
@@ -232,6 +236,31 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
     }
   };
 
+  /**
+   * An index that finds live rows by what permissions are looked up by. Without it, each step of a check can read a whole table.
+   * Its name starts with "_", as that of no table does, so that it is in the way of no type that a pack adds later.
+   */
+  const lookup = (table: string, name: string, columns: string[], included: string[] = []): void => {
+    const has = tables.get(table)!.indexes.some((i) => i.live && !i.unique && i.columns.join() === ['_tenant_id', ...columns, ...included].join());
+    const list = (names: string[]): string => names.map(quoted).join(', ');
+    if (!has) todo(`CREATE INDEX ${quoted(nameFor(name))} ON ${at(table)} (${list(['_tenant_id', ...columns])})${included.length > 0 ? ` INCLUDE (${list(included)})` : ''} WHERE "_deleted_at" IS NULL`);
+  };
+  const objectTypes = new Set(ontology.objectTypes.map(({ name }) => name));
+  const references = (table: string, properties: readonly PropertyDefinition[]): void => {
+    for (const { name, type } of properties) {
+      const column = columnOf(name);
+      if (objectTypes.has(type) && pgType(type) === 'TEXT') lookup(table, `_ref_${table}_${column}`, [column]);
+      // Other texts can be too long for an index, and could then not be stored.
+      else for (const i of tables.get(table)!.indexes) if (i.name.startsWith('_ref_') && i.live && !i.unique && i.columns.join() === `_tenant_id,${column}`) todo(`DROP INDEX ${pgIdent(dataSchema)}.${quoted(i.name)}`);
+    }
+  };
+  const liveEnds = (table: string, cardinality: LinkTypeDefinition['cardinality']): void => {
+    const types = ['_type', '_from_type', '_to_type'];
+    // Where an object can have one such link only, the unique index leads to it.
+    if (cardinality === 'ONE_TO_MANY' || cardinality === 'MANY_TO_MANY') lookup(table, `_live_${table}_from`, ['_from_id', '_to_id'], types);
+    if (cardinality === 'MANY_TO_ONE' || cardinality === 'MANY_TO_MANY') lookup(table, `_live_${table}_to`, ['_to_id', '_from_id'], types);
+  };
+
   const ends = async ({ name, fromType, toType, cardinality }: LinkTypeDefinition, table: string): Promise<void> => {
     const before = former.map((types) => types.linkTypes.find((t) => t.name === name && t.fromType !== undefined)).find((t) => t !== undefined);
     if (before && (before.fromType !== fromType || before.toType !== toType)) await noWrites(table);
@@ -264,16 +293,19 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
     if (!isNew) await fields(type.name, table, history, type.properties);
     if (isNew) await newIndexes(type, table);
     else await indexesOf(type, table);
+    references(table, type.properties);
   }
   for (const type of ontology.linkTypes) {
     const table = physicalName(snakeCase(type.name));
     if (!tables.has(table)) {
-      toHold(...generateLinkTableDDL(type, dataSchema));
+      missing(table, generateLinkTableDDL(type, dataSchema));
+      liveEnds(table, type.cardinality);
       continue;
     }
     writer(table);
     await fields(type.name, table, undefined, type.properties ?? []);
     await ends(type, table);
+    liveEnds(table, type.cardinality);
   }
   return plan;
 
