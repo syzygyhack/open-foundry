@@ -101,7 +101,6 @@ source tree also requires Node.js 24 or newer and pnpm 9.15 or newer.
 cd deploy
 cp .env.example .env          # set POSTGRES_PASSWORD and KEYCLOAK_ADMIN_PASSWORD
 docker compose up -d --wait
-./init-services.sh
 ```
 
 GraphQL playground at `http://localhost:4000/graphql`, REST at

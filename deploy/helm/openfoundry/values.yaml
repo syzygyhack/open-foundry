@@ -70,7 +70,8 @@ auth:
     secretKeys:
       clientSecret: clientSecret
 
-# -- Authorization (OpenFGA)
+# -- Only for the first start on a database of v0.4: the OpenFGA that has its grants, and the store in it.
+# See "Upgrading from v0.4" in deploy/README.md. Without a store ID, OpenFGA is not used.
 authz:
   openfga:
     url: http://openfga:8080

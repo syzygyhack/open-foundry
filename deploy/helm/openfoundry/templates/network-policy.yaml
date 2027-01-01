@@ -41,7 +41,7 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    # Allow outbound to external services (PostgreSQL, OpenFGA, OTLP, etc.)
+    # Allow outbound to external services (PostgreSQL, the identity provider, OTLP, etc.)
     - to: []
       ports:
         - port: 5432

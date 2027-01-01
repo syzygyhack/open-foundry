@@ -1,0 +1,28 @@
+# For the first start on the database of a v0.4 stack, which kept in OpenFGA who was given access to what:
+#   docker compose -f docker-compose.yaml -f docker-compose.import-v0.4.yaml up -d --build --wait api-gateway
+# OPENFGA_STORE_ID has to be the store that the gateway of v0.4 used. See "Upgrading from v0.4" in README.md. CI takes the version of OpenFGA from here.
+services:
+  openfga:
+    image: openfga/openfga:v1.8.2
+    command: run
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: "postgres://${POSTGRES_USER:-openfoundry}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB:-openfoundry}?sslmode=disable"
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/grpc_health_probe", "-addr=127.0.0.1:8081"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - foundry
+
+  api-gateway:
+    environment:
+      OPENFGA_URL: "http://openfga:8080"
+      OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:?Set it to the store that the gateway of v0.4 used}
+    depends_on:
+      openfga:
+        condition: service_healthy

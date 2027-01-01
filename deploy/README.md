@@ -5,7 +5,6 @@ Local development environment via Docker Compose.
 ## Prerequisites
 
 - Docker Engine 24+ with Compose v2
-- `curl` (for init script — OpenFGA setup)
 
 ## Quick Start
 
@@ -17,10 +16,7 @@ cp .env.example .env
 # 2. Start all services (--build ensures images reflect latest source)
 docker compose up -d --build
 
-# 3. Wait for infrastructure, then initialize
-./init-services.sh
-
-# 4. Open GraphQL Playground
+# 3. Open GraphQL Playground
 open http://localhost:4000/graphql
 ```
 
@@ -32,24 +28,13 @@ open http://localhost:4000/graphql
 | ontology-engine | 4001 (internal) | Object lifecycle, validation |
 | action-executor | 4002 (internal) | CEL-based action pipeline |
 | sync-engine | 4003 (internal) | Overlay mode, CDC |
-| security-service | 4004 (internal) | OIDC, OpenFGA authz, audit |
-| openfga | 8280 | Authorization (ReBAC) |
+| security-service | 4004 (internal) | Login, hidden fields, audit |
 | postgresql | 5432 | PostgreSQL 17 |
 | redis | 6379 | Rate limiter + cache store |
 | redpanda | 19092 | Kafka-compatible streaming |
 | debezium | 8083 | Change Data Capture |
 | otel-collector | 4317, 4318 | OpenTelemetry collector: OTLP gRPC and OTLP/HTTP (the services export over HTTP to 4318) |
 | keycloak | 8180 | Identity provider (OIDC) |
-| openfga-migrate | — | One-shot init container: applies the OpenFGA datastore migrations before `openfga` starts |
-
-## Init Script
-
-`init-services.sh` performs:
-
-1. Waits for PostgreSQL readiness
-2. Waits for OpenFGA readiness
-3. Creates an OpenFGA store and loads the NHS authorization model
-4. Creates domain pack registry tables (packs are registered by api-gateway at boot)
 
 ## Development Mode vs Production Mode
 
@@ -180,7 +165,7 @@ Releases publish container images and a versioned Helm chart, so a deployment
 does not have to build from source:
 
 The chart needs an external PostgreSQL 17 server (see
-"Database prerequisites"), an OIDC issuer, an OpenFGA store and a
+"Database prerequisites"), an OIDC issuer and a
 Kafka-compatible broker. Create the database Secret and the Secret holding
 the source-system (PAS) database URL, which the chart requires, then install:
 
@@ -198,8 +183,6 @@ helm install openfoundry \
   --set auth.oidc.issuer="$OIDC_ISSUER" \
   --set auth.oidc.clientId="$OIDC_CLIENT_ID" \
   --set auth.oidc.existingSecret= \
-  --set authz.openfga.url="$OPENFGA_URL" \
-  --set authz.openfga.storeId="$OPENFGA_STORE_ID" \
   --set eventBus.redpanda.bootstrapServers="$KAFKA_BOOTSTRAP"
 ```
 
@@ -606,15 +589,26 @@ that is also the way, and what you deleted is yours to write down. Copy the reco
 
 v0.4 kept in OpenFGA who was given access to what. From v0.5 on that is in PostgreSQL, and the first start brings it over.
 
-1. **Back up** both, with the scripts of v0.4.5 or your own tools. This is the only way back: v0.4 does not start on a
-   database that v0.5 has used.
-2. **Stop every gateway of v0.4.** What one of them still writes to OpenFGA would be lost.
-3. **Start one gateway of v0.5** while OpenFGA runs, with all the packs that you use and the `OPENFGA_URL` and `OPENFGA_STORE_ID` that
-   v0.4 had. Grants for the types of a pack that is not there are set aside. It reads OpenFGA, and changes nothing there. In production
-   mode it does not start without both settings on a database of v0.4; in development it starts, without the grants: give and revoke nothing there before they are imported. A new database ignores them.
-   Our test machine took 16 seconds for 300,000 grants and decisions.
-4. **Read the report** before users come back: `SELECT * FROM access.import_report ORDER BY kind;`
-5. Start the others. OpenFGA is not needed any more, and the two settings can go.
+1. **Note which store the old gateway uses,** before you stop it. `init-services.sh` of v0.4 made a new one each time that it ran, so `.env` can name another, which is empty.
+   In Compose: `docker compose exec api-gateway printenv OPENFGA_STORE_ID`. Set `OPENFGA_STORE_ID` in `.env` to it. With the chart, it is in the ConfigMap of the release.
+2. **Stop every gateway of v0.4.** What one of them still writes to OpenFGA would be lost. In Compose: `docker compose stop api-gateway`. In Kubernetes, delete its
+   HorizontalPodAutoscaler, if there is one, and scale the deployment to zero.
+3. **Back up** the databases of the gateway, OpenFGA and the identity provider. In the Compose stack they are one:
+   `docker compose exec -T postgresql sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > ~/openfoundry-v0.4.sql`.
+   This is the only way back: v0.4 does not start on a database that v0.5 has used.
+4. **Start one gateway of v0.5** while OpenFGA runs, and keep users away from it until you have read the report. Give it all the packs that you use, as grants for the types of a pack
+   that is not there are set aside. Packs of your own may need changes first: see [Migrating packs](../docs/migrating-packs.md). The gateway reads OpenFGA, and changes nothing there.
+   - Compose: run `docker compose stop` with the files of v0.4. Then, with those of v0.5,
+     `docker compose -f docker-compose.yaml -f docker-compose.import-v0.4.yaml up -d --build --wait api-gateway`. That file has the OpenFGA. If you use more files,
+     such as one that sets production mode, name them in every command: `docker-compose.yaml` alone is development mode, where everybody may do everything.
+   - Chart: upgrade with your own values, `authz.openfga.url` and `authz.openfga.storeId` as in v0.4, and for now `apiGateway.replicaCount=1` and `apiGateway.autoscaling.enabled=false`.
+
+   In production mode it does not start on a database of v0.4 without `OPENFGA_URL` and `OPENFGA_STORE_ID`. In development it starts, without the grants: give and revoke
+   nothing there before they are imported. Our test machine took 16 seconds for 300,000 grants and decisions.
+5. **Check what came over.** The log says `Access: imported … grant(s)`. This happens once: if there are far too few, the store was the wrong one, so restore the backup and start again.
+   Then read the report: `SELECT * FROM access.import_report ORDER BY kind;`
+6. **Go back to your usual settings,** without the two for OpenFGA. With Compose, `docker compose up -d --build --remove-orphans`, with your usual files, also removes its container. Its tables
+   stay in the database of the stack, and nothing reads them.
 
 What is set aside or not certain gives nobody access until you decide. The lines about relations tell you what has changed already:
 
@@ -651,8 +645,7 @@ you, and should be encrypted before it goes anywhere else.
 
 ### Restore
 
-Use the same release that made the backup, with its `.env` in place. For a backup of v0.4 that
-includes its `OPENFGA_STORE_ID`: the script refuses another one, as permissions would be missing.
+Use the same release that made the backup, with its `.env` in place.
 
 ```bash
 ./restore.sh ~/openfoundry-backup.sql

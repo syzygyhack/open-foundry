@@ -13,21 +13,6 @@ tail -n 20 -- "$file" | grep -q 'PostgreSQL database dump complete' || { echo "$
 
 services=$(docker compose ps --services --status running)
 others=$(grep -vx postgresql <<<"$services" || true)
-# The OpenFGA store the gateway uses. A container keeps the one it was created with,
-# also while stopped; without a container, it is the one configured.
-gateway=$(docker compose ps -a -q api-gateway)
-if [ -n "$gateway" ]; then
-  store=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $gateway | sed -n 's/^OPENFGA_STORE_ID=//p' | sort -u)
-else
-  store=$(docker compose config --environment | sed -n 's/^OPENFGA_STORE_ID=//p')
-fi
-saved=$(tail -n 1 -- "$file" | sed -n 's/^-- Open Foundry: OPENFGA_STORE_ID=//p')
-if [ -n "$saved" ] && [ "$saved" != "$store" ]; then
-  echo "This backup's permissions are in OpenFGA store $saved, but the gateway is set to '${store}'." >&2
-  echo "Set OPENFGA_STORE_ID=$saved in .env, recreate the gateway if it exists, and try again." >&2
-  exit 1
-fi
-[ -n "$saved" ] || echo "Note: this file does not say which OpenFGA store it belongs to. Check OPENFGA_STORE_ID yourself." >&2
 db() { docker compose exec -T postgresql sh -euc "$1"; }
 # Names of their own: PostgreSQL cuts a name at 63 bytes, so one made by adding to
 # the database's name could turn out to be the database itself.

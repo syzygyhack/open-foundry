@@ -3191,7 +3191,7 @@ Open Foundry ships as a set of OCI-compliant container images.
 
 > **Partly built.** To run a single replica without a broker, lower the replica count and turn off autoscaling in the chart values.
 
-A Helm chart provides production-grade deployment. It needs an external PostgreSQL 17 server (the chart does not run a database server), an OIDC issuer, an OpenFGA store, a Kafka-compatible broker (the gateway starts without one, but then delivers subscriptions only within each replica, so run a single replica), and a source-system (PAS) database URL, which the chart requires. `deploy/README.md` ("Installing a released version", "Database prerequisites") explains each value used here; `values.yaml` documents every value.
+A Helm chart provides production-grade deployment. It needs an external PostgreSQL 17 server (the chart does not run a database server), an OIDC issuer, a Kafka-compatible broker (the gateway starts without one, but then delivers subscriptions only within each replica, so run a single replica), and a source-system (PAS) database URL, which the chart requires. `deploy/README.md` ("Installing a released version", "Database prerequisites") explains each value used here; `values.yaml` documents every value.
 
 ```bash
 # PG_PASSWORD must be URI-safe (letters, digits, - . _ ~): the gateway reads
@@ -3207,8 +3207,6 @@ helm install my-instance oci://ghcr.io/syzygyhack/open-foundry/charts/openfoundr
   --set auth.oidc.jwksUri="$OIDC_JWKS_URI" \
   --set auth.oidc.clientId="$OIDC_CLIENT_ID" \
   --set auth.oidc.existingSecret= \
-  --set authz.openfga.url="$OPENFGA_URL" \
-  --set authz.openfga.storeId="$OPENFGA_STORE_ID" \
   --set eventBus.redpanda.bootstrapServers="$KAFKA_BOOTSTRAP" \
   --set 'domainPacks[0].name=nhs-acute' \
   --set observability.otlp.endpoint="$OTLP_HTTP_ENDPOINT"
@@ -3226,7 +3224,6 @@ For local development, a single Docker Compose file (`deploy/docker-compose.yaml
 cd deploy
 cp .env.example .env          # set POSTGRES_PASSWORD (URI-safe: letters, digits, - . _ ~) and KEYCLOAK_ADMIN_PASSWORD
 docker compose up -d --build
-./init-services.sh            # OpenFGA store and model, once the services are up
 # API available at http://localhost:4000/graphql
 # Loaded domain packs at http://localhost:4000/admin/packs
 ```

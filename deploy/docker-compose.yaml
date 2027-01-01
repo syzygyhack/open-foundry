@@ -1,5 +1,5 @@
 # Open Foundry — NHS Acute Pilot — Development Deployment
-# Per MVP Section 5.2: all 12 services for local development.
+# All services for local development.
 
 services:
   # ─── Infrastructure ──────────────────────────────────────────────
@@ -46,36 +46,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-    networks:
-      - foundry
-
-  openfga-migrate:
-    image: openfga/openfga:v1.8.2
-    command: migrate
-    environment:
-      OPENFGA_DATASTORE_ENGINE: postgres
-      OPENFGA_DATASTORE_URI: "postgres://${POSTGRES_USER:-openfoundry}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB:-openfoundry}?sslmode=disable"
-    depends_on:
-      postgresql:
-        condition: service_healthy
-    networks:
-      - foundry
-
-  openfga:
-    image: openfga/openfga:v1.8.2
-    command: run
-    ports:
-      - "${OPENFGA_PORT:-8280}:8080"
-      - "8281:8081"
-    environment:
-      OPENFGA_DATASTORE_ENGINE: postgres
-      OPENFGA_DATASTORE_URI: "postgres://${POSTGRES_USER:-openfoundry}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB:-openfoundry}?sslmode=disable"
-      OPENFGA_PLAYGROUND_ENABLED: "true"
-    depends_on:
-      openfga-migrate:
-        condition: service_completed_successfully
-    # OpenFGA uses a distroless image (no shell/wget/curl), so in-container
-    # healthchecks are not possible.  Dependents use service_started.
     networks:
       - foundry
 
@@ -180,8 +150,6 @@ services:
       NODE_ENV: development
       PORT: "4000"
       POSTGRES_URL: "postgresql://${POSTGRES_USER:-openfoundry}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB:-openfoundry}"
-      OPENFGA_URL: "http://openfga:8080"
-      OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
       REDPANDA_BROKERS: "redpanda:9092"
       REDIS_URL: "redis://redis:6379"
       KEYCLOAK_URL: "http://keycloak:8080/auth"
@@ -229,8 +197,6 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
-      openfga:
-        condition: service_started
       redpanda:
         condition: service_healthy
       redis:
@@ -335,8 +301,6 @@ services:
       NODE_ENV: development
       PORT: "4004"
       POSTGRES_URL: "postgresql://${POSTGRES_USER:-openfoundry}:${POSTGRES_PASSWORD}@postgresql:5432/${POSTGRES_DB:-openfoundry}"
-      OPENFGA_URL: "http://openfga:8080"
-      OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
       KEYCLOAK_URL: "http://keycloak:8080/auth"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-openfoundry}
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
@@ -344,8 +308,6 @@ services:
     depends_on:
       postgresql:
         condition: service_healthy
-      openfga:
-        condition: service_started
       keycloak:
         condition: service_healthy
     healthcheck:

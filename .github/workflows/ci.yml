@@ -86,7 +86,7 @@ jobs:
       # that the Compose stack runs.
       - name: Start OpenFGA
         run: |
-          image=$(sed -n 's/^ *image: \(openfga\/openfga:.*\)$/\1/p' deploy/docker-compose.yaml | sort -u)
+          image=$(sed -n 's/^ *image: \(openfga\/openfga:.*\)$/\1/p' deploy/docker-compose.import-v0.4.yaml)
           docker run -d --name openfga -p 127.0.0.1:18080:8080 "$image" run
           for _ in $(seq 1 30); do
             curl -sf http://127.0.0.1:18080/healthz && exit 0
@@ -223,7 +223,7 @@ jobs:
     # distinct DOMAIN_PACKS set / a custom consent vocabulary) on the shared
     # ports. They cannot run inside the standard integration suite (which assumes
     # the default dev all-packs stack) nor concurrently with each other. This
-    # dedicated job runs them one spec at a time so real OIDC/OpenFGA enforcement,
+    # dedicated job runs them one spec at a time so real OIDC and permissions,
     # capability gating, and consent-vocab validation are exercised on every
     # push/PR — not only when a developer sets the opt-in env flag locally.
     env:
@@ -284,7 +284,6 @@ jobs:
         run: >-
           helm lint --strict deploy/helm/openfoundry
           --set auth.oidc.clientId=ci
-          --set authz.openfga.storeId=ci
       - name: Render the chart with packs from each kind of volume
         run: |
           set -euo pipefail
@@ -293,7 +292,7 @@ jobs:
             '{ name: b, mountPath: /external-packs/b, persistentVolumeClaim: { claimName: pack } },' \
             '{ name: c, mountPath: /external-packs/c, emptyDir: {} }] }' > packs.yaml
           helm template ci deploy/helm/openfoundry -f packs.yaml \
-            --set auth.oidc.clientId=ci --set authz.openfga.storeId=ci > rendered.yaml
+            --set auth.oidc.clientId=ci > rendered.yaml
           for volume in 'name: small-pack' 'claimName: pack' 'DOMAIN_PACKS_EXTRA_DIRS: "/external-packs/a:/external-packs/b:/external-packs/c"'; do
             grep -qF "$volume" rendered.yaml || { echo "::error::Not rendered: $volume"; exit 1; }
           done
@@ -303,7 +302,7 @@ jobs:
           set -euo pipefail
           echo 'rateLimit: { tenant: 1000000, user: 1.5, address: true }' > limits.yaml
           helm template ci deploy/helm/openfoundry -f limits.yaml \
-            --set auth.oidc.clientId=ci --set authz.openfga.storeId=ci > rendered.yaml
+            --set auth.oidc.clientId=ci > rendered.yaml
           for setting in 'TENANT: "1000000"' 'USER: "1.5"' 'ADDRESS: "true"'; do
             grep -qF "RATE_LIMIT_$setting" rendered.yaml || { echo "::error::Not rendered: $setting"; exit 1; }
           done

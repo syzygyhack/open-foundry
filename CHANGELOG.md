@@ -18,6 +18,8 @@ are called out under **Breaking changes**.
   - **Access through a link begins and ends with the link.** Where OpenFGA had missed a discharge or a move, somebody gains or loses access now.
   - **A field that holds an ID gives access** if a relation stands on it, as in the supply chain pack: whoever may see a supplier may see its orders.
   - **A grant counts in one tenant.** If two tenants have an object with the same ID, nobody can tell which of them a grant of v0.4 was for, and it has to be given again.
+- **OpenFGA is no longer in the Compose stack, and the chart does not ask for it.** `deploy/docker-compose.import-v0.4.yaml` starts it once more for the first start on a database of v0.4. In the chart,
+  `authz.openfga` is for that start only. For a new database, or after it, `storeId` can be empty. `deploy/init-services.sh` and `deploy/openfga-model.json` are gone: a new stack needs no step after `docker compose up`.
 - **A recorded refusal wins over the exemption from consent.** With `CONSENT_DIRECT_CARE_EXEMPTION`, staff with a permission for a patient who had refused still saw them.
 - **A record that a link makes one about a person needs their consent,** where the type of the link says so with `aboutSubject`. In the shipped packs there is none.
 - **An object that does not exist is a 403,** as one that the caller may not see. Whoever once had a grant on an object that is gone got a 404. In development mode, asking for it by its ID is a 404 as before.

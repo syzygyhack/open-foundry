@@ -228,8 +228,8 @@ async function main(): Promise<void> {
       }
       logger.info(`Domain packs: registered ${packs.length} pack(s) in _domain_packs`);
     } catch (err) {
-      // Non-fatal: table may not exist yet (init-services.sh creates it)
-      logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Domain packs: failed to register in _domain_packs (table may not exist yet)');
+      // Nobody is served worse without it.
+      logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Domain packs: failed to register in _domain_packs');
     }
   }
 

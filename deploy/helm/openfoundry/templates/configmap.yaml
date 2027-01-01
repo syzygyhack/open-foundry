@@ -37,9 +37,10 @@ data:
   {{- if .Values.auth.oidc.tenantClaim }}
   OIDC_TENANT_CLAIM: {{ .Values.auth.oidc.tenantClaim | quote }}
   {{- end }}
+  {{- if .Values.authz.openfga.storeId }}
   OPENFGA_URL: {{ .Values.authz.openfga.url | quote }}
-  {{/* HELM-06: OPENFGA_STORE_ID is infrastructure config, not a secret */}}
   OPENFGA_STORE_ID: {{ .Values.authz.openfga.storeId | quote }}
+  {{- end }}
   DEBEZIUM_URL: {{ .Values.sync.debezium.url | quote }}
   OTEL_EXPORTER_OTLP_ENDPOINT: {{ .Values.observability.otlp.endpoint | quote }}
   DOMAIN_PACKS: {{ .Values.domainPacks | toJson | quote }}
