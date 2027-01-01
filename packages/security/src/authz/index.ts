@@ -1,14 +1,6 @@
 /**
- * Authorization module — ReBAC via OpenFGA (Section 7.1).
+ * Which fields of an object somebody sees (Section 7.1.3).
  */
 
-export type {
-  PermissionLevel,
-  FieldPermissionConfig,
-  RedactionResult,
-  FieldCacheKey,
-} from "./types.js";
-export { AuthorizationError } from "./types.js";
-
-export type { OpenFgaClientInterface } from "./authorization-service.js";
-export { AuthorizationService } from "./authorization-service.js";
+export type { FieldPermissionConfig, RedactionResult } from "./types.js";
+export { FieldPermissions } from "./field-permissions.js";

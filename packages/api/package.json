@@ -29,7 +29,6 @@
     "@apollo/server": "^6.0.1",
     "@as-integrations/express5": "^2.0.0",
     "@graphql-tools/schema": "^11.0.11",
-    "@openfga/sdk": "^0.9.8",
     "@openfoundry/actions": "workspace:*",
     "@openfoundry/cel-evaluator": "workspace:*",
     "@openfoundry/engine": "workspace:*",

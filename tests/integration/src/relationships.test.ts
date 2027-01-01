@@ -1,9 +1,9 @@
 /**
  * Relationship (care-team) grant/revoke API — Epic A1 integration coverage.
  *
- * Verifies the governed grant surface against the live stack's real merged
- * FGA model (directly-grantable [user] relations only). Note: the dev stack
- * runs OpenFGA as an allow-all stub, so this asserts the API CONTRACT
+ * Verifies the governed grant surface against the live stack's permission rules
+ * (directly-grantable [user] relations only). Note: in the dev stack everybody
+ * has every permission, so this asserts the API CONTRACT
  * (validation + grant/revoke + shape); the per-target authorization-required
  * proof belongs to the non-stub stack (Epic A3).
  */

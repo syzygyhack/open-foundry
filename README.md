@@ -109,12 +109,11 @@ GraphQL playground at `http://localhost:4000/graphql`, REST at
 
 > [!IMPORTANT]
 > **The default stack runs with governance enforcement disabled.** It sets
-> `NODE_ENV=development`, which replaces OpenFGA with an allow-all stub and
-> gives unauthenticated requests a synthetic admin user holding every role. It is
+> `NODE_ENV=development`, which gives everybody every permission, and
+> unauthenticated requests a synthetic admin user holding every role. It is
 > for local iteration only — never expose it to an untrusted network.
 >
-> Nothing you observe in this mode demonstrates authorization, consent or
-> redaction actually working. To exercise real enforcement, run in production
+> Nothing you observe in this mode demonstrates authorization actually working. To exercise real enforcement, run in production
 > mode — see [development vs production](deploy/README.md#development-mode-vs-production-mode).
 
 ---
@@ -130,7 +129,7 @@ GraphQL playground at `http://localhost:4000/graphql`, REST at
   preconditions → execute in one transaction → side effects → audit → emit.
   Compensating transactions undo committed effects when a side effect fails.
 - **Relationship-based authorization.** Rules in the OpenFGA language,
-  checked for every object passed to an action; field-level redaction driven by per-role field policies.
+  checked in the database by the query that reads, and for every object passed to an action; field-level redaction driven by per-role field policies.
 - **History, audit and provenance.** Version history and temporal queries on
   every object; an audit record for every completed action and every
   authorization or consent refusal.
@@ -158,7 +157,7 @@ in each package is in the [repository map](docs/repository-map.md).
 |        (action types, CEL execution, side-effects)      |
 +------------------------+--------------------------------+
 |   Security Layer       |        Sync Engine             |
-|  (OpenFGA ReBAC,       |  (connector library; not yet   |
+|  (permissions,         |  (connector library; not yet   |
 |   consent, audit)      |   run by any service)          |
 +------------------------+--------------------------------+
 |                    Ontology Engine                      |

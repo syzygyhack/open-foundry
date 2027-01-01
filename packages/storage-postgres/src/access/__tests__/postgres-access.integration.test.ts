@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import type { FilterExpression } from '@openfoundry/spi';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgresStorageProvider } from '../../postgres-storage-provider.js';
+import { PostgresGrantStore } from '../grants.js';
 import { createAccessSql } from '../index.js';
 import { SMALL } from '../lists.js';
 import type { Caller } from '../postgres-access.js';
@@ -118,6 +119,14 @@ describe.skipIf(!PG_TEST_URL)('PostgresAccess', () => {
     expect((await access.visible(ann).search('Patient', { query: 't1', limit: 10 })).hits.map((h) => h.object._id)).toEqual([`p${PATIENTS - 1}`, `p${PATIENTS}`]);
   });
 
+  it('gives those of some objects that the caller may see, without a look at all the others', async () => {
+    asked.length = 0;
+    const ids = (await access.visible(ann).named('Patient', ['p1', `p${PATIENTS}`, `p${PATIENTS}`, 'p3', 'nobody'])).map((o) => o._id);
+    expect(ids).toEqual([`p${PATIENTS}`]);
+    expect(asked.some((sql) => sql.includes('ARRAY('))).toBe(false);
+    expect(await access.visible(ann).named('Patient', [])).toEqual([]);
+  });
+
   it('adds up what the caller may see', async () => {
     const { groups } = await access.visible(all).aggregate('Patient', { fields: [{ field: '*', fn: 'count', alias: 'n' }], groupBy: ['name'], orderBy: [{ field: 'n', direction: 'desc' }] });
     expect(groups.map((g) => [g.keys['name'], g.values['n']])).toEqual([['Even t1', 3], ['Odd t1', 2]]);
@@ -170,6 +179,45 @@ describe.skipIf(!PG_TEST_URL)('PostgresAccess', () => {
     expect(await startsAt(SMALL)).toEqual({ ids: consenting, totalCount: 5, fromGrants: true });
     expect(await startsAt(PATIENTS)).toEqual({ ids: consenting, totalCount: 5, fromGrants: true });
     expect(await startsAt(PATIENTS - 1)).toEqual({ ids: consenting, totalCount: 5, fromGrants: false });
+  });
+
+  it('changes who may see what under the access lock, alone if it takes something away', async () => {
+    const waiting = async (changes: Parameters<PostgresAccess['change']>[1], held: '' | '_shared'): Promise<boolean> => {
+      const other = await storage.pool.connect();
+      try {
+        await other.query(`BEGIN; SELECT pg_advisory_xact_lock${held}(hashtextextended('openfoundry.access:t1', 0))`);
+        let done = false;
+        const change = access.change(ann, changes, async () => { done = true; });
+        await new Promise((resolve) => { setTimeout(resolve, 100); });
+        const waits = !done;
+        await other.query('COMMIT');
+        await change;
+        return waits;
+      } finally {
+        other.release();
+      }
+    };
+    expect(await waiting([{ kind: 'grant' }], '_shared')).toBe(false);
+    expect(await waiting([{ kind: 'grant' }], '')).toBe(true);
+    for (const change of [{ kind: 'revoke' }, { kind: 'decision', decision: 'refused' }, { kind: 'optOut', optedOut: true }] as const) expect(await waiting([change], '_shared'), change.kind).toBe(true);
+    expect(await waiting([{ kind: 'decision', decision: 'granted' }], '_shared')).toBe(false);
+  });
+
+  it('stores all of a change or nothing', async () => {
+    const grants = new PostgresGrantStore(storage.pool);
+    const store = { tenantId: 't1', objectType: 'Patient', objectId: 'p9', relation: 'clinician', userId: 'eve' };
+    const change = (fails: boolean) => access.change(ann, [{ kind: 'grant' }], async (txn) => {
+      await grants.add(store, 'ann', txn);
+      if (fails) throw new Error('the audit is down');
+    });
+    const stored = async () => (await storage.pool.query(`SELECT 1 FROM access.grants WHERE tenant_id = 't1' AND user_id = 'eve'`)).rows.length;
+    await storage.pool.query(`DELETE FROM access.grants WHERE tenant_id = 't1' AND user_id = 'eve'`);
+    await expect(change(true)).rejects.toThrow('the audit is down');
+    expect(await stored()).toBe(0);
+    await change(false);
+    expect(await stored()).toBe(1);
+    await storage.pool.query(`DELETE FROM access.grants WHERE tenant_id = 't1' AND user_id = 'eve'`);
+    await expect(access.change({ tenantId: 't1', userId: '' }, [{ kind: 'grant' }], async () => undefined)).rejects.toThrow('caller');
   });
 
   it('does not have PostgreSQL compile the checks, which takes longer than they do', async () => {

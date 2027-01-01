@@ -59,6 +59,12 @@ export interface SecurityLayer {
     id: string,
     ctx: RequestContext,
   ): Promise<PermissionResult>;
+
+  /** Of these people, deleted or not, those who consent. Somebody who is not there is not among them. */
+  allowing(actor: ActionActor, type: string, ids: readonly string[], ctx: RequestContext): Promise<ReadonlySet<string>>;
+
+  /** Of these objects, deleted or not, those for which everybody consents to whom a link makes them a record. */
+  consentingByLink(actor: ActionActor, type: string, ids: readonly string[], ctx: RequestContext): Promise<ReadonlySet<string>>;
 }
 
 export interface PermissionResult {
@@ -162,52 +168,17 @@ export interface AffectedObject {
 // Executor configuration
 // ---------------------------------------------------------------------------
 
-/**
- * Writes/deletes OpenFGA relationship tuples. Structurally matches
- * `AuthorizationService` (`writeRelationship`/`deleteRelationship`), so the
- * service instance can be injected directly. Tuple shape: (user, relation,
- * resource) — e.g. `("ward:W", "admitted_to", "patient:P")`.
- */
-export interface RelationshipWriter {
-  writeRelationship(user: string, relation: string, resource: string): Promise<void>;
-  deleteRelationship(user: string, relation: string, resource: string): Promise<void>;
-}
-
-/**
- * What each link type says to OpenFGA: the relations that packs put on its fields. A
- * link type that is not here says nothing.
- */
-export type LinkTupleMap = ReadonlyMap<string, readonly {
-  relation: string;
-  /** The end at which the object with the relation is. */
-  objectIs: 'from' | 'to';
-  /** The types at both ends, as the permission rules name them. */
-  fromType: string;
-  toType: string;
-}[]>;
-
-/** The relationships that a link stands for, as `writeRelationship` takes them: user, relation, resource. */
-export function linkTuples(map: LinkTupleMap | undefined, link: { type: string; fromId: string; toId: string }): [string, string, string][] {
-  return (map?.get(link.type) ?? []).map(({ relation, objectIs, fromType, toType }) => {
-    const [from, to] = [`${fromType}:${link.fromId}`, `${toType}:${link.toId}`];
-    return objectIs === 'from' ? [to, relation, from] : [from, relation, to];
-  });
-}
-
 /** Dependencies injected into the ActionExecutor. */
 export interface ActionExecutorConfig {
   storage: StorageProvider;
   security: SecurityLayer;
   /** Holds the rules that `packRules` gives for the schema and the manifests. */
   rules: import('@openfoundry/engine').Rules;
+  /** Where the decisions go that an action records. */
   consentManager?: import('@openfoundry/spi').ConsentManager;
-  /** Whose consent counts, by the name of their type, and what an action on them is for. Required with a `consentManager`. */
-  dataSubjects?: ReadonlyMap<string, { readonly purpose: string }>;
+  /** Whose consent counts, by the name of their type. Empty if nobody's does: that has to be said, as nobody would be asked. */
+  dataSubjects: ReadonlyMap<string, { readonly purpose: string }>;
   sideEffectHandler?: SideEffectHandler;
   auditWriter?: AuditWriter;
   eventPublisher?: ActionEventPublisher;
-  /** Optional ReBAC tuple writer — mints graph-derived tuples from link effects. */
-  relationshipWriter?: RelationshipWriter;
-  /** Which link types to sync to ReBAC tuples (and how). */
-  linkTupleMap?: LinkTupleMap;
 }

@@ -55,7 +55,8 @@ services:
       NODE_ENV: production
       PORT: "4000"
       POSTGRES_URL: "postgresql://openfoundry:upgrade-test@postgresql:5432/openfoundry"
-      OPENFGA_URL: "http://openfga:8080"
+      # Without them, a gateway that has imported what OpenFGA had.
+      OPENFGA_URL: ${OPENFGA_STORE_ID:+http://openfga:8080}
       OPENFGA_STORE_ID: ${OPENFGA_STORE_ID:-}
       CEL_EVALUATOR_URL: "cel-evaluator:50051"
       OIDC_ISSUER: "http://issuer.test"

@@ -13,6 +13,8 @@ export interface CloudEvent<T = unknown> {
   subject?: string;
   time: DateTime;
   datacontenttype?: string;
+  /** Whose data it is about, in events of objects and links. IDs are not unique beyond a tenant. */
+  tenantid?: string;
   data?: T;
 }
 

@@ -431,6 +431,12 @@ export function createAllowAllSecurity(): SecurityLayer {
     async checkPermission() {
       return { allowed: true };
     },
+    async allowing(_actor, _type, ids) {
+      return new Set(ids);
+    },
+    async consentingByLink(_actor, _type, ids) {
+      return new Set(ids);
+    },
   };
 }
 

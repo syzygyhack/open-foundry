@@ -29,6 +29,8 @@ import {
 import type { FhirRequest } from '../fhir/router.js';
 import type { FhirPatient, FhirBundle, FhirEncounter, FhirOperationOutcome } from '../fhir/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
+import { FieldPermissions } from '@openfoundry/security';
+import { accessThrough } from './fake-access.js';
 import type { OntologyObject, RequestContext } from '@openfoundry/spi';
 import { linkPages } from '../utils.js';
 
@@ -79,15 +81,16 @@ function createEncounterObject(id: string, patientId: string): OntologyObject {
 const all = async (pages: AsyncIterable<unknown[]>): Promise<void> => { for await (const _ of pages) { /* to the end */ } };
 
 function createMockDeps(): ApiDependencies {
+  const objectManager = {
+    get: vi.fn(),
+    query: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false }),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+  } as unknown as ApiDependencies['objectManager'];
   return {
     schema,
-    objectManager: {
-      get: vi.fn(),
-      query: vi.fn(),
-      create: vi.fn(),
-      update: vi.fn(),
-      delete: vi.fn(),
-    } as unknown as ApiDependencies['objectManager'],
+    objectManager,
     linkManager: {
       getLinks: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false }),
       createLink: vi.fn(),
@@ -98,24 +101,11 @@ function createMockDeps(): ApiDependencies {
     actionExecutor: {
       execute: vi.fn(),
     } as unknown as ApiDependencies['actionExecutor'],
-    authorizationService: {
-      check: vi.fn().mockResolvedValue(true),
-      listObjects: vi.fn().mockResolvedValue([]),
-      getVisibleFields: vi.fn().mockReturnValue(undefined),
-      redactFields: vi.fn().mockImplementation(
-        (_userId: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({
-          data: obj,
-          _redactedFields: [],
-        }),
-      ),
-      redactFieldsBatch: vi.fn().mockImplementation(
-        (_userId: string, _roles: string[], _type: string, objects: Record<string, unknown>[]) =>
-          objects.map(obj => ({ data: obj, _redactedFields: [] })),
-      ),
-      clearFieldCache: vi.fn(),
-    } as unknown as ApiDependencies['authorizationService'],
+    access: accessThrough(objectManager),
+    fields: new FieldPermissions(),
+    grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     authenticator: {} as unknown as ApiDependencies['authenticator'],
-    consentService: undefined,
+    consentService: { recordConsent: async () => undefined } as unknown as ApiDependencies['consentService'],
     dataSubjects: new Map(),
     consentPurposes: [],
     auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
@@ -155,6 +145,8 @@ describe('FHIR R4 read-only facade', () => {
     it('returns 404 for non-existent patient', async () => {
       const deps = createMockDeps();
       (deps.objectManager.get as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+      // In development, where nobody is without permission.
+      deps.access = { ...deps.access, everyoneMay: true, standing: async () => new Map() };
 
       const router = createFhirRouter({ deps });
       const res = await router(fhirGet('Patient/no-such'));
@@ -166,7 +158,7 @@ describe('FHIR R4 read-only facade', () => {
 
     it('returns 403 when user lacks authorization', async () => {
       const deps = createMockDeps();
-      (deps.authorizationService.check as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+      vi.mocked(deps.access.standing).mockResolvedValue(new Map());
 
       const router = createFhirRouter({ deps });
       const res = await router(fhirGet('Patient/p-1'));
@@ -180,8 +172,6 @@ describe('FHIR R4 read-only facade', () => {
       const deps = createMockDeps();
       const patient = createPatientObject('p-1');
 
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>)
-        .mockResolvedValue(['patient:p-1']);
       (deps.objectManager.query as ReturnType<typeof vi.fn>)
         .mockResolvedValue({ items: [patient], totalCount: 1, hasNextPage: false });
 
@@ -205,8 +195,6 @@ describe('FHIR R4 read-only facade', () => {
       const deps = createMockDeps();
       const patient = createPatientObject('p-1', { nhsNumber: '1234567890' });
 
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>)
-        .mockResolvedValue(['patient:p-1']);
       (deps.objectManager.query as ReturnType<typeof vi.fn>)
         .mockResolvedValue({ items: [patient], totalCount: 1, hasNextPage: false });
 
@@ -232,8 +220,6 @@ describe('FHIR R4 read-only facade', () => {
         dateOfBirth: '1990-05-15',
       });
 
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>)
-        .mockResolvedValue(['patient:p-1']);
       (deps.objectManager.query as ReturnType<typeof vi.fn>)
         .mockResolvedValue({ items: [patient], totalCount: 1, hasNextPage: false });
 
@@ -255,8 +241,6 @@ describe('FHIR R4 read-only facade', () => {
       const deps = createMockDeps();
       const patient = createPatientObject('p-1');
 
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>)
-        .mockResolvedValue(['patient:p-1']);
       (deps.objectManager.query as ReturnType<typeof vi.fn>)
         .mockResolvedValue({ items: [patient], totalCount: 1, hasNextPage: false });
 
@@ -272,8 +256,6 @@ describe('FHIR R4 read-only facade', () => {
 
     it('returns empty bundle when no patients match', async () => {
       const deps = createMockDeps();
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>)
-        .mockResolvedValue([]);
       (deps.objectManager.query as ReturnType<typeof vi.fn>)
         .mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false });
 
@@ -294,8 +276,6 @@ describe('FHIR R4 read-only facade', () => {
       const deps = createMockDeps();
       const patient = createPatientObject('p-1', { name: 'Smith' });
 
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>)
-        .mockResolvedValue(['patient:p-1']);
       (deps.objectManager.query as ReturnType<typeof vi.fn>)
         .mockResolvedValue({ items: [patient], totalCount: 1, hasNextPage: false });
 
@@ -309,18 +289,13 @@ describe('FHIR R4 read-only facade', () => {
       // Verify the query filter used 'contains' for name
       const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
       const filter = queryMock.mock.calls[0]![1];
-      // Combined filter: { and: [id IN [...], name contains 'Smith'] }
-      expect(filter.and[1].field).toBe('name');
-      expect(filter.and[1].operator).toBe('contains');
-      expect(filter.and[1].value).toBe('Smith');
+      expect(filter).toEqual({ field: 'name', operator: 'contains', value: 'Smith' });
     });
 
     it('search by birthdate works', async () => {
       const deps = createMockDeps();
       const patient = createPatientObject('p-1', { dateOfBirth: '1990-05-15' });
 
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>)
-        .mockResolvedValue(['patient:p-1']);
       (deps.objectManager.query as ReturnType<typeof vi.fn>)
         .mockResolvedValue({ items: [patient], totalCount: 1, hasNextPage: false });
 
@@ -562,7 +537,7 @@ describe('FHIR R4 read-only facade', () => {
 
     it('checks authorization for the referenced patient', async () => {
       const deps = createMockDeps();
-      (deps.authorizationService.check as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+      vi.mocked(deps.access.standing).mockResolvedValue(new Map());
 
       const router = createFhirRouter({ deps });
       const res = await router(fhirGet('Encounter', { patient: 'Patient/p-1' }));

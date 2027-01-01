@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { readManifest } from './read-manifest.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 enum Status { OPEN CLOSED }
@@ -68,7 +68,7 @@ describe('fields with @default and @readonly', () => {
 
   const run = async (effects: string, params: Record<string, unknown> = {}) => {
     const manifest = readManifest(`action: Do\neffects:\n${effects}`);
-    return executorWith({ storage, security: { checkPermission: async () => ({ allowed: true }) } })
+    return executorWith({ storage, security: allowAll })
       .execute(manifest, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
   };
   const cases = async () => (await storage.queryObjects(ctx, 'Case', { field: 'title', operator: 'neq', value: '' }, { limit: 10 })).items;

@@ -7,10 +7,9 @@ import { resolve } from 'node:path';
 import { ActionExecutor } from '@openfoundry/actions';
 import { compilePacks, findPacks } from '@openfoundry/packs';
 import type { CompiledPacks } from '@openfoundry/packs';
-import { AuthorizationService } from '@openfoundry/security';
-import type { OpenFgaClientInterface } from '@openfoundry/security';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { consentExemptionsOf, createSecurityLayer, linkTupleMapOf } from '../config.js';
+import type { Access } from '../access.js';
+import { createSecurityLayer, exemptedTypes } from '../config.js';
 import { toOntologySchema } from '../storage-schema.js';
 
 const ROOT = resolve(import.meta.dirname, '../../../..');
@@ -20,13 +19,14 @@ const actor = (...roles: string[]) => ({ id: 'u1', type: 'user' as const, roles 
 /** A security layer over the given grants, recording each check made. */
 function layer(access: CompiledPacks['access'], grants: string[]) {
   const checked: string[] = [];
-  const client = {
-    check: async (b: { relation: string; object: string }) => {
-      checked.push(`${b.relation} ${b.object}`);
-      return { allowed: grants.includes(`${b.relation} ${b.object}`) };
-    },
-  } as unknown as OpenFgaClientInterface;
-  return { checked, security: createSecurityLayer(new AuthorizationService(client), access) };
+  const standing: Access['standing'] = async (caller, permission, type, ids) => {
+    expect(caller).toEqual({ tenantId: 't1', userId: 'u1' });
+    const asked = ids.map((id) => [id, `${permission} ${type}:${id}`] as const);
+    checked.push(...asked.map(([, text]) => text));
+    return new Map(asked.filter(([, text]) => grants.includes(text)).map(([id]) => [id, 'allowed']));
+  };
+  const all = async (_caller: unknown, _type: string, ids: readonly string[]): Promise<Set<string>> => new Set(ids);
+  return { checked, security: createSecurityLayer({ standing, consenting: all, allowing: all } as unknown as Access, access) };
 }
 
 /** Compiled once: each time starts the compiler of rules. */
@@ -62,8 +62,8 @@ describe('authorization of an action', () => {
     }
   });
 
-  it('asks once for each object of a list, also as the first parameter', async () => {
-    expect((await ask('Merge', { docs: ['d1', 'd2', 'd1'] }, ['can_merge doc:d1', 'can_merge doc:d2']))).toEqual({ allowed: true, checked: ['can_merge doc:d1', 'can_merge doc:d2'] });
+  it('asks for each object of a list, also as the first parameter', async () => {
+    expect((await ask('Merge', { docs: ['d1', 'd2', 'd1'] }, ['can_merge doc:d1', 'can_merge doc:d2']))).toEqual({ allowed: true, checked: ['can_merge doc:d1', 'can_merge doc:d2', 'can_merge doc:d1'] });
     expect((await ask('Merge', { docs: ['d1', 'd2'] }, ['can_merge doc:d1'])).allowed).toBe(false);
   });
 
@@ -102,7 +102,7 @@ describe('what a caller without the right learns', () => {
     const { _id: supplier } = await storage.createObject(ctx, 'Supplier', { name: 's' });
     const { _id: there } = await storage.createObject(ctx, 'PurchaseOrder', { orderNumber: '1', status: 'DELIVERED', supplier });
     const executor = new ActionExecutor({
-      storage, security: layer(access, grants.map((g) => g.replace(':there', `:${there}`))).security, rules: { pathsOf: () => [], evaluate: async () => false },
+      storage, dataSubjects: shipped.dataSubjects, security: layer(access, grants.map((g) => g.replace(':there', `:${there}`))).security, rules: { pathsOf: () => [], evaluate: async () => false },
     });
     const answer = async (order: string) => {
       const { success, errors } = await executor.execute(manifests.get('CancelOrder')!, { order }, who, { requestContext: ctx }, schema);
@@ -111,6 +111,10 @@ describe('what a caller without the right learns', () => {
     const refused = await answer(there);
     expect(refused).toMatchObject({ success: false, errors: [{ code: 'AUTHORIZATION_DENIED' }] });
     expect(await answer('not-there')).toEqual(refused);
+    // With the right, it goes on to the rules.
+    const entitled = layer(access, [`can_cancel purchase_order:${there}`]).security;
+    const { errors } = await new ActionExecutor({ storage, dataSubjects: shipped.dataSubjects, security: entitled, rules: { pathsOf: () => [], evaluate: async () => false } }).execute(manifests.get('CancelOrder')!, { order: there }, actor('procurement_manager'), { requestContext: ctx }, schema);
+    expect(errors).toMatchObject([{ code: 'PRECONDITION_FAILED' }]);
   });
 });
 
@@ -161,24 +165,21 @@ describe('the relations between objects of the shipped packs', () => {
       'inventory_record.at_facility': { kind: 'reference', field: 'facility' },
     });
   });
+});
 
-  it('are told to OpenFGA for links', () => {
-    expect(Object.fromEntries(linkTupleMapOf(shipped.schema, shipped.relations))).toEqual({
-      AdmittedTo: [{ relation: 'admitted_to', objectIs: 'from', fromType: 'patient', toType: 'ward' }],
-      BedInWard: [{ relation: 'bed_in_ward', objectIs: 'from', fromType: 'bed', toType: 'ward' }],
-    });
-  });
-
-  it('may be several for one type of link', () => {
-    const link = (objectIs: 'from' | 'to') => ({ kind: 'link', link: 'AdmittedTo', objectIs }) as const;
-    expect(linkTupleMapOf(shipped.schema, { 'patient.admitted_to': link('from'), 'bed.of': { kind: 'reference', field: 'x' }, 'ward.holds': link('to') }).get('AdmittedTo'))
-      .toEqual([expect.objectContaining({ relation: 'admitted_to', objectIs: 'from' }), expect.objectContaining({ relation: 'holds', objectIs: 'to' })]);
-  });
+it('in development everybody may use everything, so that one who names nothing that exists is told so', async () => {
+  const { schema, manifests, access } = shipped;
+  const storage = new MemoryStorageProvider();
+  await storage.applySchema(ctx, toOntologySchema(schema));
+  const security = createSecurityLayer({ everyoneMay: true } as Access, access);
+  const { errors } = await new ActionExecutor({ storage, dataSubjects: shipped.dataSubjects, security, rules: { pathsOf: () => [], evaluate: async () => false } })
+    .execute(manifests.get('CancelOrder')!, { order: 'not-there' }, actor('procurement_manager'), { requestContext: ctx }, schema);
+  expect(errors).toMatchObject([{ code: 'INVALID_PARAM' }]);
 });
 
 describe('an object that an action reaches by itself', () => {
-  it('is asked about by its name in the permission rules', async () => {
-    const { security, checked } = layer(new Map(), ['editor bank_account:a1']);
+  it('is asked about by its name in the schema', async () => {
+    const { security, checked } = layer(new Map(), ['editor BankAccount:a1']);
     const ask = (permission: string, id: string) => security.checkObject!(actor(), permission, 'BankAccount', id, ctx);
     expect([(await ask('editor', 'a1')).allowed, (await ask('editor', 'a2')).allowed, (await ask('viewer', 'a1')).allowed]).toEqual([true, false, false]);
     expect(checked).toHaveLength(3);
@@ -198,12 +199,13 @@ describe('an object that an action reaches by itself', () => {
 
 describe('the exemption from recorded consent', () => {
   it('is that of the shipped packs', () => {
-    expect([...consentExemptionsOf(shipped.dataSubjects)]).toEqual([['Patient', { purpose: 'DIRECT_CARE', permission: 'viewer', resource: 'patient' }]]);
-    expect(consentExemptionsOf(new Map([['Client', { purpose: 'KYC' }]])).size).toBe(0);
+    expect(Object.fromEntries(shipped.dataSubjects)).toMatchObject({ Patient: { purpose: 'DIRECT_CARE', exemption: 'viewer' } });
+    expect(exemptedTypes(shipped.dataSubjects)).toEqual(['Patient']);
+    expect(exemptedTypes(new Map([['Client', { purpose: 'KYC' }]]))).toEqual([]);
   });
 
   it('can be that of one type only, since one setting turns it on', () => {
     const both = new Map([['Patient', { purpose: 'DIRECT_CARE', exemption: 'viewer' }], ['Client', { purpose: 'KYC', exemption: 'manager' }]]);
-    expect(() => consentExemptionsOf(both)).toThrow(/CONSENT_DIRECT_CARE_EXEMPTION.*Patient, Client/);
+    expect(() => exemptedTypes(both)).toThrow(/CONSENT_DIRECT_CARE_EXEMPTION.*Patient, Client/);
   });
 });

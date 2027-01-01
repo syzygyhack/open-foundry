@@ -14,6 +14,8 @@ import { generateRestRoutes } from '../rest/route-generator.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import { createGraphQLServer } from '../graphql/server.js';
 import { toOntologySchema } from '../storage-schema.js';
+import { FieldPermissions } from '@openfoundry/security';
+import { fakeAccess } from './fake-access.js';
 import type { RestRequest, RestRoute } from '../rest/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 
@@ -65,10 +67,11 @@ describe('filters and schema errors, end to end on the memory provider', () => {
   let deps: ApiDependencies;
   let ctx: ResolverContext;
   let alice: OntologyObject;
+  let storage: MemoryStorageProvider;
 
   beforeEach(async () => {
     parsed = parseOdl(ODL);
-    const storage = new MemoryStorageProvider();
+    storage = new MemoryStorageProvider();
     const requestContext = { tenantId: USER.tenantId, actorId: USER.id, traceId: 'trace-test' };
     await storage.applySchema(requestContext, toOntologySchema(parsed));
     const emitter = new EngineEventEmitter({ publish: async () => undefined } as never);
@@ -79,19 +82,8 @@ describe('filters and schema errors, end to end on the memory provider', () => {
       dataSubjects: new Map(),
       objectManager,
       linkManager,
-      authorizationService: {
-        check: vi.fn().mockResolvedValue(true),
-        listObjects: vi.fn().mockResolvedValue(['*']),
-        getVisibleFields: vi.fn().mockReturnValue(undefined),
-        redactFields: vi.fn((_u: string, _r: string[], _t: string, data: Record<string, unknown>) => ({
-          data,
-          _redactedFields: [],
-        })),
-        redactFieldsBatch: vi.fn((_u: string, _r: string[], _t: string, objs: Record<string, unknown>[]) =>
-          objs.map((data) => ({ data, _redactedFields: [] })),
-        ),
-        clearFieldCache: vi.fn(),
-      },
+      access: fakeAccess({ schema: parsed, storage }),
+      fields: new FieldPermissions(),
     } as unknown as ApiDependencies;
     ctx = { requestContext, user: USER, deps };
     alice = await storage.createObject(requestContext, 'Patient', { name: 'Alice', status: 'ACTIVE' });
@@ -156,7 +148,7 @@ describe('filters and schema errors, end to end on the memory provider', () => {
   });
 
   it('field restrictions are checked on the names the client sent, before the primary-field mapping', async () => {
-    (deps.authorizationService.getVisibleFields as ReturnType<typeof vi.fn>).mockReturnValue(new Set(['name', 'status']));
+    vi.spyOn(deps.fields, 'visible').mockReturnValue(new Set(['name', 'status']));
     const res = await route('GET', '/api/v1/patients').handler(request({ query: { 'filter[id]': alice._id } }), ctx);
     expect(res.status).toBe(403);
     const { resolvers } = generateResolvers(parsed, deps) as AnyBody;
@@ -182,7 +174,7 @@ describe('filters and schema errors, end to end on the memory provider', () => {
       };
     };
     const restrict = (...visible: string[]) =>
-      (deps.authorizationService.getVisibleFields as ReturnType<typeof vi.fn>).mockReturnValue(new Set(visible));
+      vi.spyOn(deps.fields, 'visible').mockReturnValue(new Set(visible));
     const execute = () =>
       route('GET', '/api/v1/object-sets/:id/execute').handler(request({ params: { id: 'set-1' } }), ctx);
     const aggregate = () =>
@@ -245,21 +237,21 @@ describe('filters and schema errors, end to end on the memory provider', () => {
       }
       // No fields named: the visible text properties only (not the primary,
       // which is stored as _id, not as a column).
-      const spy = vi.spyOn(deps.objectManager, 'search');
+      const spy = vi.spyOn(storage, 'searchObjects');
       const res = await route('GET', '/api/v1/badges/search').handler(request({ query: { q: 'Findme' } }), ctx);
       expect(res.status).toBe(200);
-      expect(spy.mock.calls[0]![1]).toMatchObject({ fields: ['name'] });
+      expect(spy.mock.calls[0]![2]).toMatchObject({ fields: ['name'] });
       // Even with the primary visible, it is not a column to search.
       restrict('name', '_recordId');
       await route('GET', '/api/v1/badges/search').handler(request({ query: { q: 'Findme' } }), ctx);
-      expect(spy.mock.calls[1]![1]).toMatchObject({ fields: ['name'] });
+      expect(spy.mock.calls[1]![2]).toMatchObject({ fields: ['name'] });
       restrict('name', 'id');
       await route('GET', '/api/v1/patients/search').handler(request({ query: { q: 'Alice' } }), ctx);
-      expect(spy.mock.calls[2]![1]).toMatchObject({ fields: ['name'] });
+      expect(spy.mock.calls[2]![2]).toMatchObject({ fields: ['name'] });
       // A visible @computed field has no column either.
       restrict('name', 'label');
       await route('GET', '/api/v1/badges/search').handler(request({ query: { q: 'Findme' } }), ctx);
-      expect(spy.mock.calls[3]![1]).toMatchObject({ fields: ['name'] });
+      expect(spy.mock.calls[3]![2]).toMatchObject({ fields: ['name'] });
       spy.mockRestore();
       // GraphQL: a named system field outside the visible set is refused
       // before storage (it would be a text match on a non-text column).

@@ -24,7 +24,7 @@ import { OpenFoundryError } from '@openfoundry/spi';
 
 import { readManifest } from './read-manifest.js';
 import { logger, readLinkPages } from '../action-executor.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, allowingBy, executorWith } from './with-rules.js';
 import type {
   ActionActor,
   ActionContext,
@@ -388,19 +388,11 @@ effects:
 // ---------------------------------------------------------------------------
 
 function createAllowAllSecurity(): SecurityLayer {
-  return {
-    async checkPermission() {
-      return { allowed: true };
-    },
-  };
+  return allowAll;
 }
 
 function createDenySecurity(reason: string): SecurityLayer {
-  return {
-    async checkPermission() {
-      return { allowed: false, reason };
-    },
-  };
+  return { ...allowAll, checkPermission: async () => ({ allowed: false, reason }) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1491,17 +1483,11 @@ effects:
     it('denies the action and audits when consent is not granted (consent stage)', async () => {
       // A denied decision must abort the action (CONSENT_DENIED) BEFORE any effect
       // runs, and leave a denied audit record.
-      const denyConsent = {
-        async checkConsent() { return { allowed: false }; },
-        async checkConsentBatch() { return []; },
-        async recordConsent() { /* noop */ },
-        async revokeConsent() { return {}; },
-        async getConsentRecord() { return []; },
-      } as unknown as import('@openfoundry/spi').ConsentManager;
+      const PEOPLE = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
+      const security: SecurityLayer = { ...allowAll, allowing: allowingBy(() => false) };
       const consentExecutor = executorWith({
-        storage, security: createAllowAllSecurity(),
-        auditWriter, sideEffectHandler, consentManager: denyConsent,
-        dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
+        storage, security,
+        auditWriter, sideEffectHandler, dataSubjects: PEOPLE,
       });
       const ctxWithConsent: ActionContext = { requestContext: REQ_CTX };
 
@@ -1529,7 +1515,7 @@ effects:
       await notes.applySchema(REQ_CTX, { version: 1, objectTypes: [{ name: 'Patient', properties: [] }, { name: note, properties: [{ name: 'about', type: 'Patient' }] }], linkTypes: [] });
       const { _id: known } = await notes.createObject(REQ_CTX, 'Patient', {});
       const refusals = executorWith({
-        storage: notes, security: createAllowAllSecurity(), auditWriter, consentManager: denyConsent, dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE' }]]),
+        storage: notes, security, auditWriter, dataSubjects: PEOPLE,
       });
       for (const about of [known, 'Mrs Smith from no. 5']) {
         const { _id } = await notes.createObject(REQ_CTX, note, { about });
@@ -1618,7 +1604,6 @@ effects:
     ])('takes evidence from %s, with %j', async (evidence, { linked }: { linked?: boolean }, expected) => {
       const recorded: unknown[] = [];
       const consentManager = {
-        checkConsent: async () => ({ allowed: true }),
         recordConsent: async (...args: unknown[]) => { recorded.push(args[3]); },
       } as unknown as import('@openfoundry/spi').ConsentManager;
       if (linked) await storage.createLink(REQ_CTX, 'AdmittedTo', patient._id, ward._id, { admissionDate: '2026-01-01T00:00:00Z' });
@@ -1648,7 +1633,6 @@ effects:
     ])('with %j, records %j', async (params, expected) => {
       const recorded: unknown[][] = [];
       const consentManager = {
-        checkConsent: async () => ({ allowed: true }),
         recordConsent: async (...args: unknown[]) => { recorded.push(args.slice(0, 4)); },
       } as unknown as import('@openfoundry/spi').ConsentManager;
       const result = await executorWith({ storage, security: createAllowAllSecurity(), auditWriter, consentManager, dataSubjects: new Map() })
@@ -1762,11 +1746,7 @@ effects:
     function makeConsentExecutor() {
       const calls: Array<{ type: string; subjectId: string; purpose: string; decision: string }> = [];
       const consentManager = {
-        async checkConsent() { return { allowed: true }; },
-        async checkConsentBatch() { return []; },
         async recordConsent({ type, id }: { type: string; id: string }, purpose: string, decision: string) { calls.push({ type, subjectId: id, purpose, decision }); },
-        async revokeConsent() { return {}; },
-        async getConsentRecord() { return []; },
       } as unknown as import('@openfoundry/spi').ConsentManager;
       const exec = executorWith({
         storage, security: createAllowAllSecurity(), consentManager, dataSubjects: new Map(),
@@ -1789,84 +1769,6 @@ effects:
       // subject "patient" resolved to the created patient's id (non-empty).
       expect(calls[0]!.subjectId).toBeTruthy();
       expect(calls[0]!.type).toBe('Patient');
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // ReBAC relationship tuple sync (graph-derived tuples from link effects)
-  // -------------------------------------------------------------------------
-
-  describe('ReBAC tuple sync', () => {
-    function makeTupleExecutor(): { exec: ReturnType<typeof executorWith>; calls: Array<{ op: string; user: string; relation: string; resource: string }> } {
-      const calls: Array<{ op: string; user: string; relation: string; resource: string }> = [];
-      const relationshipWriter = {
-        async writeRelationship(user: string, relation: string, resource: string) { calls.push({ op: 'write', user, relation, resource }); },
-        async deleteRelationship(user: string, relation: string, resource: string) { calls.push({ op: 'delete', user, relation, resource }); },
-      };
-      const linkTupleMap = new Map([
-        ['AdmittedTo', [
-          { relation: 'admitted_to', objectIs: 'from' as const, fromType: 'patient', toType: 'ward' },
-          { relation: 'holds', objectIs: 'to' as const, fromType: 'patient', toType: 'ward' },
-        ]],
-      ]);
-      const exec = executorWith({
-        storage,
-        security: createAllowAllSecurity(),
-        auditWriter,
-        sideEffectHandler,
-        eventPublisher,
-        relationshipWriter,
-        linkTupleMap,
-      });
-      return { exec, calls };
-    }
-
-    it('writes the graph-derived tuple when a mapped link is created (AdmittedTo → admitted_to)', async () => {
-      const { exec, calls } = makeTupleExecutor();
-      const manifest = readManifest(ADMIT_PATIENT_YAML);
-
-      const result = await exec.execute(
-        manifest,
-        { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'Tuple test' },
-        ACTOR,
-        ACTION_CTX,
-        NHS_SCHEMA,
-      );
-
-      expect(result.success).toBe(true);
-      // (ward:W, admitted_to, patient:P) — resource is the from-object, user the to-object.
-      expect(calls).toContainEqual({
-        op: 'write',
-        user: `ward:${ward._id}`,
-        relation: 'admitted_to',
-        resource: `patient:${patient._id}`,
-      });
-      // The other way round for a relation of the object at the other end.
-      expect(calls).toContainEqual({ op: 'write', user: `patient:${patient._id}`, relation: 'holds', resource: `ward:${ward._id}` });
-      // No relation stands on UnderCareOf.
-      expect(calls).toHaveLength(2);
-    });
-
-    it('deletes the tuple when a mapped link is removed (discharge)', async () => {
-      // Admit first (writes the tuple), then discharge (should delete it).
-      const { exec, calls } = makeTupleExecutor();
-      await exec.execute(
-        readManifest(ADMIT_PATIENT_YAML),
-        { patient: patient._id, ward: ward._id, consultant: consultant._id, bed: null, reason: 'x' },
-        ACTOR, ACTION_CTX, NHS_SCHEMA,
-      );
-      await exec.execute(
-        readManifest(DISCHARGE_PATIENT_YAML),
-        { patient: patient._id, destination: 'HOME' },
-        ACTOR, ACTION_CTX, NHS_SCHEMA,
-      );
-
-      expect(calls).toContainEqual({
-        op: 'delete',
-        user: `ward:${ward._id}`,
-        relation: 'admitted_to',
-        resource: `patient:${patient._id}`,
-      });
     });
   });
 });

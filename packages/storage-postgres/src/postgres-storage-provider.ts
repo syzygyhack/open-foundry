@@ -44,6 +44,8 @@ import { createLogger } from '@openfoundry/observability';
 import { generateAuditDDL, generateConsentDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
 import { generateAccessDDL } from './access/index.js';
+import { withAccessLock } from './access/lock.js';
+import type { AccessLockMode } from './access/lock.js';
 import type { VisibleObjects, VisibleRows } from './access/postgres-access.js';
 import { moveOwnTables, ownTablesAreSettled, settleOldAudit, settleSavedSets, typesUnderV04 } from './schema/own-tables.js';
 import { columnTypes } from './column-value.js';
@@ -443,7 +445,7 @@ export class PostgresStorageProvider implements StorageProvider {
   }
 
   /** The same three, over nothing but the rows that `rowsOf` lets through for a type. `PostgresAccess` says which. */
-  visibleObjects(ctx: RequestContext, rowsOf: (type: string) => Promise<VisibleRows>): VisibleObjects {
+  visibleObjects(ctx: RequestContext, rowsOf: (type: string) => Promise<VisibleRows>): Omit<VisibleObjects, 'named'> {
     // First whether there is such a type, for which the rules of permission know no answer.
     const rows = (type: string): Promise<VisibleRows> => { this._guardObject(type); return rowsOf(type); };
     return {
@@ -637,15 +639,19 @@ export class PostgresStorageProvider implements StorageProvider {
   // ─── Transactions ───
 
   async beginTransaction(ctx: RequestContext): Promise<Transaction> {
-    const tx = await PgTransaction.begin(this._pool, this._defaultIsolationLevel);
-    return new PgSpiTransaction(
-      this._pool,
-      ctx,
-      tx,
-      this._dataSchema,
-      (linkType) => this._getLinkTypeDef(linkType),
-      this,
-    );
+    return this._transactionOn(ctx, await PgTransaction.begin(this._pool, this._defaultIsolationLevel));
+  }
+
+  /**
+   * Runs `work` in a transaction that holds the access lock of the tenant: see `access/lock.ts`. It is
+   * committed when `work` is done. After a deadlock `work` runs again, so it must do nothing outside the database.
+   */
+  async withAccessLock<T>(ctx: RequestContext, mode: AccessLockMode, work: (txn: Transaction) => Promise<T>): Promise<T> {
+    return withAccessLock(this._pool, { tenant: ctx.tenantId, mode }, (_client, tx) => work(this._transactionOn(ctx, tx)));
+  }
+
+  private _transactionOn(ctx: RequestContext, tx: PgTransaction): Transaction {
+    return new PgSpiTransaction(this._pool, ctx, tx, this._dataSchema, (linkType) => this._getLinkTypeDef(linkType), this);
   }
 
   // ─── Versioning ───

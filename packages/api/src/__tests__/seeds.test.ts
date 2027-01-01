@@ -89,6 +89,11 @@ describe.each(PG_TEST_URL ? ['memory', 'PostgreSQL'] : ['memory'])('seeds, %s', 
   const start = (seeds: SeedManifest[], on = { storage, applied }) =>
     applySeeds(seeds, { ...on, schema, rules, eventEmitter: new EngineEventEmitter(new InMemoryEventBus()), ctx, logger });
   const all = async (type: string, options = {}) => (await storage.queryObjects(ctx, type, { and: [] }, { limit: 100, ...options })).items;
+  /** The link from P to A, and whether it is there now or was. */
+  const admission = async () => {
+    const link = { type: 'AdmittedTo', fromId: (await idOf('Patient', 'P'))!, toId: (await idOf('Ward', 'A'))! };
+    return { ...link, state: () => findLink(storage, ctx, link) };
+  };
   const idOf = async (type: string, name: string) =>
     (await storage.queryObjects(ctx, type, { field: 'name', operator: 'eq', value: name })).items[0]?._id;
 
@@ -120,18 +125,19 @@ describe.each(PG_TEST_URL ? ['memory', 'PostgreSQL'] : ['memory'])('seeds, %s', 
       ],
       links: [{ type: 'AdmittedTo', from: 'p', to: 'a', fields: {} }],
     }];
-    const { existing: [link] } = await start(seeds);
-    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 4, existing: [link] });
+    await start(seeds);
+    const link = await admission();
+    expect(await start(seeds)).toEqual({ objects: 0, links: 0, skippedObjects: 4 });
     expect(await all('Bed')).toHaveLength(2);
 
     // Renamed, deleted, and deleted for good.
-    await storage.updateObject(ctx, 'Ward', link!.toId, { name: 'Z' });
+    await storage.updateObject(ctx, 'Ward', link.toId, { name: 'Z' });
     const [one, two] = await all('Bed');
     await storage.deleteObject(ctx, 'Bed', one!._id, 'soft');
     await storage.deleteObject(ctx, 'Bed', two!._id, 'hard');
-    await storage.deleteLink(ctx, 'AdmittedTo', (await storage.getLinks(ctx, link!.fromId, 'AdmittedTo', 'outbound')).items[0]!._id);
-    await storage.deleteObject(ctx, 'Patient', link!.fromId, 'hard');
-    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 4, existing: [], gone: [link] });
+    await storage.deleteLink(ctx, 'AdmittedTo', (await storage.getLinks(ctx, link.fromId, 'AdmittedTo', 'outbound')).items[0]!._id);
+    await storage.deleteObject(ctx, 'Patient', link.fromId, 'hard');
+    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 4 });
     expect([await all('Bed'), await all('Patient', { includeDeleted: true })]).toEqual([[], []]);
     expect(await all('Ward')).toMatchObject([{ name: 'Z' }]);
     expect(logger.warn).not.toHaveBeenCalled();
@@ -158,10 +164,10 @@ describe.each(PG_TEST_URL ? ['memory', 'PostgreSQL'] : ['memory'])('seeds, %s', 
       objects: [...['a', 'other'].map((ref) => ({ type: 'Ward', ref, fields: { name: 'A', capacity: 4 } })), { type: 'Patient', ref: 'p', fields: { name: 'P', number: '1' } }],
       links: [{ type: 'AdmittedTo', from: 'p', to: 'a', fields: {} }],
     }];
-    expect(await start(seeds)).toMatchObject({ objects: 1, links: 0, skippedObjects: 2, existing: [{ fromId: patient._id, toId: ward._id }] });
+    expect(await start(seeds)).toMatchObject({ objects: 1, links: 0, skippedObjects: 2 });
     expect((await all('Ward')).map((w) => w['capacity']).sort()).toEqual([4, 9]);
     await storage.updateObject(ctx, 'Patient', patient._id, { number: '2' });
-    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 3, existing: [{ fromId: patient._id }] });
+    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 3 });
   });
 
   it('are not taken for somebody else of the same name', async () => {
@@ -183,24 +189,14 @@ describe.each(PG_TEST_URL ? ['memory', 'PostgreSQL'] : ['memory'])('seeds, %s', 
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Seed: failed to create Patient (b)'));
   });
 
-  it('give the state of a link also if its objects cannot be remembered', async () => {
+  it('do not make a removed link again though neither it nor its objects can be remembered', async () => {
     const [ward, patient] = [await storage.createObject(ctx, 'Ward', { name: 'A', capacity: 4 }), await storage.createObject(ctx, 'Patient', { name: 'P' })];
     await storage.deleteLink(ctx, 'AdmittedTo', (await storage.createLink(ctx, 'AdmittedTo', patient._id, ward._id, { source: 'seed' }))._id);
     vi.spyOn(applied, 'remember').mockRejectedValue(new Error('the connection is gone'));
     const seeds = seed([{ from: 'p', to: 'a' }]);
     seeds[0]!.objects.splice(1, 1);
-    expect(await start(seeds)).toMatchObject({ objects: 0, skippedObjects: 2, existing: [], gone: [{ fromId: patient._id, toId: ward._id }] });
-  });
-
-  it('give the state of a link, for its permissions, also if it cannot be remembered', async () => {
-    const links = seed([{ from: 'p', to: 'a' }]);
-    const { existing: [link] } = await start(links);
-    await storage.deleteLink(ctx, 'AdmittedTo', (await storage.getLinks(ctx, link!.fromId, 'AdmittedTo', 'outbound')).items[0]!._id);
-    const { of, remember } = applied;
-    applied.of = async (tenant) => new Map([...await of.call(applied, tenant)].filter(([, id]) => id !== null));
-    applied.remember = async () => { throw new Error('the connection is gone'); };
-    expect(await start(links)).toMatchObject({ existing: [], gone: [link] });
-    Object.assign(applied, { of, remember });
+    expect(await start(seeds)).toEqual({ objects: 0, links: 0, skippedObjects: 2 });
+    expect(await (await admission()).state()).toBe('removed');
   });
 
   it.skipIf(kind === 'memory')('each have an object of their own, also when another gateway is faster', async () => {
@@ -243,9 +239,10 @@ describe.each(PG_TEST_URL ? ['memory', 'PostgreSQL'] : ['memory'])('seeds, %s', 
   });
 
   it.skipIf(kind === 'memory')('do not bring back a link of which nothing is left', async () => {
-    const { existing: [link] } = await start(seed([{ from: 'p', to: 'a' }]));
+    await start(seed([{ from: 'p', to: 'a' }]));
     await providers[0]!.pool.query(`DELETE FROM seeds_${process.pid}.admitted_to WHERE _tenant_id = $1`, [ctx.tenantId]);
-    expect(await start(seed([{ from: 'p', to: 'a' }]))).toMatchObject({ links: 0, existing: [], gone: [link] });
+    expect(await start(seed([{ from: 'p', to: 'a' }]))).toMatchObject({ links: 0 });
+    expect(await (await admission()).state()).toBeUndefined();
   });
 
   it.skipIf(kind === 'memory')('are made once by gateways that start at the same time', async () => {
@@ -256,44 +253,37 @@ describe.each(PG_TEST_URL ? ['memory', 'PostgreSQL'] : ['memory'])('seeds, %s', 
     const results = await Promise.all(gateways.map((g) => start(seeds, g)));
     expect(results.reduce((n, r) => n + r.objects, 0)).toBe(32);
     expect([(await all('Bed')).length, (await all('Ward')).length, (await all('Patient')).length]).toEqual([30, 1, 1]);
-    // Each knows the same link, and none takes it for gone.
-    expect(new Set(results.map((r) => JSON.stringify([r.existing, r.gone]))).size).toBe(1);
-    expect(results[0]!.existing).toHaveLength(1);
+    expect(results.reduce((n, r) => n + r.links, 0)).toBe(1);
+    expect((await storage.getLinks(ctx, (await admission()).fromId, 'AdmittedTo', 'outbound')).items).toHaveLength(1);
   });
 
-  it('gives the same links at every start, for their permissions', async () => {
-    const first = await start(seed([{ from: 'p', to: 'a' }]));
-    expect(first).toMatchObject({ objects: 3, links: 1, skippedObjects: 0 });
-    expect(first.existing).toEqual([{ type: 'AdmittedTo', fromId: await idOf('Patient', 'P'), toId: await idOf('Ward', 'A') }]);
-    const second = await start(seed([{ from: 'p', to: 'a' }]));
-    expect(second).toEqual({ objects: 0, links: 0, skippedObjects: 3, existing: first.existing, gone: [] });
+  it('makes nothing at the next start', async () => {
+    expect(await start(seed([{ from: 'p', to: 'a' }]))).toEqual({ objects: 3, links: 1, skippedObjects: 0 });
+    expect(await start(seed([{ from: 'p', to: 'a' }]))).toEqual({ objects: 0, links: 0, skippedObjects: 3 });
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it('gives no permission for a link that a constraint refuses, and says why', async () => {
-    expect(await start(seed([{ from: 'p', to: 'a', fields: { priority: 6 } }]))).toMatchObject({ links: 0, existing: [], gone: [{ type: 'AdmittedTo' }] });
+  it('makes no link that a constraint refuses, and says why', async () => {
+    expect(await start(seed([{ from: 'p', to: 'a', fields: { priority: 6 } }]))).toMatchObject({ links: 0 });
+    expect(await (await admission()).state()).toBeUndefined();
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Constraint violated on field 'priority': value <= 5"));
   });
 
-  it('neither makes a link again that has been removed since, nor gives permission for it', async () => {
+  it('does not make a link again that has been removed since', async () => {
     const links = seed([{ from: 'p', to: 'a' }]);
-    const { existing: [link] } = await start(links);
-    const now = async () => (await storage.getLinks(ctx, link!.fromId, 'AdmittedTo', 'outbound')).items;
+    await start(links);
+    const { fromId } = await admission();
+    const now = async () => (await storage.getLinks(ctx, fromId, 'AdmittedTo', 'outbound')).items;
     await storage.deleteLink(ctx, 'AdmittedTo', (await now())[0]!._id);
-    expect(await start(links)).toMatchObject({ links: 0, existing: [], gone: [link] });
+    expect(await start(links)).toMatchObject({ links: 0 });
     expect(await now()).toEqual([]);
-    const elsewhere = await storage.createLink(ctx, 'AdmittedTo', link!.fromId, (await idOf('Ward', 'B'))!, {});
-    expect(await start(links)).toMatchObject({ links: 0, existing: [] });
-    // Back by an action: there again, with its permission.
-    await storage.deleteLink(ctx, 'AdmittedTo', elsewhere._id);
-    await storage.createLink(ctx, 'AdmittedTo', link!.fromId, link!.toId, {});
-    expect(await start(links)).toMatchObject({ links: 0, existing: [link] });
   });
 
   it('takes a link to a ward that has been deleted as gone, though the link was not', async () => {
-    const { existing: [link] } = await start(seed([{ from: 'p', to: 'a' }]));
-    await storage.deleteObject(ctx, 'Ward', link!.toId, 'soft');
-    expect(await findLink(storage, ctx, link!)).toBe('removed');
+    await start(seed([{ from: 'p', to: 'a' }]));
+    const link = await admission();
+    await storage.deleteObject(ctx, 'Ward', link.toId, 'soft');
+    expect(await link.state()).toBe('removed');
   });
 
   it('puts the ID of an object where a field refers to it, at every start', async () => {
@@ -324,25 +314,26 @@ describe.each(PG_TEST_URL ? ['memory', 'PostgreSQL'] : ['memory'])('seeds, %s', 
     }];
     const first = await start(seeds);
     expect(first).toMatchObject({ objects: 4, links: 2 });
-    expect(new Set(first.existing.map((l) => l.fromId)).size).toBe(2);
-    expect(await start(seeds)).toMatchObject({ objects: 0, links: 0, skippedObjects: 4, existing: first.existing });
+    for (const { _id } of await all('Patient')) expect((await storage.getLinks(ctx, _id, 'AdmittedTo', 'outbound')).items).toHaveLength(1);
+    expect(await start(seeds)).toEqual({ objects: 0, links: 0, skippedObjects: 4 });
   });
 
   it('does not take a link that is made while it looks for one that was removed', async () => {
-    const { existing: [link] } = await start(seed([{ from: 'p', to: 'a' }]));
-    const [made] = (await storage.getLinks(ctx, link!.fromId, 'AdmittedTo', 'outbound')).items;
+    await start(seed([{ from: 'p', to: 'a' }]));
+    const link = await admission();
+    const [made] = (await storage.getLinks(ctx, link.fromId, 'AdmittedTo', 'outbound')).items;
     await storage.deleteLink(ctx, 'AdmittedTo', made!._id);
     const getLinks = storage.getLinks.bind(storage);
     vi.spyOn(storage, 'getLinks').mockImplementationOnce(async (...args) => {
       const page = await getLinks(...args);
-      await storage.createLink(ctx, 'AdmittedTo', link!.fromId, link!.toId, {});
+      await storage.createLink(ctx, 'AdmittedTo', link.fromId, link.toId, {});
       return page;
     });
-    expect(await findLink(storage, ctx, link!)).toBe('there');
+    expect(await link.state()).toBe('there');
   });
 
   it('refuses an object that breaks a constraint, and with it the links to it', async () => {
-    expect(await start(seed([{ from: 'p', to: 'a' }], 0))).toMatchObject({ objects: 2, links: 0, existing: [] });
+    expect(await start(seed([{ from: 'p', to: 'a' }], 0))).toMatchObject({ objects: 2, links: 0 });
     expect(await idOf('Ward', 'A')).toBeUndefined();
     expect(logger.warn).toHaveBeenLastCalledWith('Seed: no link AdmittedTo from p to a, since a was not created');
   });

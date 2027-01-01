@@ -6,7 +6,7 @@ import { parseOdl } from '@openfoundry/odl';
 import type { OntologySchema, RequestContext } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { readManifest } from './read-manifest.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 extend schema @namespace(name: "test", version: "0.1.0")
@@ -98,7 +98,7 @@ describe('action effects are validated against the schema', () => {
   const run = (m: typeof OPEN, params: Record<string, unknown>) =>
     executorWith({
       storage,
-      security: { checkPermission: async () => ({ allowed: true }) },
+      security: allowAll,
     }, (rules) => ({ evaluate: evaluate ?? rules.evaluate })).execute(m, params, actor, { requestContext: ctx }, schema);
   const cases = async () => (await storage.queryObjects(ctx, 'Case', { and: [] }, { limit: 10, offset: 0 })).items;
   const seed = (props: Record<string, unknown> = {}) =>

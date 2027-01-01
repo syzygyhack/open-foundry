@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { readManifest } from './read-manifest.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 scalar Money
@@ -39,7 +39,7 @@ async function run(params: Record<string, unknown>) {
   let rules = 0;
   const { success, errors } = await executorWith({
     storage: new MemoryStorageProvider(),
-    security: { checkPermission: async () => { rules++; return { allowed: true }; } },
+    security: { ...allowAll, checkPermission: async () => { rules++; return { allowed: true }; } },
   }, (real) => ({ evaluate: (...question) => { rules++; return real.evaluate(...question); } })).execute(manifest, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
   return { success, errors, rules };
 }
@@ -92,7 +92,7 @@ describe('the types of action parameters', () => {
     let seen: unknown;
     await executorWith({
       storage: new MemoryStorageProvider(),
-      security: { checkPermission: async () => { params['flag'] = 'false'; (params['texts'] as unknown[]).push(1); return { allowed: true }; } },
+      security: { ...allowAll, checkPermission: async () => { params['flag'] = 'false'; (params['texts'] as unknown[]).push(1); return { allowed: true }; } },
     }, () => ({ evaluate: async (_id, values) => { seen = structuredClone(values); return true; } })).execute(manifest, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: { tenantId: 't1', actorId: 'u1' } }, schema);
     expect(seen).toMatchObject({ flag: false, texts: ['a'], params: { flag: false, texts: ['a'] } });
   });

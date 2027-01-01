@@ -28,7 +28,6 @@ import {
   type CloudEvent,
   type AuditRecord,
   type FieldProvenance,
-  type ConsentDecision,
 } from '../index.js';
 
 describe('@openfoundry/spi type exports', () => {
@@ -154,16 +153,6 @@ describe('@openfoundry/spi type exports', () => {
       },
     };
     expect(prov.source.kind).toBe('ACTION');
-  });
-
-  it('can construct a ConsentDecision', () => {
-    const decision: ConsentDecision = {
-      allowed: true,
-      purpose: 'DIRECT_CARE',
-      basis: 'legitimate_interest',
-    };
-    expect(decision.allowed).toBe(true);
-    expect(decision.purpose).toBe('DIRECT_CARE');
   });
 
   it('can construct StorageCapabilities', () => {

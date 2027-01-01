@@ -3,7 +3,6 @@
  *
  * Creates a separate 'consent' schema with:
  * - consent_records table for explicit consent decisions
- * - consent_opt_outs table for National Data Opt-Out registry
  * - Indexes for subject lookup and ordering
  *
  * Tenant isolation is enforced at the application layer: every query in
@@ -12,8 +11,7 @@
  * current app-level enforcement is correct but does not provide defense-in-
  * depth at the database layer.
  *
- * Includes idempotent migration DDL (ALTER TABLE ADD COLUMN IF NOT EXISTS,
- * DO block for PK migration) so existing deployments that already have
+ * Includes idempotent migration DDL (ALTER TABLE ADD COLUMN IF NOT EXISTS) so existing deployments that already have
  * consent tables without tenant_id are upgraded in-place.
  */
 
@@ -56,35 +54,6 @@ ${NEW_CONSENT_COLUMNS.map((column) => `  ${column}`).join(',\n')},
   statements.push(
     `CREATE INDEX IF NOT EXISTS "idx_consent_records_tenant_subject" ON "consent"."consent_records" ("tenant_id", "subject_id", "seq" DESC);`
   );
-
-  // National Data Opt-Out table — tenant-scoped
-  statements.push(`CREATE TABLE IF NOT EXISTS "consent"."opt_outs" (
-  "tenant_id" TEXT NOT NULL DEFAULT 'default',
-  "subject_id" TEXT NOT NULL,
-  "opted_out_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY ("tenant_id", "subject_id")
-);`);
-
-  // Migration: add tenant_id to existing opt_outs tables that lack it
-  statements.push(
-    `ALTER TABLE "consent"."opt_outs" ADD COLUMN IF NOT EXISTS "tenant_id" TEXT NOT NULL DEFAULT 'default';`
-  );
-
-  // Migration: upgrade opt_outs PK from (subject_id) to (tenant_id, subject_id)
-  // Only runs if the table exists but tenant_id isn't already in the PK.
-  statements.push(`DO $$ BEGIN
-  IF EXISTS (
-    SELECT 1 FROM information_schema.tables
-    WHERE table_schema = 'consent' AND table_name = 'opt_outs'
-  ) AND NOT EXISTS (
-    SELECT 1 FROM information_schema.key_column_usage
-    WHERE table_schema = 'consent' AND table_name = 'opt_outs'
-    AND column_name = 'tenant_id'
-  ) THEN
-    ALTER TABLE "consent"."opt_outs" DROP CONSTRAINT IF EXISTS "opt_outs_pkey";
-    ALTER TABLE "consent"."opt_outs" ADD PRIMARY KEY ("tenant_id", "subject_id");
-  END IF;
-END $$;`);
 
   return statements;
 }

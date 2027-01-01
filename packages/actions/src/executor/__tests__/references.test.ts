@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { readManifest } from './read-manifest.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 type Order @objectType {
@@ -53,7 +53,7 @@ describe('a reference', () => {
   const run = async (rest: string, params: Record<string, unknown> = {}) => {
     const manifest = readManifest(`action: Send\n${rest}`);
     return executorWith({
-      storage, security: { checkPermission: async () => ({ allowed: true }) },
+      storage, security: allowAll,
       sideEffectHandler: { execute: async (_name, _type, config) => { sent.push(config['data']); return { success: true }; } },
     }).execute(manifest, { shipment, order, shipments: [shipment], ...params }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
   };

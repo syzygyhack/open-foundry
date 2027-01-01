@@ -20,6 +20,8 @@ import { fakeTransactions } from './fake-transactions.js';
 import { buildConnection, encodeCursor, decodeCursor, resolvePagination } from '../graphql/pagination.js';
 import { createOpenFoundryError, wrapError } from '../graphql/errors.js';
 import type { ApiDependencies, ResolverContext, AuthenticatedUserInfo } from '../graphql/types.js';
+import { FieldPermissions } from '@openfoundry/security';
+import { accessThrough, hiding } from './fake-access.js';
 
 // ─── NHS Acute ODL fixture ───
 
@@ -141,35 +143,23 @@ function createPatientObject(id: string, overrides: Record<string, unknown> = {}
 }
 
 function createMockDeps(schema: ParsedSchema): ApiDependencies {
+  const objectManager = {
+    get: vi.fn(),
+    query: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false }),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+  } as unknown as ApiDependencies['objectManager'];
   return {
     schema,
-    objectManager: {
-      get: vi.fn(),
-      query: vi.fn(),
-      create: vi.fn(),
-      update: vi.fn(),
-      delete: vi.fn(),
-    } as unknown as ApiDependencies['objectManager'],
+    objectManager,
     linkManager: {} as unknown as ApiDependencies['linkManager'],
     actionExecutor: {
       execute: vi.fn(),
     } as unknown as ApiDependencies['actionExecutor'],
-    authorizationService: {
-      check: vi.fn().mockResolvedValue(true),
-      listObjects: vi.fn().mockResolvedValue([]),
-      getVisibleFields: vi.fn().mockReturnValue(undefined),
-      redactFields: vi.fn().mockImplementation(
-        (_userId: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({
-          data: obj,
-          _redactedFields: [],
-        }),
-      ),
-      redactFieldsBatch: vi.fn().mockImplementation(
-        (_userId: string, _roles: string[], _type: string, objects: Record<string, unknown>[]) =>
-          objects.map(obj => ({ data: obj, _redactedFields: [] })),
-      ),
-      clearFieldCache: vi.fn(),
-    } as unknown as ApiDependencies['authorizationService'],
+    access: accessThrough(objectManager),
+    fields: new FieldPermissions(),
+    grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     authenticator: {} as unknown as ApiDependencies['authenticator'],
     manifestRegistry: {
       get: (name: string) => ({
@@ -181,7 +171,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
         sideEffects: [],
       }),
     },
-    consentService: undefined,
+    consentService: { recordConsent: async () => undefined } as unknown as ApiDependencies['consentService'],
     dataSubjects: new Map(),
     consentPurposes: ['DIRECT_CARE'],
     auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
@@ -319,6 +309,8 @@ describe('GraphQL API', () => {
       const deps = createMockDeps(parsed);
       const getMock = deps.objectManager.get as ReturnType<typeof vi.fn>;
       getMock.mockResolvedValue(null);
+      // In development, where nobody is without permission.
+      deps.access = { ...deps.access, everyoneMay: true, standing: async () => new Map() };
 
       const { resolvers } = generateResolvers(parsed, deps);
       const ctx = createResolverContext(deps);
@@ -329,8 +321,7 @@ describe('GraphQL API', () => {
 
     it('throws authorization error when user lacks access', async () => {
       const deps = createMockDeps(parsed);
-      const checkMock = deps.authorizationService.check as ReturnType<typeof vi.fn>;
-      checkMock.mockResolvedValue(false);
+      vi.mocked(deps.access.standing).mockResolvedValue(new Map());
 
       const { resolvers } = generateResolvers(parsed, deps);
       const ctx = createResolverContext(deps);
@@ -350,20 +341,13 @@ describe('GraphQL API', () => {
 
       await Q(resolvers, 'patient')(null, { id: 'p-1' }, ctx);
 
-      expect(deps.authorizationService.check).toHaveBeenCalledWith(
-        'user:user-1',
-        'viewer',
-        'patient:p-1',
-      );
+      expect(deps.access.standing).toHaveBeenCalledWith({ tenantId: 'tenant-1', userId: 'user-1' }, 'viewer', 'Patient', ['p-1']);
     });
   });
 
   describe('query patients with filter', () => {
     it('returns filtered list via connection', async () => {
       const deps = createMockDeps(parsed);
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-2', 'patient:p-3']);
-
       const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
       const page: ObjectPage = {
         items: [createPatientObject('p-1'), createPatientObject('p-2')],
@@ -388,26 +372,13 @@ describe('GraphQL API', () => {
       expect(result.pageInfo.hasNextPage).toBe(true);
     });
 
-    it('passes authorization filter to query', async () => {
+    it('gives storage no list of what the caller may see, which can be long', async () => {
       const deps = createMockDeps(parsed);
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-5']);
-
-      const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
-      queryMock.mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false });
-
       const { resolvers } = generateResolvers(parsed, deps);
-      const ctx = createResolverContext(deps);
 
-      await Q(resolvers, 'patients')(null, {}, ctx);
+      await Q(resolvers, 'patients')(null, {}, createResolverContext(deps));
 
-      const queryArgs = queryMock.mock.calls[0]!;
-      expect(queryArgs[0]).toBe('Patient');
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const filter = queryArgs[1] as any;
-      expect(filter.field).toBe('_id');
-      expect(filter.operator).toBe('in');
-      expect(filter.value).toEqual(['p-1', 'p-5']);
+      expect(vi.mocked(deps.objectManager.query).mock.calls[0]!.slice(0, 2)).toEqual(['Patient', { and: [] }]);
     });
   });
 
@@ -480,17 +451,7 @@ describe('GraphQL API', () => {
       const patient = createPatientObject('p-1');
       (deps.objectManager.get as ReturnType<typeof vi.fn>).mockResolvedValue(patient);
 
-      const redactMock = deps.authorizationService.redactFields as ReturnType<typeof vi.fn>;
-      redactMock.mockImplementation(
-        (_userId: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({
-          data: {
-            ...obj,
-            dateOfBirth: null,
-            nhsNumber: null,
-          },
-          _redactedFields: ['dateOfBirth', 'nhsNumber'],
-        }),
-      );
+      deps.fields = hiding('dateOfBirth', 'nhsNumber');
 
       const { resolvers } = generateResolvers(parsed, deps);
       const ctx = createResolverContext(deps);
@@ -517,9 +478,6 @@ describe('GraphQL API', () => {
 
     it('redacts fields for list queries', async () => {
       const deps = createMockDeps(parsed);
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-2']);
-
       const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
       queryMock.mockResolvedValue({
         items: [createPatientObject('p-1'), createPatientObject('p-2')],
@@ -527,13 +485,7 @@ describe('GraphQL API', () => {
         hasNextPage: false,
       });
 
-      const redactMock = deps.authorizationService.redactFields as ReturnType<typeof vi.fn>;
-      redactMock.mockImplementation(
-        (_userId: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({
-          data: { ...obj, dateOfBirth: null },
-          _redactedFields: ['dateOfBirth'],
-        }),
-      );
+      deps.fields = hiding('dateOfBirth');
 
       const { resolvers } = generateResolvers(parsed, deps);
       const ctx = createResolverContext(deps);
@@ -549,9 +501,6 @@ describe('GraphQL API', () => {
   describe('Relay pagination', () => {
     it('returns correct connection structure', async () => {
       const deps = createMockDeps(parsed);
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-2', 'patient:p-3']);
-
       const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
       queryMock.mockResolvedValue({
         items: [createPatientObject('p-1'), createPatientObject('p-2')],
@@ -579,9 +528,6 @@ describe('GraphQL API', () => {
 
     it('first/after returns correct page', async () => {
       const deps = createMockDeps(parsed);
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-2', 'patient:p-3', 'patient:p-4']);
-
       const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
       queryMock.mockResolvedValue({
         items: [createPatientObject('p-3'), createPatientObject('p-4')],
@@ -681,10 +627,6 @@ describe('GraphQL API', () => {
 
     it('calls objectManager.aggregate with correct params', async () => {
       const deps = createMockDeps(parsed);
-      // Auth: allow aggregate to proceed by returning some authorized IDs
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-2']);
-
       const aggregateMock = vi.fn().mockResolvedValue({
         groups: [{ keys: {}, values: { count: 5 } }],
         totalGroups: 1,
@@ -716,10 +658,6 @@ describe('GraphQL API', () => {
 
     it('converts GraphQL filter to SPI filter', async () => {
       const deps = createMockDeps(parsed);
-      // Auth: allow aggregate to proceed
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1']);
-
       const aggregateMock = vi.fn().mockResolvedValue({
         groups: [{ keys: {}, values: { count: 3 } }],
         totalGroups: 1,
@@ -739,16 +677,7 @@ describe('GraphQL API', () => {
       );
 
       const callArgs = aggregateMock.mock.calls[0]!;
-      const filter = callArgs[1].filter;
-      expect(filter).toBeDefined();
-      // Filter combines auth ID filter with user filter
-      expect(filter.and).toBeDefined();
-      expect(filter.and).toHaveLength(2);
-      // The user filter is included in the combined filter
-      const userFilter = filter.and[1];
-      expect(userFilter.field).toBe('status');
-      expect(userFilter.operator).toBe('eq');
-      expect(userFilter.value).toBe('ACTIVE');
+      expect(callArgs[1].filter).toEqual({ field: 'status', operator: 'eq', value: 'ACTIVE' });
     });
   });
 
@@ -758,10 +687,7 @@ describe('GraphQL API', () => {
       const patient = createPatientObject('p-1');
       (deps.objectManager.get as ReturnType<typeof vi.fn>).mockResolvedValue(patient);
 
-      deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
-      deps.consentService = {
-        checkConsentBatch: async (people: unknown[]) => people.map(() => ({ allowed: false })),
-      } as unknown as ApiDependencies['consentService'];
+      vi.mocked(deps.access.standing).mockResolvedValue(new Map([['p-1', 'withheld']]));
 
       const { resolvers } = generateResolvers(parsed, deps);
       const ctx = createResolverContext(deps);
@@ -773,37 +699,6 @@ describe('GraphQL API', () => {
       expect(result.name).toBeNull();
       expect(result.dateOfBirth).toBeNull();
       expect(result.id).toBe('p-1');
-    });
-
-    it('filters list by consent', async () => {
-      const deps = createMockDeps(parsed);
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-2', 'patient:p-3']);
-
-      const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
-      queryMock.mockResolvedValue({
-        items: [
-          createPatientObject('p-1'),
-          createPatientObject('p-2'),
-          createPatientObject('p-3'),
-        ],
-        totalCount: 3,
-        hasNextPage: false,
-      });
-
-      deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
-      deps.consentService = {
-        // Everyone but p-2 consents.
-        checkConsentBatch: async (people: { id: string }[]) => people.map(({ id }) => ({ allowed: id !== 'p-2' })),
-      } as unknown as ApiDependencies['consentService'];
-
-      const { resolvers } = generateResolvers(parsed, deps);
-      const ctx = createResolverContext(deps);
-
-      const result = await Q(resolvers, 'patients')(null, { first: 10 }, ctx);
-
-      expect(result.totalCount).toBe(2);
-      expect(result.edges.map((e: { node: { id: string } }) => e.node.id)).toEqual(['p-1', 'p-3']);
     });
   });
 
@@ -958,9 +853,7 @@ describe('GraphQL link field resolvers', () => {
     deps.linkManager = {
       getLinks: vi.fn().mockResolvedValue({ items: [makeLink('p-1', 'w-1')], totalCount: 1 }),
     } as unknown as ApiDependencies['linkManager'];
-    (deps.objectManager.get as ReturnType<typeof vi.fn>).mockResolvedValue({
-      _id: 'w-1', _type: 'Ward', name: 'Ward A',
-    });
+    vi.mocked(deps.objectManager.get).mockResolvedValue({ _id: 'w-1', _type: 'Ward', name: 'Ward A' } as unknown as OntologyObject);
     const { resolvers } = generateResolvers(parsed, deps);
     const ctx = createResolverContext(deps);
 
@@ -993,7 +886,7 @@ describe('GraphQL link field resolvers', () => {
     expect(admissions[0]!.id).toBe('lk-1');
     expect(admissions[0]!.reason).toBe('chest pain');
     // link records do not require an object fetch
-    expect(deps.objectManager.get).not.toHaveBeenCalled();
+    expect([deps.objectManager.get, deps.objectManager.query].map((asked) => vi.mocked(asked).mock.calls.length)).toEqual([0, 0]);
   });
 
   it('resolves an INBOUND list link to target objects (ward.patients)', async () => {
@@ -1002,9 +895,7 @@ describe('GraphQL link field resolvers', () => {
     deps.linkManager = {
       getLinks: vi.fn().mockResolvedValue({ items: [makeLink('p-1', 'w-1'), makeLink('p-2', 'w-1')], totalCount: 2 }),
     } as unknown as ApiDependencies['linkManager'];
-    (deps.objectManager.get as ReturnType<typeof vi.fn>).mockImplementation(
-      (_type: string, id: string) => Promise.resolve({ _id: id, _type: 'Patient', name: `Patient ${id}` }),
-    );
+    vi.mocked(deps.objectManager.get).mockImplementation(async (_type, id) => ({ _id: id, _type: 'Patient', name: id }) as unknown as OntologyObject);
     const { resolvers } = generateResolvers(parsed, deps);
     const ctx = createResolverContext(deps);
 
@@ -1012,7 +903,7 @@ describe('GraphQL link field resolvers', () => {
       { id: 'w-1' }, {}, ctx,
     );
     // inbound traversal looks up by _fromId
-    expect(patients.map((p) => p.id).sort()).toEqual(['p-1', 'p-2']);
+    expect(patients.map((p) => p.id)).toEqual(['p-1', 'p-2']);
     expect(deps.linkManager.getLinks).toHaveBeenCalledWith(
       'w-1', 'AdmittedTo', 'inbound', expect.anything(), expect.anything(),
     );
@@ -1070,7 +961,7 @@ describe('GraphQL CDM projection resolvers', () => {
     );
     await expect(ask('NotARealType')).rejects.toMatchObject({ message: expect.stringMatching(/not exposed/), extensions: { code: 'NOT_FOUND' } });
     // The same code as over REST. It was `CDM_403`.
-    (deps.authorizationService.check as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+    vi.mocked(deps.access.standing).mockResolvedValue(new Map());
     await expect(ask('Patient')).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN', openfoundry: { category: 'authorization', traceId: expect.any(String) } } });
   });
 
@@ -1113,12 +1004,8 @@ describe('GraphQL link resolver authorization + history', () => {
       }),
     } as unknown as ApiDependencies['linkManager'];
     // p-2 is not viewable.
-    (deps.authorizationService.check as ReturnType<typeof vi.fn>).mockImplementation(
-      (_user: string, _rel: string, obj: string) => Promise.resolve(obj !== 'patient:p-2'),
-    );
-    (deps.objectManager.get as ReturnType<typeof vi.fn>).mockImplementation(
-      (_t: string, id: string) => Promise.resolve({ _id: id, _type: 'Patient', name: id }),
-    );
+    deps.access = accessThrough(deps.objectManager, (_type, id) => id !== 'p-2');
+    vi.mocked(deps.objectManager.get).mockImplementation(async (_type, id) => ({ _id: id, _type: 'Patient', name: id }) as unknown as OntologyObject);
     const { resolvers } = generateResolvers(parsed, deps);
 
     const patients = await (resolvers['Ward']!['patients'] as (...a: unknown[]) => Promise<Record<string, unknown>[]>)(
@@ -1178,16 +1065,14 @@ describe('GraphQL relationship resolvers', () => {
   function depsWithGrant() {
     const parsed = parseOdl(NHS_ACUTE_ODL);
     const deps = createMockDeps(parsed);
-    const writeRelationship = vi.fn().mockResolvedValue(undefined);
-    const deleteRelationship = vi.fn().mockResolvedValue(undefined);
-    deps.authorizationService = {
-      ...deps.authorizationService, writeRelationship, deleteRelationship,
-    } as unknown as ApiDependencies['authorizationService'];
-    Object.assign(deps, fakeTransactions(async () => undefined));
+    const add = vi.fn().mockResolvedValue(undefined);
+    deps.grants = { add } as unknown as ApiDependencies['grants'];
+    const { access, auditWriter } = fakeTransactions(async () => undefined);
+    Object.assign(deps, { access: { ...deps.access, ...access }, auditWriter });
     vi.mocked(deps.objectManager.query).mockResolvedValue(
       { items: [{ _id: 'p-1' }], totalCount: 1, hasNextPage: false } as never);
     deps.grantAllowlist = new Map([['patient', new Set(['clinician'])]]);
-    return { parsed, deps, writeRelationship, deleteRelationship };
+    return { parsed, deps, add };
   }
   const input = { user: 'alice', relation: 'clinician', objectType: 'Patient', objectId: 'p-1' };
 
@@ -1199,7 +1084,7 @@ describe('GraphQL relationship resolvers', () => {
   });
 
   it('grants for an authorized (admin) caller', async () => {
-    const { parsed, deps, writeRelationship } = depsWithGrant();
+    const { parsed, deps, add } = depsWithGrant();
     const { resolvers } = generateResolvers(parsed, deps);
     const ctx = createResolverContext(deps, { ...createMockUser(), roles: ['admin'] });
     const res = await (resolvers['Mutation']!['grantRelationship'] as (...a: unknown[]) => Promise<Record<string, unknown>>)(
@@ -1207,17 +1092,17 @@ describe('GraphQL relationship resolvers', () => {
     );
     expect(res.ok).toBe(true);
     expect(res.object).toBe('patient:p-1');
-    expect(writeRelationship).toHaveBeenCalledWith('user:alice', 'clinician', 'patient:p-1');
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ objectType: 'Patient', objectId: 'p-1', relation: 'clinician', userId: 'alice' }), expect.any(String), expect.anything());
   });
 
   it('throws (authorization) for a non-granter caller', async () => {
-    const { parsed, deps, writeRelationship } = depsWithGrant();
+    const { parsed, deps, add } = depsWithGrant();
     const { resolvers } = generateResolvers(parsed, deps);
     const ctx = createResolverContext(deps, { ...createMockUser(), roles: ['clinician'] });
     await expect(
       (resolvers['Mutation']!['grantRelationship'] as (...a: unknown[]) => Promise<unknown>)(null, { input }, ctx),
     ).rejects.toThrow(/Not permitted/);
-    expect(writeRelationship).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
   });
 });
 

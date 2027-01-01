@@ -1,4 +1,4 @@
-# Security Service — OIDC auth, OpenFGA authorization, audit, consent
+# Security Service — logins, hidden fields, audit
 FROM node:24-alpine AS builder
 
 RUN corepack enable && corepack prepare pnpm@9.15.4 --activate

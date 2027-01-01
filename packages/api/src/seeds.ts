@@ -18,13 +18,6 @@ export interface SeedResult {
   objects: number;
   links: number;
   skippedObjects: number;
-  /** The seeded links that exist. Their permissions still have to be written: only actions do that by themselves. */
-  existing: SeededLink[];
-  /**
-   * Those that were refused, or removed since. They must not give anyone access, and
-   * gateways up to 0.4.5 wrote their permissions all the same.
-   */
-  gone: SeededLink[];
 }
 
 /** Which seeds a tenant has had, whatever became of what they made. A seed is what `_written_by` says. */
@@ -110,7 +103,7 @@ export async function applySeeds(
     applied: AppliedSeeds; ctx: RequestContext; logger: Log;
   },
 ): Promise<SeedResult> {
-  const result: SeedResult = { objects: 0, links: 0, skippedObjects: 0, existing: [], gone: [] };
+  const result: SeedResult = { objects: 0, links: 0, skippedObjects: 0 };
   const managers = { schema, rules, eventEmitter, storage: remembering(storage, applied) };
   const [objectManager, linkManager] = [new ObjectManager(managers), new LinkManager(managers)];
   let known = await applied.of(ctx.tenantId);
@@ -210,22 +203,18 @@ export async function applySeeds(
       const link = { type, fromId, toId };
       const writtenBy = `seed:${seed.packName}:${type}:${from}->${to}`;
       try {
-        let state = await findLink(storage, ctx, link);
+        const state = await findLink(storage, ctx, link);
         if (state || known.has(writtenBy)) {
           logger.info(`Seed: link ${type} ${link.fromId}→${link.toId} ${state === 'there' ? 'already exists' : 'has been removed since'}, skipping`);
-          // Its permissions depend on the state, whether or not it can be remembered.
           if (!known.has(writtenBy)) await applied.remember(ctx.tenantId, writtenBy, null).catch((err: unknown) => logger.info(`Seed: link ${type} from ${from} to ${to} is not remembered yet: ${reasonOf(err)}`));
         } else {
           try {
             await linkManager.createLink(type, link.fromId, link.toId, fields, { ...ctx, writtenBy });
             result.links++;
-            state = 'there';
           } catch (err) {
             if (!await isKnownNow(writtenBy)) logger.warn(`Seed: failed to create link ${type} from pack '${seed.packName}': ${reasonOf(err)}`);
-            state = await findLink(storage, ctx, link);
           }
         }
-        (state === 'there' ? result.existing : result.gone).push(link);
       } catch (err) {
         logger.warn(`Seed: cannot look for link ${type} from pack '${seed.packName}': ${reasonOf(err)}`);
       }

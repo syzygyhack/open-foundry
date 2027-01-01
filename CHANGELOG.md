@@ -12,6 +12,19 @@ are called out under **Breaking changes**.
 
 ### Breaking changes
 
+- **Permissions are checked in PostgreSQL. OpenFGA is not needed any more,** once the first start has brought over what it holds. Before that start, stop every gateway of v0.4 and
+  make a backup; start one gateway first, and read the table `access.import_report`, which lists what could not be brought over with certainty. In production the gateway does not start on a database of v0.4
+  without `OPENFGA_URL` and `OPENFGA_STORE_ID`; after it they can go. See "Upgrading from v0.4" in `deploy/README.md`. What changes for users:
+  - **Access through a link begins and ends with the link.** Where OpenFGA had missed a discharge or a move, somebody gains or loses access now.
+  - **A field that holds an ID gives access** if a relation stands on it, as in the supply chain pack: whoever may see a supplier may see its orders.
+  - **A grant counts in one tenant.** If two tenants have an object with the same ID, nobody can tell which of them a grant of v0.4 was for, and it has to be given again.
+- **A recorded refusal wins over the exemption from consent.** With `CONSENT_DIRECT_CARE_EXEMPTION`, staff with a permission for a patient who had refused still saw them.
+- **A record that a link makes one about a person needs their consent,** where the type of the link says so with `aboutSubject`. In the shipped packs there is none.
+- **An object that does not exist is a 403,** as one that the caller may not see. Whoever once had a grant on an object that is gone got a 404. In development mode, asking for it by its ID is a 404 as before.
+- **Development mode needs PostgreSQL,** with `POSTGRES_URL`. The Compose stack sets it. The storage in memory is for tests.
+- **A grant is for one user.** `user:*`, `user:` without an ID, and a user such as `ward:w1#assigned` are a `VALIDATION_ERROR`.
+- **The table `consent.opt_outs` is gone.** What was in it is in `access.opt_outs`, with the type of the person in `subject_type`.
+- **Three error codes that nothing gives any more are gone:** `AGGREGATE_TOO_LARGE`, `CONSENT_UNKNOWN` and `CONSENT_NOT_CONFIGURED`.
 - **New audit records hold no values.** `audit.audit_records` has the columns `tenant_id`, `pack`, `pack_version`, `changes` and `code`: `changes` has the versions before and
   after, and the names of the fields that were written. The history has the values. `before`, `after` and `denialReason` are no longer in `detail`, nor are
   evidence of consent and texts of errors, which are in the log. Old records stay as they are; those of actions that changed something get their tenant. "Reading the Audit" in `deploy/README.md` has all columns.
@@ -78,7 +91,7 @@ are called out under **Breaking changes**.
 - **A count over nothing is 0** for everybody, and `sum`, `avg`, `min` and `max` are null. Somebody without permission for any object got no groups at all. Such a caller
   also gets the errors of a wrong request now, and not an empty answer. An aggregate without any field, or with a function that does not exist, is a 400; it was a 500.
 - **Changing or deleting a private saved set of somebody else is a 404,** as for one that does not exist. It was a 403.
-- **`total` of a FHIR search counts all patients that match,** not only the 100 that are given. It looks at the first 1,000.
+- **`total` of a FHIR search counts all patients that match,** not only the 100 that are given.
 - **The users of a tenant no longer share a limit of 1,000 requests a minute,** which was too few for a hospital. Set
   `RATE_LIMIT_TENANT` if you want one.
 - **A tenant claim that holds anything but text or a number is refused;** `null` is the same as no claim, as before. A group was read as the tenant `[object Object]`, the same
@@ -103,7 +116,8 @@ are called out under **Breaking changes**.
   only be seen or admitted by staff to whom the care exemption applies
   (`CONSENT_DIRECT_CARE_EXEMPTION`), or once an answer is recorded with
   `POST /api/v1/consent`.
-- **An action refuses the ID of an object that does not exist,** with
+- **An action refuses the ID of an object that does not exist,** as it
+  refuses one that the caller may not use, with `AUTHORIZATION_DENIED`; in development mode with
   `INVALID_PARAM`. For an optional parameter it counted as left out, so admitting a
   patient to a bed that is not there admitted them without a bed. In a list of
   objects, `null` is refused too.
@@ -243,9 +257,8 @@ are called out under **Breaking changes**.
   nothing warned if none had. Now write `@relation(name: "admitted_to")` on the field that leads
   to the other object, a link or an ID. Names need not match. A relation without a field
   is refused.
-  - In the supply chain pack, the fields that hold IDs stand behind the three relations. They
-    give no access yet, and new links of the types `OrderedFrom` and `ShipsTo` no longer
-    do. No shipped action makes such links. What earlier ones gave stays until it is revoked.
+  - In the supply chain pack, the fields that hold IDs stand behind the three relations, and give
+    access. Links of the types `OrderedFrom` and `ShipsTo` no longer do. No shipped action makes such links.
   - The AML pack loses the relations `owner` and `source_account`, which no permission used.
 - **Packs say whose consent counts, and for what.** The deployment said it, and where it said
   nothing the gateway asked for the consent of a type called `Patient` to `DIRECT_CARE`.
@@ -275,8 +288,6 @@ are called out under **Breaking changes**.
   not followed by a later one. If a `deleteLink` finds a link that was made since the
   action asked for permission and consent, the action fails.
 - **A list of objects holds at most 1,000.** A longer one is refused with `INVALID_PARAM`.
-- **An ID that does not exist is refused before consent is asked for.** Whoever has the
-  permission gets `INVALID_PARAM`, where it was `CONSENT_DENIED`.
 - **The consent API refuses a request if no pack names anybody,** and needs `subjectType` if
   packs name several types.
 - **Every seeded object needs a `ref`,** and everything that refers to one names it. Links took IDs
@@ -286,8 +297,9 @@ are called out under **Breaking changes**.
   Two objects that refer to each other cannot be seeded.
 - **The fields of a link cannot refer to objects.** A person named there was seen by no
   consent check. Use another link.
-- **`ConsentManager` in the SPI takes the type of a person with the ID,** and
-  `checkConsentBatch` gives a list. `DataPurpose` has no built-in values.
+- **For code that uses the packages:** `ConsentManager` in the SPI only records decisions, and needs the type of the person, the transaction and who recorded it. `DataPurpose` has no
+  built-in values. `SecurityLayer` of `@openfoundry/actions` has to answer whose consent there is, with `allowing` and `consentingByLink`, and `RelationshipWriter` is gone. `@openfoundry/security` has no
+  `AuthorizationService` and no `ConsentService` any more: both are in `@openfoundry/storage-postgres`, as `PostgresAccess`.
 - **`RegisterPatient` no longer sends the triage category in its event.** It did so also for a
   patient who had just refused consent. Subscribers get the ID as before; read the category
   from the API, which asks for permission and consent.
@@ -303,9 +315,6 @@ are called out under **Breaking changes**.
   in another ward, and now also refuse one in no ward. `ReceiveShipment` marked any order as
   delivered and wrote to any stock record. In all of them the caller needed `viewer` on
   what was changed.
-- **The gateway does not start if OpenFGA does not take the permission rules.** It logged a
-  warning and went on, with the rules of the version before. It waits half a minute for
-  an OpenFGA that is still starting.
 - **No permission rule can be called `none`.**
 - **`odl generate openfga` is gone,** with the rules that it made up.
 - **A manifest has to say which restricted fields it gives away.** An action could send a
@@ -388,10 +397,15 @@ are called out under **Breaking changes**.
 
 ### Security
 
+- **What somebody may see is decided by the query that reads it.** Lists, totals, searches and aggregates left out objects when more than 1,000 were involved, and a permission or consent that changed
+  in between could count as it was before. The total and the page of a list are still two questions, so that they can differ for a moment while somebody writes.
+- **An open subscription gets events of its own tenant only, and asks for consent at each.** The ID of an object in another tenant was enough to be told of its changes. Events of the platform name their tenant in the extension attribute `tenantid`; one without it, such as
+  one of v0.4 that is still waiting in Redpanda, reaches no subscriber.
+- **An action asks for the consent of a person by type and ID.** Two types of people with the same ID shared one decision.
 - **An open subscription keeps to consent.** The first answer was kept for as long as it was open, so it went on giving the ward, bed and
   consultant of a patient who had refused in the meantime.
 - **An answer no longer shows that somebody has refused consent.** If all that a caller had permission for was withheld, counts, later pages and
-  errors were not quite those of a caller for whom there is nothing, in GraphQL, REST and saved sets. Where more than 1,000 records match, totals, `truncated` and pages can still differ.
+  errors were not quite those of a caller for whom there is nothing, in GraphQL, REST and saved sets.
 - **Links are only given out as those of the right type.** `GET /beds/{id}/links/AdmittedTo` with the ID of a patient gave that patient's admissions
   to somebody who had permission for a bed with the same ID.
 - **Consent is never recorded without a decision.** `POST /api/v1/consent` and `recordConsent` took a request without
@@ -405,8 +419,7 @@ are called out under **Breaking changes**.
   start the gateway made the links in a pack's seed data again and wrote their
   permissions. A seeded patient who had been discharged was admitted again, and
   one who had been moved became visible to the first ward again. A link that was
-  removed now stays removed, and the gateway takes back the permission of a
-  seeded link that does not exist. A link that an earlier version made again
+  removed now stays removed. A link that an earlier version made again
   looks like any other: if your packs seed links, check them. No shipped pack
   does.
 - **Two seeded objects with the same name are no longer taken for one.** Where a
@@ -438,9 +451,6 @@ are called out under **Breaking changes**.
 - **An action whose first parameter is a list of objects checks each of them.** It asked
   once, about all IDs as if they were one, so more than one was always refused. An
   optional first object that was left out was refused too. No shipped action has either.
-- **A gateway keeps to the permission rules that it started with.** It asked by the latest
-  in OpenFGA, so during an upgrade a gateway of the other version could change what this
-  one allowed.
 - **FHIR and CDM ask for the purpose that is set.** They always asked for `DIRECT_CARE` and
   for the consent of patients, whatever the settings said. For an admission they now ask
   whomever the ward is a record about too, as the list of links does.
@@ -483,10 +493,10 @@ are called out under **Breaking changes**.
 - **A pack whose long names of types and fields run into the same name for three indexes starts.** The gateway looked for a free name without end.
 - **A grant, a revocation or a decision about consent through the API is stored together with its audit record,** or not at all. If the audit failed, the change stood without a record, and the caller got
   an error.
-- **To take a permission away waits for a grant of the same one that is under way.** It could be confirmed first, and the access came after it.
+- **To take access away through the API waits for the grants and decisions that it is storing in the tenant.** It could be confirmed first, and the access came after it.
 - **FHIR searches find patients in development mode.** They found nobody.
 - **FHIR and CDM lists no longer leave out patients because others refuse.** They took the first 100, or 1,000 for an export, and then removed those who
-  refuse, so a search gave fewer than there are. `truncated` and `X-CDM-Export-Truncated` now speak only of what the caller may see, unless more than 1,000 match.
+  refuse, so a search gave fewer than there are. `truncated` and `X-CDM-Export-Truncated` now speak only of what the caller may see.
 - **Seeds are made once.** One that was deleted or renamed was made again at the next start, and one without a unique value, name or title at every start. The database now remembers
   each by pack and `ref`, for each tenant. Two gateways that start together no longer make one twice. For what v0.4 made, see "Seed Data" in `docs/external-domain-packs.md`.
 - **Two gateways no longer choose the same ID.** IDs were a time and a counter that began at 1 in every process, and the chart runs two gateways:
@@ -555,10 +565,6 @@ are called out under **Breaking changes**.
   for one query, but the export assumed 10,000. A larger export stopped at 1,000
   rows with `X-CDM-Export-Truncated: false`. The header is now correct, and
   `X-CDM-Export-Limit` gives the real limit.
-- **The limit on aggregates that need consent is stated correctly.** It is 1,000
-  matching objects, not the 10,000 given in the 0.4.5 changelog, the
-  specification and the `AGGREGATE_TOO_LARGE` message. What is accepted and
-  refused has not changed.
 
 ## [0.4.5] - 2026-12-27
 

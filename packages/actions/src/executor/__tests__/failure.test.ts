@@ -5,7 +5,7 @@ import { OpenFoundryError } from '@openfoundry/spi';
 import type { ErrorCategory, RequestContext } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { readManifest } from './read-manifest.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 extend schema @namespace(name: "test", version: "0.1.0")
@@ -55,7 +55,7 @@ async function run(change: { allowed?: boolean; status?: string; params?: object
     const begin = storage.beginTransaction.bind(storage);
     vi.spyOn(storage, 'beginTransaction').mockImplementation(async (c) => Object.assign(await begin(c), { commit: async () => { throw change.commit; } }));
   }
-  const security = { checkPermission: async () => ({ allowed: change.allowed ?? true }) };
+  const security = { ...allowAll, checkPermission: async () => ({ allowed: change.allowed ?? true }) };
   const sideEffectHandler = { execute: change.tell ?? (async () => ({ success: true })) };
   const executor = executorWith({ storage, security, sideEffectHandler } as never, change.around);
   return executor.execute(CLOSE, { case: _id, amount: 1, ...change.params }, { id: 'a', type: 'user', roles: [] }, { requestContext: ctx }, schema);

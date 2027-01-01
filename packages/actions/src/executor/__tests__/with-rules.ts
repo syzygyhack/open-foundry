@@ -5,10 +5,11 @@
 import { afterAll } from 'vitest';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
 import type { ParsedSchema } from '@openfoundry/odl';
+import type { ConsentSubject } from '@openfoundry/spi';
 import type { ActionManifest } from '../../manifest.js';
 import { ActionExecutor } from '../action-executor.js';
 import { packRules } from '../rules.js';
-import type { ActionExecutorConfig } from '../types.js';
+import type { ActionExecutorConfig, SecurityLayer } from '../types.js';
 
 type Rules = ActionExecutorConfig['rules'];
 
@@ -26,8 +27,20 @@ export function rulesFor(schema: ParsedSchema, manifest: ActionManifest): Promis
   return started.get(key)!;
 }
 
-/** `around` can look at what the rules are asked, or answer instead. */
-export function executorWith(config: Omit<ActionExecutorConfig, 'rules'>, around: (rules: Rules) => Partial<Rules> = () => ({})): Pick<ActionExecutor, 'execute'> {
+/** Whoever asks may do everything, and everybody consents. */
+export const allowAll: SecurityLayer = {
+  checkPermission: async () => ({ allowed: true }),
+  allowing: async (_actor, _type, ids) => new Set(ids),
+  consentingByLink: async (_actor, _type, ids) => new Set(ids),
+};
+
+/** Everybody is asked, as one query does. */
+export function allowingBy(consents: (person: ConsentSubject) => boolean): SecurityLayer['allowing'] {
+  return async (_actor, type, ids) => new Set(ids.map((id) => [id, consents({ type, id })] as const).flatMap(([id, yes]) => (yes ? [id] : [])));
+}
+
+/** Nobody's consent counts unless the test says so. `around` can look at what the rules are asked, or answer instead. */
+export function executorWith(config: Omit<ActionExecutorConfig, 'rules' | 'dataSubjects'> & Partial<Pick<ActionExecutorConfig, 'dataSubjects'>>, around: (rules: Rules) => Partial<Rules> = () => ({})): Pick<ActionExecutor, 'execute'> {
   return {
     async execute(manifest, params, actor, ctx, schema) {
       const real = await rulesFor(schema, manifest);
@@ -35,7 +48,7 @@ export function executorWith(config: Omit<ActionExecutorConfig, 'rules'>, around
         pathsOf: (id) => real.pathsOf(id),
         evaluate: (id, values, question) => real.evaluate(id, values, question),
       };
-      return new ActionExecutor({ ...config, rules: { ...rules, ...around(rules) } }).execute(manifest, params, actor, ctx, schema);
+      return new ActionExecutor({ dataSubjects: new Map(), ...config, rules: { ...rules, ...around(rules) } }).execute(manifest, params, actor, ctx, schema);
     },
   };
 }

@@ -1,14 +1,14 @@
 import type { DataSubjects, ObjectManager, LinkManager, ObjectSetManager } from '@openfoundry/engine';
 import type { ActionExecutor, ActionManifest } from '@openfoundry/actions';
 import type {
-  AuthorizationService,
-  OidcAuthenticator,
-  ConsentService,
   AuditWriter,
+  FieldPermissions,
+  OidcAuthenticator,
 } from '@openfoundry/security';
 import type { ParsedSchema } from '@openfoundry/odl';
-import type { RequestContext, StorageProvider } from '@openfoundry/spi';
+import type { ConsentManager, RequestContext, StorageProvider } from '@openfoundry/spi';
 import type { PostgresGrantStore } from '@openfoundry/storage-postgres';
+import type { Access } from '../access.js';
 
 /**
  * Registry that resolves action names to parsed YAML manifests.
@@ -26,18 +26,22 @@ export interface ApiDependencies {
   objectManager: ObjectManager;
   linkManager: LinkManager;
   actionExecutor: ActionExecutor;
-  authorizationService: AuthorizationService;
+  /** Who may see and do what. Reads ask it through `reads/`. */
+  access: Access;
+  /** Which fields of an object somebody sees. */
+  fields: FieldPermissions;
   authenticator: OidcAuthenticator;
-  consentService?: ConsentService;
+  /** Where decisions about consent are recorded. */
+  consentService: ConsentManager;
   auditWriter: AuditWriter;
   storage: StorageProvider;
-  /** Where grants are kept for the permission checks in SQL. Without PostgreSQL there is none. */
-  grants?: PostgresGrantStore;
+  /** Where grants are kept. */
+  grants: PostgresGrantStore;
   manifestRegistry?: ManifestRegistry;
   objectSetManager?: ObjectSetManager;
   /**
    * Allowlist of directly-grantable `[user]` relations per object type (snake),
-   * derived from the merged FGA model. Powers the relationship grant/revoke
+   * as the permission rules define them. Powers the relationship grant/revoke
    * API (REST + GraphQL). Absent → the grant surface rejects everything.
    */
   grantAllowlist?: Map<string, Set<string>>;

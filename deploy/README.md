@@ -58,8 +58,7 @@ open http://localhost:4000/graphql
 **disables authorization**. In dev mode the api-gateway
 (`packages/api/src/environment.ts`):
 
-- **OpenFGA → allow-all stub** — every `check` returns `true`, `listObjects`
-  returns the `['*']` "all authorized" sentinel.
+- **Everybody has every permission.** Consent still counts.
 - **No login needed** — when no `Authorization` header is present, `extractUser`
   returns a **synthetic admin user** with the roles of every shipped pack.
 
@@ -68,39 +67,18 @@ constraints), are checked in both modes.
 
 Development has to be asked for by that name. With any other `NODE_ENV`, or none, the gateway is
 in production mode, and does not start until it has all that production needs: `OIDC_ISSUER`,
-`OIDC_CLIENT_ID`, `OPENFGA_URL`, `OPENFGA_STORE_ID`, `POSTGRES_URL` and `DOMAIN_PACKS`, the names of the packs
-to load.
+`OIDC_CLIENT_ID`, `POSTGRES_URL` and `DOMAIN_PACKS`, the names of the packs
+to load. Development needs `POSTGRES_URL` too, as the database decides who may see what.
 
 **Consequence:** a default `docker compose up` demonstrates none of the
 ReBAC enforcement the platform is built for. To evaluate or
 integrate against real governance, you **must** set `NODE_ENV=production` on the
 app services (and satisfy the production requirements below).
 
-### Boot ordering: create the OpenFGA store *before* api-gateway
-
-In production the FGA client is only wired when `OPENFGA_STORE_ID` is non-empty
-**at boot**. `init-services.sh` creates the store and writes that ID, but a plain
-`docker compose up -d` starts api-gateway *before* the init script runs — so the
-gateway would boot without a store ID.
-
-It **fails closed**: `OPENFGA_STORE_ID` is one of the required settings
-(`packages/api/src/config.ts`), so with `NODE_ENV=production` the gateway logs
-`FATAL: Production mode requires env vars: …` and exits rather than starting
-without authorization. A production gateway therefore never silently degrades to
-the allow-all stub — but it will crash-loop until the store ID is supplied, so the
-ordering below still matters.
-
-**Correct production order:**
+### Starting in production mode
 
 ```bash
-# 1. Start dependencies only (not api-gateway)
-docker compose up -d postgresql openfga keycloak redis redpanda
-
-# 2. Create the OpenFGA store + write OPENFGA_STORE_ID
-./init-services.sh
-
-# 3. Start api-gateway last, now that the store ID is available. The base file asks for
-#    development mode; the second file asks for production, with the Keycloak of this stack
+# The base file asks for development mode; the second file asks for production, with the Keycloak of this stack
 docker compose -f docker-compose.yaml -f docker-compose.prod-test.yaml up -d api-gateway
 ```
 
@@ -176,16 +154,15 @@ unset, so check the boot log first if seeded data appears to be missing.
 ### Automated production-mode enforcement test
 
 `deploy/docker-compose.prod-test.yaml` is an override that runs the api-gateway
-in `NODE_ENV=production` with real OIDC + OpenFGA wired (it encodes the
-issuer/JWKS host split and the `OPENFGA_STORE_ID` requirement above). The
-integration suite uses it to exercise enforcement end-to-end without the
-allow-all stubs:
+in `NODE_ENV=production` with real OIDC wired (it encodes the
+issuer/JWKS host split). The integration suite uses it to exercise enforcement
+end-to-end:
 
 - `tests/integration/src/security-enforcement.test.ts` (`SECURITY_E2E=1`) — boots
-  the prod stack, creates the OpenFGA store, mints real Keycloak tokens, and
+  the prod stack, mints real Keycloak tokens, and
   asserts the full picture: unauthenticated/invalid tokens are rejected (401);
   an authenticated clinician performs a governed action; a created patient is
-  **not** visible without a `viewer` tuple (filtered list + 403 direct read);
+  **not** visible without a grant (filtered list + 403 direct read);
   and after an admin grants `ward.assigned` through the governed relationships
   API, the same read flips **403 → 200**.
 - `tests/integration/src/capability-gating.test.ts` (`CAPABILITY_E2E=1`) and
@@ -365,7 +342,7 @@ therefore carries `aud`/`tenant_id`/`roles` and passes token validation.
 > note the issuer includes the `/auth` relative path,
 > e.g. `http://keycloak:8080/auth/realms/openfoundry`.
 
-## Authorization Tuples for Actions
+## Grants for Actions
 
 An action type names the roles that may run it and, for every object that is given to
 it, the permission that the caller needs. For the NHS pack:
@@ -388,10 +365,8 @@ patients to a ward they are not assigned to needs a grant there first. Denials
 name the parameter, `not authorized to use the ward given as "toWard"`, or the roles,
 `needs one of these roles: clinician, nurse_in_charge`.
 
-**Footgun (mitigated in v0.2.0 — A1):** a freshly created object has no care-team
-tuples, so `can_admit` / `can_discharge` / `can_transfer` are checked *before any
-tuple exists* → denied for everyone. v0.2.0 adds a **governed tuple-write API**
-so these no longer require out-of-band writes:
+Nobody has a grant on an object that has just been made, so that `can_admit`, `can_discharge` and
+`can_transfer` are refused to everybody until somebody gives one:
 
 ```
 POST   /api/v1/relationships   { "user", "relation", "objectType", "objectId" }
@@ -401,8 +376,7 @@ DELETE /api/v1/relationships   { ... }            # + GraphQL grant/revokeRelati
 It grants only relations the permission rules declare directly-assignable to
 `user` (`patient.{clinician,nurse_in_charge,admin}`, `ward.{assigned,porter}`);
 computed/link relations like `can_admit`/`admitted_to` are rejected. The object
-must exist in the caller's tenant, or the call fails with `OBJECT_NOT_FOUND`
-(tuples carry no tenant, so nothing later would stop it). The caller
+must exist in the caller's tenant, or the call fails with `OBJECT_NOT_FOUND`. The caller
 must hold a granter role — the generic platform default is `admin` only. A
 deployment broadens it via `RELATIONSHIP_GRANTER_ROLES`; consent recording is
 gated likewise by `CONSENT_RECORDER_ROLES`. Both default to `admin` in the
@@ -415,9 +389,7 @@ acting clinician on admission:
 POST /api/v1/relationships { "user":"<sub>", "relation":"clinician", "objectType":"Patient", "objectId":"<id>" }
 ```
 
-Link-derived tuples (`admitted_to`, `bed_in_ward`) are still minted automatically
-by the action pipeline (`syncLinkTuple`); the API covers the direct `[user]`
-grants only.
+What follows from a link or a field, such as `admitted_to` and `bed_in_ward`, needs no grant: it is there as long as they are.
 
 ## Driving an Action via REST (with auth)
 
@@ -438,7 +410,7 @@ curl -X POST http://localhost:4000/api/v1/actions/AdmitPatient \
   -d '{"patient":"<patient-id>","ward":"<ward-id>"}'
 
 # 3. A 200 returns { success, data, warnings? }; a 403 usually means the
-#    role, or the permission on one of the objects passed in, is missing (see "Authorization Tuples" above).
+#    role, or the permission on one of the objects passed in, is missing (see "Grants for Actions" above).
 ```
 
 ## Action Pipeline Footguns (end-to-end)
@@ -448,7 +420,7 @@ effects → audit). These bite a production single-trust pilot specifically.
 
 - **A role and a permission are two things, and both must pass.** The role comes from
   the flat `roles` claim (see OIDC table), the permission from the per-object
-  care-team tuple above. Both fail as `AUTHORIZATION_DENIED`, and the message says
+  care-team grant above. Both fail as `AUTHORIZATION_DENIED`, and the message says
   which is missing.
 
 - **Consent blocks admission of a not-yet-admitted patient.** The NHS pack names an
@@ -476,24 +448,10 @@ effects → audit). These bite a production single-trust pilot specifically.
   `DEFAULT_CONSENT_PURPOSE` and `CONSENT_EXEMPTION_PURPOSE`. Remove them. If one is
   still there and disagrees with the packs, the gateway does not start and says why.
 
-- **Link-derived ReBAC tuples are now emitted by the pipeline.** On a `createLink`
-  / `deleteLink` effect, the action executor writes/deletes the matching OpenFGA
-  tuple for each field that follows this type of link and has `@relation`:
-  `Patient.currentWard` follows `AdmittedTo` and names `admitted_to`, so admitting
-  P to W gives `(ward:W, admitted_to, patient:P)`. This makes `... from <relation>`
-  rules (e.g. `patient.viewer = viewer from admitted_to`, `bed.can_clean = editor or
-  porter from bed_in_ward`) resolve without out-of-band provisioning. A relation whose
-  field holds an ID, as in the supply chain pack, gives no access yet. Emission is post-commit +
-  best-effort (a tuple failure never fails the committed action).
-  - **Seeded links too:** boot-seed links bypass the action executor, so their
-    tuples are backfilled at startup (after the model loads) using the same
-    map — so a seeded `BedInWard` gets its `bed_in_ward` tuple without a script.
-  - **Still provisioned out-of-band:** *role/direct* grants that aren't
-    link-derived — ward `assigned` (`[user]`) and patient care-team
-    `clinician`/`nurse_in_charge` (`[user]`). These have no originating ontology
-    link, so the demo's `provision-authz.sh` still seeds them.
-  - **ED (un-admitted) patients** have no `AdmittedTo` link → no ward-scoped
-    `viewer`, so they aren't visible via ward-derived reads until admitted.
+- **Access through links and fields follows them at once.** `Patient.currentWard` follows `AdmittedTo` and has
+  `@relation(name: "admitted_to")`, so whoever may see ward W may see patient P from the moment that P is admitted
+  there, until the admission ends. The same goes for links from seeds, and for a field that holds an ID, such as the supplier of an
+  order. A patient who was never admitted is seen by nobody through a ward.
 
 - **Denied actions are audited,** with `result: 'denied'` in `detail` and `AUTHORIZATION_DENIED` or
   `CONSENT_DENIED` in `code`. An action that a precondition or a wrong parameter stops is not
@@ -644,17 +602,42 @@ that changed something, as those records name it. It does not for refusals, cons
 table or the server: they can remove the triggers `keep_records` and `keep_all_records`. If you must delete old records,
 that is also the way, and what you deleted is yours to write down. Copy the records elsewhere if they have to be safe from the administrator of the database.
 
+## Upgrading from v0.4
+
+v0.4 kept in OpenFGA who was given access to what. From v0.5 on that is in PostgreSQL, and the first start brings it over.
+
+1. **Back up** both, with the scripts of v0.4.5 or your own tools. This is the only way back: v0.4 does not start on a
+   database that v0.5 has used.
+2. **Stop every gateway of v0.4.** What one of them still writes to OpenFGA would be lost.
+3. **Start one gateway of v0.5** while OpenFGA runs, with all the packs that you use and the `OPENFGA_URL` and `OPENFGA_STORE_ID` that
+   v0.4 had. Grants for the types of a pack that is not there are set aside. It reads OpenFGA, and changes nothing there. In production
+   mode it does not start without both settings on a database of v0.4; in development it starts, without the grants: give and revoke nothing there before they are imported. A new database ignores them.
+   Our test machine took 16 seconds for 300,000 grants and decisions.
+4. **Read the report** before users come back: `SELECT * FROM access.import_report ORDER BY kind;`
+5. Start the others. OpenFGA is not needed any more, and the two settings can go.
+
+What is set aside or not certain gives nobody access until you decide. The lines about relations tell you what has changed already:
+
+| `kind` | What it means |
+|---|---|
+| `grant set aside` | It is not certain what it was for. `reason` says why: two tenants have an object with this ID, there is no such object, or the rules have no such grant. Give it again with `POST /api/v1/relationships` if it was right |
+| `relation only in OpenFGA` | Access that a link or field once gave and that was never taken back, as after a discharge. It ends |
+| `relation only in the database` | A link gives access that OpenFGA had missed. It begins |
+| `relation from now on` | A field that holds an ID gives access now, which it did not in v0.4. See `@relation` in the pack |
+| `decision not certain` | v0.4 did not record of what type a person is, and more than one type has this ID, or none. A refusal counts for each of them, and a consent for none. Record it again with `POST /api/v1/consent` |
+| `opt-out not certain` | The same. It counts for each |
+
+Opt-outs that you wrote to `consent.opt_outs` by hand are now in `access.opt_outs`, with `subject_type`, the type of the person. The
+old table is gone; `access.old_opt_outs` has a copy of it.
+
 ## Backup and Restore
 
-Objects, consent and audit records are in PostgreSQL. **Access permissions are
-kept by OpenFGA**, and logins by your identity provider. Back them up together: if
-one is older than the other, people can keep access they lost, or lose access
-they have. In the default Compose stack all three share one database, so one dump
+Objects, permissions, consent and audit records are in one PostgreSQL database, and logins
+in your identity provider. In the default Compose stack both share one database, so one dump
 holds everything. Events waiting in Redpanda and counters in Redis are not
 included.
 
-Also keep a safe copy of `.env`. It holds the passwords and `OPENFGA_STORE_ID`,
-without which the gateway cannot find its permissions.
+Also keep a safe copy of `.env`. It holds the passwords.
 
 ### Back up
 
@@ -668,9 +651,8 @@ you, and should be encrypted before it goes anywhere else.
 
 ### Restore
 
-Use the same release that made the backup, with its `.env` in place. The script
-refuses if `OPENFGA_STORE_ID` is not the one in use when the backup was made,
-because permissions would then be missing or wrong.
+Use the same release that made the backup, with its `.env` in place. For a backup of v0.4 that
+includes its `OPENFGA_STORE_ID`: the script refuses another one, as permissions would be missing.
 
 ```bash
 ./restore.sh ~/openfoundry-backup.sql
@@ -678,8 +660,7 @@ because permissions would then be missing or wrong.
 
 The backup is loaded into a new database, which replaces the current one only if
 everything worked. The previous database is kept under another name until you drop
-it. On a new machine, start the stack afterwards the way you normally do. Do not
-run `init-services.sh`: it would create a new, empty OpenFGA store.
+it. On a new machine, start the stack afterwards the way you normally do.
 
 Then sign in as an ordinary user and check that they see what they should. A
 backup counts only once a restore of it has been tested.
@@ -690,10 +671,8 @@ exists`. The script takes care of that.
 
 ### Kubernetes and external services
 
-The chart connects to the PostgreSQL, OpenFGA and identity provider that you
-supply. Scale the gateway to zero, back up the database of each while nothing is
-writing, and restore them from the same moment. Keep the value of
-`authz.openfga.storeId`.
+The chart connects to the PostgreSQL and identity provider that you supply. Scale the gateway to
+zero, back up the database of each while nothing is writing, and restore them from the same moment.
 
 ## Teardown
 

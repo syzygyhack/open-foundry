@@ -80,13 +80,9 @@ export type { FieldProvenance, ProvenanceSource } from './provenance.js';
 
 // Consent (Section 7.3)
 export type {
-  ConsentDecision,
   ConsentManager,
-  ConsentRecord,
   ConsentSubject,
   DataPurpose,
-  FieldRestriction,
-  RevocationResult,
 } from './consent.js';
 
 // Backup/Restore (Section 3.9)

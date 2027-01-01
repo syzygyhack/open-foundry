@@ -75,6 +75,9 @@ Neither command can tell whether these matter to you:
 - **A `deleteLink` whose end leads nowhere fails.** It deleted the links of every other object, too.
 - **Values must be of the declared type.** REST clients that send numbers or `false` as text are refused.
 - **A list of objects holds at most 1,000.**
+- **A field that holds an ID gives access** if a relation stands on it, as a link does: whoever may see a supplier may see its orders, if
+  the rules say so.
+- **A record that a link makes one about a person needs their consent,** if `aboutSubject` says so.
 - **Every `@constraint` applies to every write,** also to seeds. One that breaks a constraint is left out,
   with a warning in the log.
 - **The `ref` of a seeded object is its name for good.** Never change it, and never use it for

@@ -16,7 +16,6 @@ import { GraphQLError } from 'graphql';
 import { parseOdl } from '@openfoundry/odl';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { ObjectManager, EngineEventEmitter, InMemoryObjectSetStore, ObjectSetManager } from '@openfoundry/engine';
-import { AuthorizationError, ConsentError } from '@openfoundry/security';
 import { OpenFoundryError } from '@openfoundry/spi';
 import { createOpenFoundryError, wrapError } from '../graphql/errors.js';
 import { wrapErrorToRest } from '../rest/errors.js';
@@ -111,7 +110,7 @@ describe('client errors: platform errors keep their code, others are internal', 
 
   it('a well-known code on a plain Error is kept; a consent denial is 403', async () => {
     expect(rest(Object.assign(new Error('bad field'), { code: 'VALIDATION_ERROR' }))).toMatchObject({ status: 400, code: 'VALIDATION_ERROR', message: 'bad field' });
-    expect(rest(new ConsentError('CONSENT_DENIED', 'no consent'))).toMatchObject({ status: 403, code: 'CONSENT_DENIED', category: 'consent' });
+    expect(rest(new OpenFoundryError({ code: 'CONSENT_DENIED', category: 'consent', message: 'no consent', retryable: false }))).toMatchObject({ status: 403, code: 'CONSENT_DENIED', category: 'consent' });
   });
 
   it('database, Node and SDK error codes are not passed on', async () => {
@@ -120,7 +119,7 @@ describe('client errors: platform errors keep their code, others are internal', 
       Object.assign(new Error('column "x" does not exist'), { code: '42703', severity: 'ERROR' }),
       urlError,
       Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED', errno: -111, syscall: 'connect' }),
-      new AuthorizationError('CHECK_FAILED', 'OpenFGA unreachable at http://openfga:8080'),
+      Object.assign(new Error('service unreachable at http://internal:8080'), { code: 'CHECK_FAILED' }),
       { code: 'X', message: 'not a platform error: no category' },
       new GraphQLError('upstream: relation "t" does not exist', { extensions: { code: 'UPSTREAM_DB' } }),
       new GraphQLError('upstream database failure', { extensions: { code: 'UPSTREAM_DB', openfoundry: { code: 'UPSTREAM_DB' } } }),

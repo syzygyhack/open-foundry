@@ -108,13 +108,13 @@ jobs:
         env:
           PG_TEST_URL: postgresql://postgres:postgres@localhost:5432/openfoundry_test
         run: pnpm --filter @openfoundry/spi-conformance test
-      # The answers of the API as the OpenAPI document has them, seeds, and
-      # whole actions, with one connection and with more actions at once than
+      # Who may see what, the answers of the API as the OpenAPI document has them,
+      # seeds, the start of a gateway, and whole actions, with one connection and with more actions at once than
       # connections: an action that needs a second one deadlocks the pool.
-      - name: Actions on PostgreSQL
+      - name: API on PostgreSQL
         env:
           PG_TEST_URL: postgresql://postgres:postgres@localhost:5432/openfoundry_test
-        run: pnpm --filter @openfoundry/api exec vitest run actions-postgres documents seeds
+        run: pnpm --filter @openfoundry/api exec vitest run integration documents seeds start
 
   # Build the service images once and share them, rather than letting each
   # consumer rebuild. Three jobs previously built the same six images in

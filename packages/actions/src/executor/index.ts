@@ -21,9 +21,6 @@ export type {
   SideEffectSubject,
   AuditWriter,
   ActionEventPublisher,
-  RelationshipWriter,
-  LinkTupleMap,
 } from './types.js';
 
-export { linkTuples } from './types.js';
 export { createdName, namesOfAction, packRules } from './rules.js';

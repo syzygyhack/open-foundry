@@ -376,7 +376,7 @@ type Bed @objectType {
 
 Each such relation needs exactly one field, on that type, that leads to the type that the
 rule names. The field can be a link, or hold an ID (`supplier: Supplier!`). Names do not
-have to match. **Not built yet:** a field that holds an ID gives no access so far; a link does.
+have to match. Access through it begins and ends with the link, or with the value of the field.
 
 ### Who May Run an Action
 
@@ -441,11 +441,11 @@ consentPurposes:           # optional: what else consent can be recorded for
   - MARKETING
 ```
 
-Without a recorded `GRANT` for that purpose, nobody sees a client, or a record that
-refers to one in a field (`client: Client!`), and no action on them runs. `{}` means that
+Without a recorded `GRANT` for that purpose, nobody sees a client, or a record about one: one that
+refers to them in a field (`client: Client!`) or by a link that says so, see below. No action on them runs. `{}` means that
 nobody is asked. Each type is named by the pack that defines it.
 
-The `exemption` is a permission of the type. It is in force only if the deployment sets
+The `exemption` is a permission of the type. A recorded refusal wins over it. It is in force only if the deployment sets
 `CONSENT_DIRECT_CARE_EXEMPTION=true`, and then only one type of all packs can have one, or the
 gateway does not start. The Compose stack sets it, for `nhs-acute`: to load another pack with an exemption
 beside that one, set it to `false`, or leave one of the two out.
@@ -463,8 +463,8 @@ type NoteAbout @linkType(from: "Note", to: "Client", cardinality: MANY_TO_ONE, a
 ```
 
 `REQUIRED` and `OPTIONAL` mean that it is, with or without a link always being there.
-`NONE` means that it is not: a ward is no record about its patients. **Not built yet:** so
-far only a field that refers to a person makes a record one about them, not a link.
+`NONE` means that it is not: a ward is no record about its patients. Everybody whom a record is about
+has to consent. Where the link is `REQUIRED` and missing, nobody sees the record.
 
 The fields of a link cannot refer to objects. Use another link.
 
@@ -609,11 +609,11 @@ When the api-gateway starts:
 
 4. **Storage** — The schema is converted to an `OntologySchema` and applied.
 
-5. **Registration** — Each loaded pack is recorded in the `_domain_packs` table, if storage is PostgreSQL.
+5. **Registration** — Each loaded pack is recorded in the `_domain_packs` table.
 
-6. **Seeds** — Seeds that this tenant has not had yet are created.
+6. **Access** — On a database of v0.4, grants and decisions about consent are brought over, once. See "Upgrading from v0.4" in `deploy/README.md`.
 
-7. **OpenFGA** — The permission rules of all packs are written to the OpenFGA store as one model, and then the permissions of the seeded links.
+7. **Seeds** — Seeds that this tenant has not had yet are created.
 
 8. **Serving** — The API is made from the merged schema, with its OpenAPI 3.0.3 specification at `/api/v1/openapi.json`. The gauge `openfoundry_pack_loaded{name,version,origin}` names each pack.
 

@@ -18,9 +18,9 @@ The monorepo is organised across four workspace roots:
 | `@openfoundry/engine` | Object lifecycle, links, computed fields, events, lineage |
 | `@openfoundry/actions` | Action execution pipeline, side-effects |
 | `@openfoundry/api` | GraphQL (Apollo), REST, FHIR R4, WebSocket subscriptions, governance |
-| `@openfoundry/security` | OIDC auth, OpenFGA ReBAC, consent manager, audit trail |
-| `@openfoundry/storage-memory` | In-memory SPI implementation (tests and development) |
-| `@openfoundry/storage-postgres` | PostgreSQL 17 SPI implementation |
+| `@openfoundry/security` | OIDC auth, hidden fields, audit trail |
+| `@openfoundry/storage-memory` | In-memory SPI implementation (tests) |
+| `@openfoundry/storage-postgres` | PostgreSQL 17 SPI implementation, and the checks of permissions and consent |
 | `@openfoundry/sync` | JDBC connectors, Debezium CDC, overlay mode, conflict resolution (a library; no service runs it yet) |
 | `@openfoundry/observability` | OpenTelemetry traces, metrics, and structured logging |
 | `@openfoundry/cel-evaluator` | Evaluates the CEL rules of the packs inside the gateway: Go, compiled to WebAssembly, on worker threads |
@@ -58,7 +58,7 @@ All persistence goes through a pluggable SPI. The platform ships two implementat
 | Provider | Use Case | Conformance |
 |----------|----------|-------------|
 | PostgreSQL 17 | Production | Live integration suite + SPI conformance |
-| In-memory | Tests and development | SPI conformance suite (10 categories) |
+| In-memory | Tests | SPI conformance suite (10 categories) |
 
 ### PostgreSQL Capabilities
 
@@ -84,7 +84,7 @@ Tests run at every layer:
 | SPI conformance suite | Storage-provider contract (10 categories), shared by the in-memory and Postgres providers | Always (in-memory); with `PG_TEST_URL` (Postgres) |
 | Postgres integration | Live PostgreSQL provider — DDL, graph traversal, multi-tenancy | When `PG_TEST_URL` is set |
 | Docker-stack integration | Full Compose stack — governed action pipeline, REST/GraphQL/FHIR, subscriptions | Against a running stack |
-| Enforcement E2E | Production-mode security (real OIDC + OpenFGA), capability gating, and a pack with its own data subjects | Env-gated (`SECURITY_E2E` / `CAPABILITY_E2E` / `CONSENT_VOCAB_E2E`); a dedicated CI job |
+| Enforcement E2E | Production-mode security (real OIDC), capability gating, and a pack with its own data subjects | Env-gated (`SECURITY_E2E` / `CAPABILITY_E2E` / `CONSENT_VOCAB_E2E`); a dedicated CI job |
 | Upgrade check (`tests/upgrade`) | A saved, filled v0.4.5 deployment is restored and started on the current build: no row is lost, every user sees what they saw but for listed changes, and actions work | `node tests/upgrade/check.mjs` with built images; part of the enforcement CI job |
 | Contract check (`tests/contract`) | The APIs, event formats, settings and chart values have lost nothing since the last release, and its packs still load, after `odl migrate` if they are for v0.4. Intended breaks are listed in `accepted.txt` | `node tests/contract/check.mjs` after a build; part of the unit test CI job |
 

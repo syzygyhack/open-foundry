@@ -9,7 +9,7 @@ export type {
   Precondition, SideEffect, Value,
 } from './manifest.js';
 
-export { ActionExecutor, createdName, linkTuples, namesOfAction, packRules } from './executor/index.js';
+export { ActionExecutor, createdName, namesOfAction, packRules } from './executor/index.js';
 
 export type {
   ActionActor,
@@ -26,8 +26,6 @@ export type {
   SideEffectSubject,
   AuditWriter,
   ActionEventPublisher,
-  RelationshipWriter,
-  LinkTupleMap,
 } from './executor/index.js';
 
 export { SideEffectExecutor, WEBHOOK_SETTING } from './sideeffects/index.js';

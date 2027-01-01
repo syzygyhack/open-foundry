@@ -9,11 +9,11 @@ type Packs = Pick<ApiDependencies, 'dataSubjects' | 'consentPurposes'>;
 const NHS = { dataSubjects: new Map([['Patient', { purpose: 'DIRECT_CARE', exemption: 'viewer' }]]), consentPurposes: ['DIRECT_CARE', 'RESEARCH'] };
 const BANK = { dataSubjects: new Map([['Customer', { purpose: 'KYC' }]]), consentPurposes: ['KYC', 'AML_MONITORING'] };
 
-function mockDeps(withConsent = true, recorderRoles?: readonly string[], packs: Pick<ApiDependencies, 'dataSubjects' | 'consentPurposes'> = NHS) {
+function mockDeps(recorderRoles?: readonly string[], packs: Pick<ApiDependencies, 'dataSubjects' | 'consentPurposes'> = NHS) {
   const recordConsent = vi.fn().mockResolvedValue(undefined);
   const auditWrite = vi.fn().mockResolvedValue(undefined);
   const deps = {
-    consentService: withConsent ? { recordConsent } : undefined,
+    consentService: { recordConsent },
     ...fakeTransactions(auditWrite),
     schema: { objectTypes: ['Patient', 'Customer'].map((name) => ({ name })) },
     objectManager: { query: async (_type: string, { value }: { value: string }) => ({ items: [{ _id: value }] }) },
@@ -68,7 +68,7 @@ describe('applyConsentRecord', () => {
   });
 
   it('honours configured consentRecorderRoles (deps.consentRecorderRoles)', async () => {
-    const nd = mockDeps(true, ['admin', 'nurse_in_charge', 'clinician']);
+    const nd = mockDeps(['admin', 'nurse_in_charge', 'clinician']);
     const r = await applyConsentRecord(nd.deps, { subject: 'p-1', decision: 'GRANT' }, NURSE, 'default', 't1');
     expect(r.ok).toBe(true);
     expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Patient', id: 'p-1' }, 'DIRECT_CARE', 'GRANT', undefined, 'default', expect.anything(), 'u3');
@@ -116,14 +116,14 @@ describe('applyConsentRecord', () => {
   });
 
   it('accepts a purpose that a pack names', async () => {
-    const nd = mockDeps(true, undefined, BANK);
+    const nd = mockDeps(undefined, BANK);
     const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'KYC', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(true);
     expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'cust-1' }, 'KYC', 'GRANT', undefined, 'default', expect.anything(), 'u1');
   });
 
   it('rejects an NHS purpose that no pack names', async () => {
-    const nd = mockDeps(true, undefined, BANK);
+    const nd = mockDeps(undefined, BANK);
     const r = await applyConsentRecord(nd.deps, { subject: 'cust-1', purpose: 'DIRECT_CARE', decision: 'GRANT' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.code).toBe('INVALID_PURPOSE');
@@ -131,14 +131,14 @@ describe('applyConsentRecord', () => {
   });
 
   it('takes the only type of person, and that type\'s purpose, if none is given', async () => {
-    const nd = mockDeps(true, undefined, BANK);
+    const nd = mockDeps(undefined, BANK);
     expect((await applyConsentRecord(nd.deps, { subject: 'c-1', decision: 'GRANT' }, ADMIN, 'default', 't1')).data).toMatchObject({ purpose: 'KYC' });
     expect(nd.recordConsent).toHaveBeenCalledWith({ type: 'Customer', id: 'c-1' }, 'KYC', 'GRANT', undefined, 'default', expect.anything(), 'u1');
   });
 
   it('asks for the type if there are several', async () => {
     const both = { dataSubjects: new Map([...NHS.dataSubjects, ...BANK.dataSubjects]), consentPurposes: [...NHS.consentPurposes, ...BANK.consentPurposes] };
-    const nd = mockDeps(true, undefined, both);
+    const nd = mockDeps(undefined, both);
     const record = (body: object) => applyConsentRecord(nd.deps, { subject: 'x-1', decision: 'GRANT', ...body }, ADMIN, 'default', 't1');
     expect(await record({})).toMatchObject({ code: 'INVALID_SUBJECT_TYPE', message: 'Missing required field: subjectType. Valid: Patient, Customer.' });
     for (const subjectType of ['Ward', 'constructor', 7]) expect(await record({ subjectType })).toMatchObject({ ok: false, code: 'INVALID_SUBJECT_TYPE' });
@@ -149,7 +149,7 @@ describe('applyConsentRecord', () => {
   });
 
   it('records nothing if no pack names anybody', async () => {
-    const nd = mockDeps(true, undefined, { dataSubjects: new Map(), consentPurposes: [] });
+    const nd = mockDeps(undefined, { dataSubjects: new Map(), consentPurposes: [] });
     expect(await applyConsentRecord(nd.deps, { subject: 'p-1', decision: 'GRANT' }, ADMIN, 'default', 't1')).toMatchObject({ ok: false, code: 'NO_CONSENT_SUBJECTS' });
     expect(nd.recordConsent).not.toHaveBeenCalled();
   });
@@ -166,13 +166,6 @@ describe('applyConsentRecord', () => {
     const r = await applyConsentRecord(d.deps, { subject: 'p-1', decision: 'MAYBE' }, ADMIN, 'default', 't1');
     expect(r.ok).toBe(false);
     expect(r.code).toBe('INVALID_DECISION');
-  });
-
-  it('fails when consent service is not configured', async () => {
-    const nd = mockDeps(false);
-    const r = await applyConsentRecord(nd.deps, { subject: 'p-1', decision: 'GRANT' }, ADMIN, 'default', 't1');
-    expect(r.ok).toBe(false);
-    expect(r.code).toBe('CONSENT_NOT_CONFIGURED');
   });
 });
 

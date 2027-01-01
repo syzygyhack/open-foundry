@@ -14,8 +14,8 @@
  *   OIDC_CLIENT_ID       — OIDC client ID
  *   OIDC_JWKS_URI        — JWKS endpoint override for non-Keycloak issuers
  *   OIDC_DEFAULT_TENANT  — Opt-in fallback tenant for tokens without a tenant_id claim (unset = fail-closed)
- *   OPENFGA_URL          — OpenFGA API URL (matches Helm configmap / docker-compose)
- *   OPENFGA_STORE_ID     — OpenFGA store ID
+ *   OPENFGA_URL          — Only for the first start on a database of v0.4: where its OpenFGA is
+ *   OPENFGA_STORE_ID     — Only for that start too: the store in it
  *   POSTGRES_URL         — PostgreSQL connection string (with ?sslmode= for TLS)
  *   CORS_ALLOWED_ORIGINS — Comma-separated allowed origins (empty = deny all in prod)
  *   FHIR_BASE_URL        — Externally routable FHIR base URL for Bundle links
@@ -32,28 +32,24 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { expressMiddleware } from '@as-integrations/express5';
 import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
-import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore, importAccess } from '@openfoundry/storage-postgres';
+import { PostgresAccess, PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore, grantsAreImported, importAccess } from '@openfoundry/storage-postgres';
 import {
   ObjectManager,
   LinkManager,
   EngineEventEmitter,
-  InMemoryObjectSetStore,
   ObjectSetManager,
-  concernsSubjects,
 } from '@openfoundry/engine';
-import { ActionExecutor, SideEffectExecutor, linkTuples } from '@openfoundry/actions';
+import { ActionExecutor, SideEffectExecutor } from '@openfoundry/actions';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
-import type { ActionEventPublisher, EventBus as SideEffectEventBus, HttpClient as SideEffectHttpClient, LinkTupleMap } from '@openfoundry/actions';
-import { AuthorizationService, OidcAuthenticator, AuditWriter, MemoryAuditStore, ConsentService, MemoryConsentStore } from '@openfoundry/security';
-import type { OpenFgaClientInterface } from '@openfoundry/security';
-import type { StorageProvider, RequestContext } from '@openfoundry/spi';
+import type { ActionEventPublisher, EventBus as SideEffectEventBus, HttpClient as SideEffectHttpClient } from '@openfoundry/actions';
+import { OidcAuthenticator, AuditWriter, FieldPermissions } from '@openfoundry/security';
+import type { RequestContext } from '@openfoundry/spi';
 import { createGraphQLServer, buildResolverContext } from './graphql/index.js';
 import { generateRestRoutes, generateOpenApiSpec } from './rest/index.js';
 import { readPlatformVersion } from './version.js';
 import { createFhirRouter } from './fhir/index.js';
 import { createCdmRouter } from './cdm/index.js';
-import { generateRelationshipRoutes, buildGrantAllowlist } from './relationships/router.js';
+import { generateRelationshipRoutes, grantableOf } from './relationships/router.js';
 import { generateConsentRoutes } from './consent/router.js';
 import { checkConsentSettings } from './consent/settings.js';
 import { InMemorySubscribableEventBus, SubscriptionManager } from './subscriptions/index.js';
@@ -65,25 +61,20 @@ import { answerUnknownAddress, answerUnreadable, sendError, sendThrown } from '.
 import type { RestRequest } from './rest/types.js';
 import {
   parsePostgresUrl,
-  createFgaClient,
   createSecurityLayer,
   extractUser,
-  consentExemptionsOf,
-  linkTupleMapOf,
-  writeAccessModel,
+  exemptedTypes,
   missingSettings,
   readTuples,
   wholeNumber,
 } from './config.js';
+import { accessSqlOf } from './access.js';
 import { settleMode } from './environment.js';
-import { fgaDslToJson } from './fga-model.js';
 import { isExternal, loadPacks, packsRoute } from './packs.js';
 import { toOntologySchema } from './storage-schema.js';
-import { InMemorySchemaRegistry, generateGraphQLSchema } from '@openfoundry/odl';
-import type { SchemaRegistry } from '@openfoundry/odl';
+import { generateGraphQLSchema, parseAccessRules } from '@openfoundry/odl';
 import { recordSchemaVersion } from './schema-registry-boot.js';
-import { applySeeds, findLink, MemoryAppliedSeeds } from './seeds.js';
-import type { SeededLink } from './seeds.js';
+import { applySeeds } from './seeds.js';
 import { SlidingWindowRateLimiter, RedisRateLimiter, monitorRedisRateLimiterConnection, QueryComplexityAnalyzer } from './governance/index.js';
 import { createOperationGuard } from './subscriptions/operation-guard.js';
 import type { RateLimiter, RateLimitIdentity } from './governance/index.js';
@@ -108,6 +99,9 @@ async function main(): Promise<void> {
       logger.error(`FATAL: Production mode requires env vars: ${missing.join(', ')}. To develop without a login and without permissions, set NODE_ENV=development.`);
       process.exit(1);
     }
+  } else if (!process.env['POSTGRES_URL']) {
+    logger.error('FATAL: POSTGRES_URL is needed in development too, as who may see what is decided in the database. The stack in deploy/ has one.');
+    process.exit(1);
   }
 
   // ── Rate Limiter ──
@@ -147,19 +141,10 @@ async function main(): Promise<void> {
   }
 
   // ── Storage ──
-  // Use PostgreSQL when POSTGRES_URL is set, even in development mode.
-  // This allows local Docker Compose setups to use persistent storage.
-  let storage: StorageProvider;
-  if (process.env['POSTGRES_URL']) {
-    const config = parsePostgresUrl(process.env['POSTGRES_URL']);
-    storage = new PostgresStorageProvider({ ...config, maxPoolSize: wholeNumber('POSTGRES_POOL_SIZE', process.env['POSTGRES_POOL_SIZE']) ?? 10 });
-    logger.info(`Storage: PostgreSQL @ ${config.host}:${config.port}/${config.database}`);
-  } else {
-    storage = new MemoryStorageProvider();
-    if (isDev) {
-      logger.warn('Storage: in-memory (development mode)');
-    }
-  }
+  // In development too: who may see what is decided in the database.
+  const config = parsePostgresUrl(process.env['POSTGRES_URL']!);
+  const storage = new PostgresStorageProvider({ ...config, maxPoolSize: wholeNumber('POSTGRES_POOL_SIZE', process.env['POSTGRES_POOL_SIZE']) ?? 10 });
+  logger.info(`Storage: PostgreSQL @ ${config.host}:${config.port}/${config.database}`);
 
   // ── Schema (load from domain packs) ──
   const {
@@ -170,7 +155,7 @@ async function main(): Promise<void> {
   // whether the exemption that a pack names is in force (NHS s251 is the reference case).
   // Off unless it opts in; the NHS reference stack does (see docker-compose).
   checkConsentSettings(process.env, { dataSubjects, consentPurposes });
-  const exemptions = process.env['CONSENT_DIRECT_CARE_EXEMPTION'] === 'true' ? consentExemptionsOf(dataSubjects) : undefined;
+  const exemptions = process.env['CONSENT_DIRECT_CARE_EXEMPTION'] === 'true' ? exemptedTypes(dataSubjects) : undefined;
   logger.info(
     `Schema: loaded ${packs.length} domain pack(s) — ` +
     `${schema.objectTypes.length} object types, ` +
@@ -216,17 +201,14 @@ async function main(): Promise<void> {
   // pods); in-memory otherwise. This is a record only: whether the change fits the
   // data was settled by applySchema above.
   // A gateway with older packs, as in the middle of an update, leaves it alone.
-  const schemaRegistry: SchemaRegistry = storage instanceof PostgresStorageProvider
-    ? new PostgresSchemaRegistry(storage.pool)
-    : new InMemorySchemaRegistry();
+  const schemaRegistry = new PostgresSchemaRegistry(storage.pool);
   if (!outdated) try {
     const result = await recordSchemaVersion(schemaRegistry, schema);
     if (result.breaking) {
       logger.warn('The types of the packs have changed in a way that clients of the API may notice. "odl diff" says how');
     }
     if (result.recorded) {
-      const backend = storage instanceof PostgresStorageProvider ? 'PostgreSQL' : 'in-memory';
-      logger.info(`Schema registry: recorded schema version ${result.version} (${backend})`);
+      logger.info(`Schema registry: recorded schema version ${result.version}`);
     }
   } catch (err) {
     // Non-fatal: schema-history recording must not block startup.
@@ -234,7 +216,7 @@ async function main(): Promise<void> {
   }
 
   // ── Register loaded packs in _domain_packs table (Postgres only) ──
-  if (storage instanceof PostgresStorageProvider && !outdated) {
+  if (!outdated) {
     try {
       for (const pack of packs) {
         await storage.pool.query(
@@ -249,6 +231,28 @@ async function main(): Promise<void> {
       // Non-fatal: table may not exist yet (init-services.sh creates it)
       logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Domain packs: failed to register in _domain_packs (table may not exist yet)');
     }
+  }
+
+  // ── What v0.4 kept in OpenFGA, and decisions about consent without a type of person ──
+  // What a user can be given, such as patient.clinician or ward.assigned.
+  const grantAllowlist = grantableOf(parseAccessRules(permissionRules));
+  // Before anybody is served, and once. A gateway with older packs, as in the middle of an update, leaves it to one that knows all types.
+  const [openfga, store] = [process.env['OPENFGA_URL'], process.env['OPENFGA_STORE_ID']];
+  const isReadable = Boolean(openfga && store);
+  if (!isDev && !isReadable && !(await grantsAreImported(storage.pool))) {
+    throw new Error('The database is of v0.4, and who was given access to what is still in its OpenFGA. Set OPENFGA_URL and OPENFGA_STORE_ID for the first start of this release. They are not needed after it.');
+  }
+  if (!outdated) {
+    const imported = await importAccess(storage.pool, {
+      schema, sources: relations, grantable: grantAllowlist, people: [...dataSubjects.keys()], ...(isReadable && { tuples: readTuples(openfga!, store!) }),
+    });
+    if (imported) {
+      logger.info(`Access: imported ${imported.grants} grant(s), ${imported.decisions} decision(s) about consent and ${imported.optOuts} opt-out(s)`);
+      if (imported.report > 0) logger.warn(`Access: ${imported.report} line(s) in the table access.import_report say what could not be imported with certainty, and where access begins or ends`);
+    }
+    if (isReadable) logger.info('Access: OPENFGA_URL and OPENFGA_STORE_ID are not needed any more');
+  } else if (!isDev && !(await grantsAreImported(storage.pool))) {
+    throw new Error('The database has been used with newer packs than these, and not every grant of v0.4 is imported. Start a gateway with the newer packs first.');
   }
 
   // ── Engine ──
@@ -274,17 +278,12 @@ async function main(): Promise<void> {
   const linkManager = new LinkManager({ storage, schema, eventEmitter: emitter, rules });
 
   // ── Bootstrap Seeds ──
-  // Each is applied once for its tenant, whatever becomes of what it made. The ReBAC tuples of the links are
-  // minted below, once the authorization layer and linkTupleMap are there.
-  let seededLinks: SeededLink[] = [];
-  let goneLinks: SeededLink[] = [];
+  // Each is applied once for its tenant, whatever becomes of what it made.
   if (seedManifests.length > 0) {
     const seeded = await applySeeds(seedManifests, {
       schema, storage, rules, eventEmitter: emitter, ctx: seedCtx, logger,
-      applied: storage instanceof PostgresStorageProvider ? new PostgresAppliedSeeds(storage.pool) : new MemoryAppliedSeeds(),
+      applied: new PostgresAppliedSeeds(storage.pool),
     });
-    seededLinks = seeded.existing;
-    goneLinks = seeded.gone;
     if (seeded.objects > 0 || seeded.links > 0 || seeded.skippedObjects > 0) {
       // Always name the tenant: seeds written under the isolating 'system'
       // default are invisible to API reads in another tenant, which otherwise
@@ -322,40 +321,6 @@ async function main(): Promise<void> {
     defaultTenantId: process.env['OIDC_DEFAULT_TENANT'],
   });
 
-  // ── Authorization (OpenFGA) ──
-  // The relationship grant API needs it in development too.
-  const fgaModelJson = fgaDslToJson(permissionRules);
-  let fgaClient: OpenFgaClientInterface;
-  if (!isDev && process.env['OPENFGA_URL'] && process.env['OPENFGA_STORE_ID']) {
-    const [url, store] = [process.env['OPENFGA_URL'], process.env['OPENFGA_STORE_ID']];
-    // Another version of the gateway may write other rules to the same store.
-    fgaClient = await createFgaClient(url, store, await writeAccessModel(url, store, fgaModelJson));
-    logger.info(`Authorization: permission rules written to OpenFGA (${fgaModelJson.type_definitions.length} types)`);
-    logger.info(`Authorization: OpenFGA @ ${process.env['OPENFGA_URL']}`);
-  } else if (isDev) {
-    // Dev stub: allow everything.
-    // listObjects returns ['*'] sentinel — resolvers interpret this as
-    // "all objects authorized" and skip the ID-based filter.
-    fgaClient = {
-      check: async () => ({ allowed: true }),
-      listObjects: async () => ({ objects: ['*'] }),
-      writeTuples: async () => ({}),
-      deleteTuples: async () => ({}),
-    };
-    logger.warn('Authorization: allow-all stub (development mode)');
-  } else {
-    // Unreachable in normal operation: the guard for missing settings above exits
-    // the process if OPENFGA_URL/OPENFGA_STORE_ID are missing in production.
-    // Defence in depth — fail closed rather than silently installing an
-    // allow-all authorizer if that guard is ever weakened or bypassed.
-    throw new Error(
-      'FATAL: production authorization requires OPENFGA_URL and OPENFGA_STORE_ID',
-    );
-  }
-  // Allowlist of directly-grantable [user] relations (e.g. patient.clinician,
-  // ward.assigned) for the /api/v1/relationships grant API (Epic A1).
-  const grantAllowlist = buildGrantAllowlist(fgaModelJson);
-
   // Deployment policy: which platform roles may grant relationships / record
   // consent. Generic default is `admin` only; an NHS deployment broadens these
   // via env (e.g. RELATIONSHIP_GRANTER_ROLES=admin,nurse_in_charge) rather than
@@ -376,97 +341,21 @@ async function main(): Promise<void> {
   const fhirEnabled = packCapabilities.has('fhir');
   logger.info(`Capabilities: cdm=${cdmEnabled} fhir=${fhirEnabled} (declared by loaded packs)`);
 
-  let linkTupleMap: LinkTupleMap | undefined;
-  if (!isDev && process.env['OPENFGA_URL'] && process.env['OPENFGA_STORE_ID']) {
-    // Which links the action pipeline has to tell OpenFGA of.
-    linkTupleMap = linkTupleMapOf(schema, relations);
-    logger.info(`Authorization: links that give access: ${[...linkTupleMap.keys()].join(', ') || 'none'}`);
-  }
-
-  const authorizationService = new AuthorizationService(fgaClient, fieldPermissions);
-
-  // ── Backfill ReBAC tuples for seeded links ──
-  // Seeded links bypass the action executor (which mints tuples at runtime), so
-  // mint their tuples here now that the model + authz layer are ready. In production
-  // only, where there is a linkTupleMap; idempotent; best-effort.
-  let minted = 0;
-  for (const l of seededLinks) {
-    for (const tuple of linkTuples(linkTupleMap, l)) {
-      try {
-        await authorizationService.writeRelationship(...tuple);
-        minted++;
-      } catch (err) {
-        logger.warn({ err: err instanceof Error ? err.message : 'unknown', linkType: l.type }, 'Seed: failed to mint ReBAC tuple');
-      }
-    }
-  }
-  if (minted > 0) logger.info(`Seed: minted ${minted} ReBAC tuple(s) for seeded links`);
-  // Gateways up to 0.4.5 minted them for seeded links that were refused or removed too.
-  for (const l of goneLinks) {
-    for (const tuple of linkTuples(linkTupleMap, l)) {
-      try {
-        // Another gateway, or a later seed, may have made it meanwhile.
-        if (await findLink(storage, seedCtx, l) === 'there') continue;
-        await authorizationService.deleteRelationship(...tuple);
-        logger.warn(`Seed: removed the ReBAC tuple of a seeded link that does not exist (${l.type} ${l.fromId}→${l.toId})`);
-        // An action on another gateway may have made the link, and its tuple, just before
-        // that. One that makes it from now on writes the tuple after this.
-        if (await findLink(storage, seedCtx, l) === 'there') await authorizationService.writeRelationship(...tuple);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'unknown';
-        if (!message.includes('does not exist')) logger.warn({ err: message, linkType: l.type }, 'Seed: failed to remove ReBAC tuple');
-      }
-    }
-  }
-
-  // ── What v0.4 kept in OpenFGA, and decisions about consent without a type of person ──
-  // Before anybody is served, and once. The permission checks in SQL will read it. A gateway with
-  // older packs, as in the middle of an update, leaves it to one that knows all types.
-  if (storage instanceof PostgresStorageProvider && !outdated) {
-    const [url, store] = [process.env['OPENFGA_URL'], process.env['OPENFGA_STORE_ID']];
-    const imported = await importAccess(storage.pool, {
-      schema, sources: relations, grantable: grantAllowlist, people: [...dataSubjects.keys()], ...(!isDev && url && store && { tuples: readTuples(url, store) }),
-    });
-    if (imported) {
-      logger.info(`Access: imported ${imported.grants} grant(s), ${imported.decisions} decision(s) about consent and ${imported.optOuts} opt-out(s)`);
-      if (imported.report > 0) logger.warn(`Access: ${imported.report} line(s) of what was imported are not certain, and give nobody access. See the table access.import_report`);
-    }
-  }
-
-  // In development too: there OpenFGA allows everything, but the roles still count.
-  const security = createSecurityLayer(authorizationService, access);
+  // ── Who may see and do what ──
+  // In development everybody has every permission, but the roles that an action names still count, and consent does.
+  const accessChecks = new PostgresAccess(storage, accessSqlOf({ schema, permissionRules, relations, dataSubjects }, { exemption: exemptions !== undefined, everyoneMay: isDev }));
+  const fields = new FieldPermissions(fieldPermissions);
+  const security = createSecurityLayer(accessChecks, access);
+  logger.info(`Consent: relationship-exemption ${exemptions ? `enabled for ${exemptions.join(', ') || 'nobody, since no pack names one'}` : 'disabled'}`);
 
   // ── Audit Trail ──
-  const auditStore = (storage instanceof PostgresStorageProvider)
-    ? new PostgresAuditStore(storage.pool)
-    : new MemoryAuditStore();
-  const securityAuditWriter = new AuditWriter(auditStore);
+  const securityAuditWriter = new AuditWriter(new PostgresAuditStore(storage.pool));
   // Adapt return type: security AuditWriter returns AuditRecord, action pipeline expects void
   const auditWriter = { async write(record: Parameters<typeof securityAuditWriter.write>[0]) { await securityAuditWriter.write(record); } };
-  if (storage instanceof PostgresStorageProvider) {
-    logger.info('Audit: PostgreSQL (persistent)');
-  } else {
-    logger.warn('Audit: in-memory (development mode)');
-  }
 
-  // ── Consent Service (Section 7.3) ──
-  // PostgresConsentStore accepts a constructor-level default tenantId but all
-  // methods also accept per-call tenantId, threaded from RequestContext by each
-  // API layer (GraphQL, REST, FHIR, Actions).
-  const consentStore = (storage instanceof PostgresStorageProvider)
-    ? new PostgresConsentStore(storage.pool)
-    : new MemoryConsentStore();
-  const consentService = new ConsentService(consentStore, authorizationService, { exemptions });
-  logger.info(`Consent: relationship-exemption ${exemptions ? `enabled for ${[...exemptions.keys()].join(', ') || 'nobody, since no pack names one'}` : 'disabled'}`);
-  {
-    const gated = schema.objectTypes.filter((o) => concernsSubjects(o, dataSubjects)).map((o) => o.name);
-    logger.info(`Consent: applies to ${gated.join(', ') || 'no loaded object type'}`);
-  }
-  if (storage instanceof PostgresStorageProvider) {
-    logger.info('Consent: PostgreSQL (persistent)');
-  } else {
-    logger.warn('Consent: in-memory (development mode)');
-  }
+  // ── Consent (Section 7.3) ──
+  // Where decisions are recorded. Whether somebody consents is part of the checks above.
+  const consentService = new PostgresConsentStore(storage.pool);
 
   // ── Action Executor ──
   // Bridge the engine event bus to the action event publisher interface
@@ -518,19 +407,12 @@ async function main(): Promise<void> {
     consentManager: consentService,
     dataSubjects,
     sideEffectHandler,
-    // Mint graph-derived ReBAC tuples from link effects (prod only; map is
-    // built from the merged OpenFGA model above).
-    relationshipWriter: authorizationService,
-    linkTupleMap,
   });
 
   // ── Object Sets ──
   // Persistent (durable across restarts, shared across pods) when backed by
   // PostgreSQL; in-memory otherwise.
-  const objectSetStore = (storage instanceof PostgresStorageProvider)
-    ? new PostgresObjectSetStore(storage.pool)
-    : new InMemoryObjectSetStore();
-  const objectSetManager = new ObjectSetManager(objectSetStore);
+  const objectSetManager = new ObjectSetManager(new PostgresObjectSetStore(storage.pool));
 
   // ── API Dependencies ──
   const deps: ApiDependencies = {
@@ -538,14 +420,15 @@ async function main(): Promise<void> {
     objectManager,
     linkManager,
     actionExecutor,
-    authorizationService,
+    access: accessChecks,
+    fields,
     authenticator,
     consentService,
     storage,
     manifestRegistry,
     objectSetManager,
     auditWriter: securityAuditWriter,
-    ...(storage instanceof PostgresStorageProvider && { grants: new PostgresGrantStore(storage.pool) }),
+    grants: new PostgresGrantStore(storage.pool),
     grantAllowlist,
     granterRoles,
     consentRecorderRoles,
@@ -790,7 +673,6 @@ async function main(): Promise<void> {
     '/graphql',
     expressMiddleware(apolloServer, {
       context: async ({ req }): Promise<ResolverContext> => {
-        authorizationService.clearFieldCache();
         try {
           const user = await extractUser(req, authenticator, isDev);
 
@@ -828,7 +710,6 @@ async function main(): Promise<void> {
     const method = route.method.toLowerCase() as 'get' | 'post' | 'put' | 'delete';
     app[method](route.pattern, async (req, res) => {
       try {
-        authorizationService.clearFieldCache();
         const user = await extractUser(req, authenticator, isDev);
 
         // Rate limit check
@@ -883,7 +764,6 @@ async function main(): Promise<void> {
   // Authenticated data projections.
   app.all('/api/v1/cdm/*splat', async (req, res) => {
     try {
-      authorizationService.clearFieldCache();
       const user = await extractUser(req, authenticator, isDev);
 
       const rlResult = await rateLimiter.check({ tenantId: user.tenantId, principalId: user.id } as RateLimitIdentity);
@@ -924,7 +804,6 @@ async function main(): Promise<void> {
   const fhirHandler = createFhirRouter({ deps, baseUrl: fhirBaseUrl });
   app.all('/fhir/*splat', async (req, res) => {
     try {
-      authorizationService.clearFieldCache();
       const user = await extractUser(req, authenticator, isDev);
 
       // Rate limit check
@@ -995,9 +874,7 @@ async function main(): Promise<void> {
         logger.warn({ err: err instanceof Error ? err.message : 'unknown' }, 'Redis disconnect error');
       }
     }
-    if (storage instanceof PostgresStorageProvider) {
-      await storage.close();
-    }
+    await storage.close();
     // Flush pending OTEL spans before exit
     const { shutdownTelemetry } = await import('@openfoundry/observability');
     await shutdownTelemetry();

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import {
-  HERE, OPENFGA, USERS, call, contents, contentsOfV04, deployScript, down, gatewayReady, observe, permissions, rowCounts, sql, startGateway, until, up, useImages, writers,
+  HERE, OPENFGA, USERS, call, compose, contents, contentsOfV04, deployScript, down, gatewayReady, observe, permissions, rowCounts, sql, startGateway, until, up, useImages, writers,
 } from './stack.mjs';
 
 const FIXTURE = `${HERE}/v0.4.5`;
@@ -38,18 +38,13 @@ function ours(tables) {
   const now = (table) => table.replace(/^openfoundry\._object_sets$/, 'public._object_sets');
   return Object.fromEntries(Object.entries(tables).filter(([table]) => !theirs.test(table)).map(([table, digest]) => [now(table), digest]));
 }
+/** OpenFGA keeps what it had: the gateway only reads it. That of v0.4.5 writes its rules at every start. */
 async function samePermissions() {
   const { model, tuples } = await permissions(openfgaStore);
   const saved = read('openfga');
   assert.deepEqual(tuples, saved.tuples, 'every permission is kept');
   // In any order: OpenFGA finds a type by its name.
-  const rules = ({ type_definitions: types, ...rest }) => ({ ...rest, id: '', types: Object.fromEntries(types.map((type) => [type.type, type])) });
-  assert.equal(model.type_definitions.length, saved.model.type_definitions.length);
-  // Two relations of the AML pack that no permission used are gone.
-  for (const [type, relation] of released ? [] : [['account', 'owner'], ['transaction', 'source_account']]) {
-    const { relations, metadata } = saved.model.type_definitions.find((t) => t.type === type);
-    assert.ok(delete relations[relation] && delete metadata.relations[relation]);
-  }
+  const rules = ({ type_definitions: types, ...rest }) => ({ ...rest, ...(released && { id: '' }), types: Object.fromEntries(types.map((type) => [type.type, type])) });
   assert.deepEqual(rules(model), rules(saved.model), 'the permission rules are the same');
 }
 
@@ -57,7 +52,7 @@ async function samePermissions() {
  * What v0.4.5 showed, with what v0.5 shows otherwise on purpose: clinicians and nurses in
  * charge see the presenting complaint, and fields that follow links are not in the answers
  * of REST, where they were always null and called redacted. A `Date` is a day, not a time,
- * and money is an exact text. A link needs permission for both its ends.
+ * and money is an exact text. The rest is said below for each user.
  */
 function expected() {
   const seen = read('seen');
@@ -74,12 +69,39 @@ function expected() {
       if (treats) patient.presentingComplaint = complaints[patient.id] || null;
     }
   }
-  // These two may see Ward B and not the patient who stays there, so no longer get the admission.
-  const [wardB, admission] = ['pg_my7gjol9_2', 'lk_my7gjq3x_7'];
-  for (const name of ['nurseB', 'sharedA']) {
-    assert.deepEqual(seen[name].wards.reads[wardB].links, [admission]);
-    seen[name].wards.reads[wardB].links = [];
+  const { wardB, wardOther, patients: { leaves, refuses } } = objects;
+  const admissionOfRefuses = 'lk_my7gjq7n_b';
+  const forbidden = (read) => { read.status = 403; delete read.data; read.links = 403; };
+  const without = (list, id) => {
+    const at = list.items.findIndex((item) => item.id === id);
+    assert.notEqual(at, -1);
+    list.items.splice(at, 1);
+    list.total -= 1;
+  };
+  const { clinicianA, nurseB, sharedA, sharedB } = seen;
+
+  // Only a relation left behind in OpenFGA still gave access to somebody who has gone home.
+  without(clinicianA.patients, leaves);
+  forbidden(clinicianA.patients.reads[leaves]);
+  // Who refuses is withheld, from those who treat them too. Who asks by the ID is told so, and nothing else.
+  without(clinicianA.patients, refuses);
+  const refused = clinicianA.patients.reads[refuses];
+  for (const field of Object.keys(refused.data)) if (!['id', '_redactedFields'].includes(field)) refused.data[field] = null;
+  Object.assign(refused.data, { _consentRestricted: true });
+  refused.links = [];
+  const ward = clinicianA.wards.reads[objects.wardA];
+  assert.ok(ward.links.includes(admissionOfRefuses));
+  ward.links = ward.links.filter((id) => id !== admissionOfRefuses);
+  // Two tenants have a Ward B with one ID, so that nobody can tell which of them a grant was for.
+  for (const user of [nurseB, sharedA, sharedB]) {
+    without(user.wards, wardB);
+    forbidden(user.wards.reads[wardB]);
   }
+  for (const user of [nurseB, sharedA]) without(user.beds, user.beds.items[0].id);
+  // An object that the tenant does not have looks like one that the caller may not see.
+  assert.equal(sharedA.wards.reads[wardOther].status, 404);
+  forbidden(sharedA.wards.reads[wardOther]);
+
   const DAYS = ['dateOfBirth', 'openDate', 'kycExpiryDate'];
   const MONEY = ['amount', 'unitCost'];
   return JSON.parse(JSON.stringify(seen), (key, value) => {
@@ -99,8 +121,9 @@ try {
   up(['openfga', 'issuer', ...(released ? ['cel-evaluator'] : [])]);
   await until('OpenFGA', async () => (await fetch(`${OPENFGA}/healthz`)).ok);
   await startGateway({ OPENFGA_STORE_ID: openfgaStore });
-  const isNew = ([table]) => table.startsWith('access.');
-  assert.deepEqual(Object.fromEntries(Object.entries(ours(contentsOfV04())).filter((entry) => !isNew(entry))), ours(restored), 'starting the gateway changes no record');
+  // Opt-outs have moved there. That they all came over is looked at below.
+  const isNew = ([table]) => table.startsWith('access.') || (!released && table === 'consent.opt_outs');
+  assert.deepEqual(Object.fromEntries(Object.entries(ours(contentsOfV04())).filter((entry) => !isNew(entry))), Object.fromEntries(Object.entries(ours(restored)).filter((entry) => !isNew(entry))), 'starting the gateway changes no record');
   const named = () => Object.entries(writers()).filter(([, writer]) => writer !== '');
   assert.deepEqual(named(), [], 'nobody is named for what v0.4 wrote');
   const has = (column) => sql(`SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = '${column}' ORDER BY 1`);
@@ -135,9 +158,16 @@ try {
     assert.deepEqual(imported('tenant_id, subject_type, subject_id, purpose, decision', 'consent').sort(),
       [...['stays', 'moves', 'leaves', 'waits'].map((name) => decided(p[name], 'granted')), decided(p.refuses, 'refused'), decided(p.other, 'granted', 'trust-b')].sort(), 'the last decision of everybody came over');
     assert.deepEqual(imported('tenant_id, subject_type, subject_id', 'opt_outs'), [`trust-a Patient ${p.stays}`]);
+    assert.deepEqual([imported('tenant_id, subject_id', 'old_opt_outs'), sql(`SELECT to_regclass('consent.opt_outs') IS NULL`)], [[`trust-a ${p.stays}`], 't']);
   }
   await samePermissions();
-  assert.deepEqual(await observe(), expected(), 'every user sees what they saw, but for the intended changes');
+  const seen = await observe();
+  assert.deepEqual(seen, expected(), 'every user sees what they saw, but for the intended changes');
+  if (!released) {
+    compose(['stop', 'openfga']);
+    await startGateway({});
+    assert.deepEqual(await observe(), seen, 'nor does anybody need OpenFGA after that');
+  }
 
   // It is a working system, not only a readable one.
   const { clinicianA } = USERS;
@@ -155,7 +185,7 @@ try {
   }
 
   if (!released) {
-    // What the permission checks in SQL will read is written beside OpenFGA, with who did it.
+    // Grants and decisions name who made them.
     const { adminA } = USERS;
     assert.equal((await call(adminA, 'POST', '/relationships', { user: 'new-nurse', relation: 'clinician', objectType: 'Patient', objectId: patient })).status, 200);
     assert.equal((await call(adminA, 'POST', '/consent', { subject: patient, decision: 'DENY', evidence: 'letter' })).status, 200);

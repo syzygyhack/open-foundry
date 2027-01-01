@@ -5,17 +5,17 @@
  * who may see the field have to show it, or nothing would be proven.
  */
 import { resolve } from 'node:path';
+import { PubSub } from 'graphql-subscriptions';
 import { buildSchema, graphql, isObjectType } from 'graphql';
 import type { GraphQLFieldResolver } from 'graphql';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   EngineEventEmitter, InMemoryEventBus, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager,
 } from '@openfoundry/engine';
-import { accessTypeName, generateGraphQLSchema, pluralNames } from '@openfoundry/odl';
+import { generateGraphQLSchema, pluralNames } from '@openfoundry/odl';
 import type { ObjectType } from '@openfoundry/odl';
 import { compilePacks, findPacks } from '@openfoundry/packs';
-import { AuthorizationService, ConsentService, MemoryConsentStore } from '@openfoundry/security';
-import type { OpenFgaClientInterface } from '@openfoundry/security';
+import { FieldPermissions } from '@openfoundry/security';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { createCdmRouter } from '../cdm/index.js';
 import { createFhirRouter } from '../fhir/index.js';
@@ -23,7 +23,8 @@ import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
 import { toOntologySchema } from '../storage-schema.js';
-import { createFilteredSubscription, createIdFilteredSubscription } from '../subscriptions/subscription-manager.js';
+import { fakeAccess } from './fake-access.js';
+import { createFilteredSubscription, createIdFilteredSubscription, TENANT } from '../subscriptions/subscription-manager.js';
 
 const { schema, fieldPermissions, dataSubjects } = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')] }));
 const ctx = { tenantId: 't1', actorId: 'u' };
@@ -60,23 +61,14 @@ async function newStorage(): Promise<MemoryStorageProvider> {
 /** The API on this storage. Its users may see every object, and the subjects consent. */
 async function setup(permissions: typeof fieldPermissions, given?: MemoryStorageProvider, subjects: readonly string[] = []) {
   const storage = given ?? await newStorage();
-  const authorizationService = new AuthorizationService({
-    check: async () => ({ allowed: true }),
-    // Their IDs, as OpenFGA gives them, and not the `*` of development mode.
-    listObjects: async ({ type }: { type: string }) => {
-      const { name } = schema.objectTypes.find((t) => accessTypeName(t.name) === type)!;
-      const { items } = await storage.queryObjects(ctx, name, { field: '_id', operator: 'neq', value: '' }, { limit: 100 });
-      return { objects: items.map((o) => `${type}:${o._id}`) };
-    },
-  } as unknown as OpenFgaClientInterface, permissions);
-  const consentService = new ConsentService(new MemoryConsentStore(), authorizationService);
-  for (const subject of subjects) await consentService.recordConsent({ type: 'Patient', id: subject }, 'DIRECT_CARE', 'GRANT', undefined, 't1');
+  const consenting = new Set(subjects);
+  const access = fakeAccess({ schema, storage, dataSubjects }, { consents: ({ id }) => consenting.has(id) });
   const eventEmitter = new EngineEventEmitter(new InMemoryEventBus());
   const objectManager = new ObjectManager({ storage, schema, eventEmitter });
   const deps = {
     schema, storage, objectManager, linkManager: new LinkManager({ storage, schema, eventEmitter }),
     objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
-    authorizationService, consentService, dataSubjects, manifestRegistry: new Map(),
+    access, fields: new FieldPermissions(permissions), dataSubjects, manifestRegistry: new Map(),
   } as unknown as ApiDependencies;
 
   const routes = generateRestRoutes(schema, deps);
@@ -105,7 +97,7 @@ async function setup(permissions: typeof fieldPermissions, given?: MemoryStorage
       },
     };
   };
-  return { deps, run };
+  return { deps, run, consenting };
 }
 
 /** Written out, so that a wrong role or field in a pack is not taken for what was meant. */
@@ -227,13 +219,25 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
         previousValues: Object.fromEntries([...markers].filter(([field]) => field !== 'patient').map(([field, old]) => [field, { old, new: old }])),
       };
       const context = { user: { id: 'u', roles: [role] }, requestContext: ctx, deps } as unknown as ResolverContext;
-      return Promise.all([createIdFilteredSubscription, createFilteredSubscription].map(async (create) => (
-        await create({} as never, topic).resolve({ [topic]: event }, {}, context) as { object: { id: string }; previousValues: Record<string, unknown> | null }
-      )));
+      // Through the whole of a subscription, which may not deliver it at all.
+      const answers = await Promise.all([createIdFilteredSubscription, createFilteredSubscription].map(async (create) => {
+        const pubsub = new PubSub();
+        const { subscribe, resolve: resolveEvent } = create(pubsub, topic);
+        const events = subscribe(null, { id: object }, context);
+        const next = events.next();
+        await pubsub.publish(topic, { [TENANT]: 't1', [topic]: event });
+        await new Promise((done) => { setTimeout(done, 5); });
+        await events.return!();
+        const { done, value } = await next;
+        return done ? [] : [await resolveEvent(value, {}, context) as { object: { id: string }; previousValues: Record<string, unknown> | null }];
+      }));
+      return answers.flat();
     };
     const { _id: silent } = await deps.storage.createObject(ctx, name, { patient: 'nobody-asked' });
     for (const [role, fields] of viewers) {
-      for (const { previousValues } of await sent(id, role)) {
+      const events = await sent(id, role);
+      expect(events, role).toHaveLength(2);
+      for (const { previousValues } of events) {
         // Not even that a hidden field has changed.
         // The event does not say whose record it was, so consent cannot be checked.
         const expected = name === 'DischargeRecord' ? [] : sees(fields);
@@ -241,14 +245,9 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
         expect(Object.values(previousValues ?? {}), role).not.toContain(null);
       }
       if (!['Patient', 'DischargeRecord'].includes(name)) continue;
-      for (const event of await sent(silent, role)) expect(event, role).toMatchObject({ object: { id: silent }, previousValues: null });
+      // They do not even hear that there was a change.
+      expect(await sent(silent, role), role).toEqual([]);
     }
-
-    const lookup = vi.spyOn(deps.consentService!, 'checkConsentBatch').mockRejectedValue(new Error('connect ECONNREFUSED consent-db.internal'));
-    for (const event of await sent(id, 'clinician')) {
-      if (['Patient', 'DischargeRecord'].includes(name)) expect(event.previousValues).toBeNull();
-    }
-    lookup.mockRestore();
   });
 
   it.runIf(name === 'Patient')('are not in the answer about a patient who does not consent, which has no other field either', async () => {
@@ -256,6 +255,13 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
     const { data } = JSON.parse((await run(['clinician']).rest('GET', '/api/v1/patients/:id', { id: other })).text) as { data: Record<string, unknown> };
     expect(data).toMatchObject({ id: other, name: null, status: null, _consentRestricted: true });
     for (const field of virtual) expect(Object.keys(data)).not.toContain(field);
+  });
+
+  it('do not keep anybody from adding up by what the platform itself keeps of an object', async () => {
+    for (const field of ['_createdAt', '_updatedAt']) {
+      const filter = { field, operator: 'gt', value: '2000-01-01T00:00:00Z' };
+      expect((await run(['clinician']).rest('POST', `/api/v1/${plural}/aggregate`, {}, {}, { fields: COUNT, filter })).status, field).toBe(200);
+    }
   });
 
   it('are not in a saved set', async () => {
@@ -334,11 +340,11 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
 
 describe('hidden fields of a link type', () => {
   it('are not in the links of an object, nor in a field that gives them', async () => {
-    const { deps, run } = await setup([...fieldPermissions, { objectType: 'AdmittedTo', alwaysVisible: ['id', 'admissionDate'], fieldsByRole: { clinician: ['reason'] } }]);
+    const { deps, run, consenting } = await setup([...fieldPermissions, { objectType: 'AdmittedTo', alwaysVisible: ['id', 'admissionDate'], fieldsByRole: { clinician: ['reason'] } }]);
     const { _id: patient } = await deps.storage.createObject(ctx, 'Patient', { name: 'P' });
     const { _id: ward } = await deps.storage.createObject(ctx, 'Ward', { name: 'W' });
     await deps.storage.createLink(ctx, 'AdmittedTo', patient, ward, { reason: 'markReason', admissionDate: '2026-01-01T00:00:00.000Z' });
-    await deps.consentService!.recordConsent({ type: 'Patient', id: patient }, 'DIRECT_CARE', 'GRANT', undefined, 't1');
+    consenting.add(patient);
     for (const [role, sees] of [['clinician', true], ['nurse_in_charge', false]] as const) {
       for (const text of [
         (await run([role]).rest('GET', '/api/v1/patients/:id/links/:linkType', { id: patient, linkType: 'AdmittedTo' })).text,

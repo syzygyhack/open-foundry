@@ -18,7 +18,7 @@ Helpful details, roughly in order of usefulness:
 - What an attacker can do (read another tenant's data, bypass an authorisation
   check, escalate a role, and so on).
 - The affected version — a release tag or commit SHA.
-- `NODE_ENV`, the loaded `DOMAIN_PACKS`, and whether OpenFGA/OIDC were wired.
+- `NODE_ENV`, the loaded `DOMAIN_PACKS`, and whether OIDC was wired.
 - A minimal reproduction, plus the gateway boot log if it is relevant.
 
 ### What to expect
@@ -41,12 +41,12 @@ the Helm chart and deployment manifests, and the CI workflow.
 **Out of scope:**
 
 - **The default `docker compose up` stack.** It ships `NODE_ENV=development`,
-  which deliberately replaces OpenFGA and CEL with allow-all stubs and gives
+  which deliberately gives everybody every permission and
   unauthenticated requests a synthetic admin user. This is documented in
   [`deploy/README.md`](deploy/README.md#development-mode-vs-production-mode) and
   is not a vulnerability — it is a local development mode that must never be
   exposed to an untrusted network. Reports against production mode
-  (`NODE_ENV=production` with OIDC and OpenFGA configured) are in scope.
+  (`NODE_ENV=production` with OIDC configured) are in scope.
 - Vulnerabilities in third-party dependencies with no exploitable path through
   Open Foundry. Our CI already fails on HIGH/CRITICAL container CVEs; if you can
   show an exploitable path, that is in scope.

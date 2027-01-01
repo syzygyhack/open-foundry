@@ -11,18 +11,17 @@
  * is told that consent withholds it, or an older version of it: the numbers of the versions stay.
  */
 
+import { subjectsOf } from '@openfoundry/engine';
 import type { FieldDefinition, LinkDirective, ObjectType } from '@openfoundry/odl';
 import type {
   AggregateQuery, AggregateResult, ErrorCode, FilterExpression, OntologyLink, OntologyObject, QueryOptions,
 } from '@openfoundry/spi';
 import { assertAggregateFields, ERROR_CODES, OpenFoundryError } from '@openfoundry/spi';
-import { paginateWithConsent, STORAGE_QUERY_MAX } from '../consent-pagination.js';
-import type { ConsentGate } from '../consent/subjects.js';
-import { consentGateFor, consentingFilter, filterLinksByConsent, linkConsentGates } from '../consent/subjects.js';
+import type { Standing } from '@openfoundry/storage-postgres';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import {
   aggregateSortSourceFields, isPrimaryField, isVirtualField, linkPages, mapPrimaryField, mapPrimarySort,
-  restrictedFieldNames, restrictedSearchFieldNames, toSnakeCase, visibleSearchFields,
+  restrictedFieldNames, restrictedSearchFieldNames, STORAGE_QUERY_MAX, visibleSearchFields,
 } from '../utils.js';
 
 /** An object that the caller may see. Fields named in `hidden` are null in it. */
@@ -85,30 +84,29 @@ function storedFields(type: ObjectType): { name: string; isPrimary: boolean }[] 
   if (!fields) stored.set(type, fields = type.fields.filter((f) => !isVirtualField(f)).map((f) => ({ name: f.name, isPrimary: isPrimaryField(f) })));
   return fields;
 }
-/** How many questions about permission are open at a time, where there is one for each link. */
-const CHECKS_AT_ONCE = 50;
 
 const primaryOf = (type: ObjectType): string | undefined => type.fields.find(isPrimaryField)?.name;
 
-function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<ResolverContext, 'user' | 'requestContext'>): Reads {
-  const authz = deps.authorizationService;
-  /** Whether links may be followed from an object, asked once for each. */
-  const followed = new Map<string, Promise<boolean>>();
-
+function make({ access, fields: fieldPermissions, ...deps }: ApiDependencies, { user, requestContext: ctx }: Pick<ResolverContext, 'user' | 'requestContext'>): Reads {
+  const caller = { tenantId: ctx.tenantId, userId: user.id };
+  const visible = access.visible(caller);
   const typeNamed = (name: string): ObjectType => deps.schema.objectTypes.find((t) => t.name === name)
     ?? refuse('TYPE_NOT_FOUND', `Object type "${name}" not found in schema`);
-  const asked = new Map<string, Promise<boolean>>();
-  const mayView = (type: string, id: string): Promise<boolean> => {
-    const object = `${toSnakeCase(type)}:${id}`;
-    let answer = asked.get(object);
-    if (!answer) asked.set(object, answer = authz.check(`user:${user.id}`, 'viewer', object));
-    return answer;
-  };
-  const isWithheld = async (gate: ConsentGate | undefined, object: OntologyObject): Promise<boolean> => (
-    gate !== undefined && gate.isRestricted(object, user.id, ctx.tenantId)
-  );
 
-  const visibleFields = (type: ObjectType): Set<string> | undefined => authz.getVisibleFields(user.id, user.roles, type.name);
+  /** What was asked already, by type and ID. */
+  const asked = new Map<string, Promise<Standing | undefined>>();
+  /** How the caller stands to each of these objects, in their order. Undefined: without permission, or it is not there. */
+  const standing = (type: string, ids: readonly string[]): Promise<(Standing | undefined)[]> => {
+    const key = (id: string): string => `${type}:${id}`;
+    const open = [...new Set(ids)].filter((id) => !asked.has(key(id)));
+    if (open.length > 0) {
+      const answer = access.standing(caller, 'viewer', type, open);
+      for (const id of open) asked.set(key(id), answer.then((all) => all.get(id)));
+    }
+    return Promise.all(ids.map((id) => asked.get(key(id))!));
+  };
+
+  const visibleFields = (type: ObjectType): ReadonlySet<string> | undefined => fieldPermissions.visible(user.roles, type.name);
   const refuseHidden = (hidden: string[], what: string): void => {
     if (hidden.length > 0) refuse('FORBIDDEN', `Cannot ${what} redacted fields: ${hidden.join(', ')}`);
   };
@@ -117,149 +115,117 @@ function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<Resolve
     // `hidden` also names fields without a value, as whether there is one is hidden too, but none that follow links.
     const values: Record<string, unknown> = {};
     for (const { name, isPrimary } of storedFields(type)) values[name] = isPrimary ? object[`_${name}`] ?? object[name] : object[name];
-    const { data, _redactedFields } = authz.redactFields(user.id, user.roles, type.name, { ...values, ...object, ...values } as OntologyObject);
+    const { data, _redactedFields } = fieldPermissions.redact(user.roles, type.name, { ...values, ...object, ...values } as OntologyObject);
     return { is: 'shown', object: data, hidden: _redactedFields.filter((name) => Object.hasOwn(values, name)) };
   };
-
-  /** The filter with the objects for which the caller has permission. */
-  const permitted = async (type: ObjectType, filter: FilterExpression | undefined): Promise<FilterExpression> => {
-    const objects = await authz.listObjects(`user:${user.id}`, 'viewer', toSnakeCase(type.name));
-    // `*` is said in development only. Storage leaves out what is deleted, so this holds for every object.
-    const allowed: FilterExpression = objects.length === 1 && objects[0] === '*'
-      ? { field: '_deleted_at', operator: 'exists', value: false }
-      : { field: '_id', operator: 'in', value: objects.map((object) => object.split(':').pop()).filter((id) => id !== undefined && id !== '') };
-    return isGiven(filter) ? { and: [allowed, mapPrimaryField(filter, primaryOf(type))] } : allowed;
-  };
-
-  /** One page of what `read` finds, without what consent withholds. */
-  const pageOf = async <T>(
-    { offset, limit }: Range, isGated: boolean, read: (range: Range) => Promise<{ items: T[]; total: number }>, consented: (items: T[]) => Promise<T[]>,
-  ): Promise<Page<T>> => {
-    if (isGated) {
-      const { items, totalCount, hasNextPage } = await paginateWithConsent(offset, limit, (most) => read({ offset: 0, limit: most }), consented);
-      return { items, total: totalCount, more: hasNextPage };
-    }
-    const { items, total } = await read({ offset, limit });
-    return { items, total, more: offset + items.length < total };
-  };
+  const filterOf = (type: ObjectType, filter: FilterExpression | undefined): FilterExpression => (
+    isGiven(filter) ? mapPrimaryField(filter, primaryOf(type)) : { and: [] }
+  );
 
   /** Links are read by an ID alone, and permission is asked for one type: it has to be the type at that end. */
   const requireLink = (type: string, linkType: string, direction: Direction): void => {
     const declared = deps.schema.linkTypes.find(({ name }) => name === linkType);
     if (declared?.[direction === 'outbound' ? 'from' : 'to'] !== type) refuse('TYPE_NOT_FOUND', `${type} has no ${direction} links of the type ${linkType}`);
   };
+  const farIdOf = (link: OntologyLink, direction: Direction): string => (direction === 'outbound' ? link._toId : link._fromId);
   /**
-   * The links of an object that the caller may see: those to an object for which there is permission
-   * too, as the link says that it exists, and with the consent of everybody whom either end is about.
+   * At least `need` of the links of an object that the caller may see, if there are so many, oldest first: those to
+   * an object that they may see as well, as the link says that it exists.
    */
-  const openLinks = async (linkType: string, direction: Direction, links: OntologyLink[]): Promise<OntologyLink[]> => {
-    const [end, idOf] = direction === 'outbound' ? ['to', '_toId'] as const : ['from', '_fromId'] as const;
-    const other = deps.schema.linkTypes.find(({ name }) => name === linkType)![end];
-    const gates = linkConsentGates(linkType, deps);
-    const ids = [...new Set(links.map((link) => link[idOf]))];
-    const open = new Set<OntologyLink>();
-    for (let i = 0; i < ids.length; i += CHECKS_AT_ONCE) {
-      const some = ids.slice(i, i + CHECKS_AT_ONCE);
-      const answers = await Promise.all(some.map((id) => mayView(other, id)));
-      const permitted = new Set(some.filter((_, n) => answers[n]));
-      const those = links.filter((link) => permitted.has(link[idOf]));
-      for (const link of gates ? await filterLinksByConsent(those, gates, user.id, ctx) : those) open.add(link);
-    }
-    return links.filter((link) => open.has(link));
-  };
-  /** At least `need` of those links, if there are so many, oldest first. */
   const readLinks = async (
     id: string, linkType: string, direction: Direction, need: number, options: { includeDeleted?: boolean; pageSize: number },
   ): Promise<OntologyLink[]> => {
+    const far = deps.schema.linkTypes.find(({ name }) => name === linkType)![direction === 'outbound' ? 'to' : 'from'];
     const found: OntologyLink[] = [];
     for await (const page of linkPages(deps.linkManager, id, linkType, direction, options, ctx)) {
-      found.push(...await openLinks(linkType, direction, page));
+      const stands = await standing(far, page.map((link) => farIdOf(link, direction)));
+      found.push(...page.filter((_, n) => stands[n] === 'allowed'));
       if (found.length >= need) break;
     }
     return found;
   };
   const showLinks = (linkType: string, links: OntologyLink[]): OntologyLink[] => (
-    authz.redactFieldsBatch(user.id, user.roles, linkType, links).map(({ data }) => data)
+    links.map((link) => fieldPermissions.redact(user.roles, linkType, link).data)
   );
 
-  const get: Reads['get'] = async (typeName, id) => {
-    const type = typeNamed(typeName);
-    if (!(await mayView(type.name, id))) return { is: 'denied' };
-    const object = await deps.objectManager.get(type.name, id, ctx);
-    if (!object) return { is: 'missing' };
-    const shown = show(type, object);
-    return (await isWithheld(consentGateFor(type, deps), object)) ? { is: 'withheld', id, hidden: shown.hidden } : shown;
-  };
-
   return {
-    get,
+    async get(typeName, id) {
+      const type = typeNamed(typeName);
+      // The object and whether it may be seen are one question: between two, it could become a record about somebody else.
+      const [object] = await visible.named(type.name, [id]);
+      if (object) return show(type, object);
+      const stands = (await access.standing(caller, 'viewer', type.name, [id])).get(id);
+      // To say that there is none would tell somebody without permission of the others. In development nobody is without.
+      if (!stands) return { is: access.everyoneMay ? 'missing' : 'denied' };
+      // With `allowed`, it was withheld until just now.
+      return { is: 'withheld', id, hidden: show(type, {} as OntologyObject).hidden };
+    },
 
     async list(typeName, { filter, orderBy, offset, limit }) {
       const type = typeNamed(typeName);
-      const visible = visibleFields(type);
-      if (visible) refuseHidden(restrictedFieldNames([...fieldsOf(filter), ...(orderBy ?? []).map((o) => o.field)], visible, primaryOf(type)), 'filter or sort on');
-      const [where, order, gate] = [await permitted(type, filter), mapPrimarySort(orderBy, primaryOf(type)), consentGateFor(type, deps)];
-      const { items, ...page } = await pageOf<OntologyObject>({ offset, limit }, gate !== undefined, async (range) => {
-        const found = await deps.objectManager.query(type.name, where, { ...range, ...(order ? { orderBy: order } : {}) }, ctx);
-        return { items: found.items, total: found.totalCount };
-      }, (objects) => gate!.filter(objects, user.id, ctx.tenantId));
-      return { ...page, items: items.map((object) => show(type, object)) };
+      const fields = visibleFields(type);
+      if (fields) refuseHidden(restrictedFieldNames([...fieldsOf(filter), ...(orderBy ?? []).map((o) => o.field)], fields, primaryOf(type)), 'filter or sort on');
+      const order = mapPrimarySort(orderBy, primaryOf(type));
+      const { items, totalCount, hasNextPage } = await visible.query(type.name, filterOf(type, filter), { offset, limit, ...(order && { orderBy: order }) });
+      return { items: items.map((object) => show(type, object)), total: totalCount, more: hasNextPage };
     },
 
-    async search(typeName, { query, fields, filter, offset, limit }) {
+    async search(typeName, { query, fields: named, filter, offset, limit }) {
       const type = typeNamed(typeName);
-      const visible = visibleFields(type);
-      if (visible) {
-        refuseHidden([...restrictedFieldNames(fieldsOf(filter), visible, primaryOf(type)), ...restrictedSearchFieldNames(fields ?? [], visible, primaryOf(type))], 'search or filter on');
+      const fields = visibleFields(type);
+      if (fields) {
+        refuseHidden([...restrictedFieldNames(fieldsOf(filter), fields, primaryOf(type)), ...restrictedSearchFieldNames(named ?? [], fields, primaryOf(type))], 'search or filter on');
       }
       // Without names the search would look in all fields, the hidden ones too.
-      const searched = fields ?? (visible && visibleSearchFields(visible, type.fields));
-      const [where, gate] = [await permitted(type, filter), consentGateFor(type, deps)];
-      const { items, ...page } = await pageOf<{ object: OntologyObject; score: number }>({ offset, limit }, gate !== undefined, async (range) => {
-        const found = await deps.objectManager.search(type.name, { query, fields: searched, filter: where, ...range }, ctx);
-        return { items: found.hits, total: found.totalCount };
-      }, async (hits) => {
-        const allowed = new Set(await gate!.filter(hits.map(({ object }) => object), user.id, ctx.tenantId));
-        return hits.filter(({ object }) => allowed.has(object));
-      });
-      return { ...page, items: items.map(({ object, score }) => ({ ...show(type, object), score })) };
+      const searched = named ?? (fields && visibleSearchFields(fields, type.fields));
+      const { hits, totalCount, hasNextPage } = await visible.search(type.name, { query, fields: searched, filter: filterOf(type, filter), offset, limit });
+      return { items: hits.map(({ object, score }) => ({ ...show(type, object), score })), total: totalCount, more: hasNextPage };
     },
 
     async aggregate(typeName, query) {
       const type = typeNamed(typeName);
       assertAggregateFields(query.fields);
       const { fields } = query;
-      const visible = visibleFields(type);
-      if (visible) {
-        refuseHidden([...new Set([
+      const seen = visibleFields(type);
+      if (seen) {
+        refuseHidden(restrictedFieldNames([
           ...fields.filter((f) => f.field !== '*').map((f) => f.field),
           ...(query.groupBy ?? []),
           ...fieldsOf(query.filter),
           // The name of a result is not a field, and what goes into it is checked above.
           ...aggregateSortSourceFields(query.orderBy, fields, type.fields.map((f) => f.name)),
-        ])].filter((name) => !visible.has(name)), 'aggregate over');
+        ], seen, primaryOf(type)), 'aggregate over');
       }
-      const filter = await consentingFilter(type, await permitted(type, query.filter), { user, requestContext: ctx }, deps);
-      return deps.objectManager.aggregate(type.name, { ...query, filter }, ctx);
+      return visible.aggregate(type.name, { ...query, filter: filterOf(type, query.filter) });
     },
 
     async versions(typeName, id) {
       const type = typeNamed(typeName);
-      if (!(await mayView(type.name, id))) return { is: 'denied' };
+      if (!(await standing(type.name, [id]))[0]) return { is: access.everyoneMay ? 'missing' : 'denied' };
       const current = await deps.objectManager.get(type.name, id, ctx);
       if (!current) return { is: 'missing' };
+      // Whom its links name counts for every version, as they are not part of any.
+      if (!(await access.consenting(caller, type.name, [id], 'links')).has(id)) return { is: 'shown', versions: [] };
       const versions: OntologyObject[] = [];
       for (let v = 1; v <= (current._version ?? 1); v += 1) {
         const version = await deps.storage.getObjectAtVersion(ctx, type.name, id, v);
         if (version) versions.push(version);
       }
-      const allowed = await consentGateFor(type, deps)?.filter(versions, user.id, ctx.tenantId) ?? versions;
+      // One whose people cannot be told is withheld.
+      const about = versions.map((version) => subjectsOf(deps.schema, deps.dataSubjects, version));
+      const people = new Map<string, Set<string>>();
+      for (const person of about.flatMap((some) => some ?? [])) people.set(person.type, (people.get(person.type) ?? new Set()).add(person.id));
+      const allowing = new Map(await Promise.all([...people].map(async ([of, ids]) => [of, await access.allowing(caller, of, [...ids])] as const)));
+      const allowed = versions.filter((_, n) => about[n]?.every((person) => allowing.get(person.type)!.has(person.id)) ?? false);
       return { is: 'shown', versions: allowed.map((version) => show(type, version)) };
     },
 
     async links(type, id, linkType, direction, range) {
       requireLink(type, linkType, direction);
-      if (!(await mayView(type, id))) return { is: 'denied' };
+      const [stands] = await standing(type, [id]);
+      if (!stands) return { is: 'denied' };
+      // A link says something about both its ends.
+      if (stands === 'withheld') return { is: 'shown', items: [], total: 0, more: false };
       const end = range.offset + range.limit;
       const need = Math.max(STORAGE_QUERY_MAX, end + 1);
       const found = await readLinks(id, linkType, direction, need, { pageSize: STORAGE_QUERY_MAX });
@@ -269,31 +235,26 @@ function make(deps: ApiDependencies, { user, requestContext: ctx }: Pick<Resolve
 
     async allLinks(type, id, linkType, direction) {
       requireLink(type, linkType, direction);
-      if (!(await mayView(type, id))) return { is: 'denied' };
+      const [stands] = await standing(type, [id]);
+      if (!stands) return { is: 'denied' };
+      if (stands === 'withheld') return { is: 'shown', links: [] };
       return { is: 'shown', links: showLinks(linkType, await readLinks(id, linkType, direction, Infinity, { includeDeleted: true, pageSize: 100 })) };
     },
 
     async follow(type, id, { type: { name: target, isList } }, { type: linkType, direction: declared, history }) {
       const of = target === linkType ? 'links' : 'objects';
-      const nothing: Linked = of === 'links' ? { of, links: [] } : { of, objects: [] };
       // The object itself is blank if consent withholds it, but its fields are asked for all the same.
-      const gate = consentGateFor(type, deps);
-      const key = `${type.name}:${id}`;
-      let may = followed.get(key);
-      if (!may) followed.set(key, may = gate ? gate.filterIds([id], user.id, ctx).then((allowed) => allowed.has(id)) : Promise.resolve(true));
-      if (!(await may)) return nothing;
+      if ((await standing(type.name, [id]))[0] !== 'allowed') return of === 'links' ? { of, links: [] } : { of, objects: [] };
 
       const direction = declared === 'INBOUND' ? 'inbound' : 'outbound';
       const most = isList ? STORAGE_QUERY_MAX : 1;
       const links = (await readLinks(id, linkType, direction, most, { pageSize: most, includeDeleted: history === true })).slice(0, most);
       if (of === 'links') return { of, links: showLinks(linkType, links) };
-      const objects: Shown[] = [];
-      for (const other of new Set(links.map((link) => (direction === 'outbound' ? link._toId : link._fromId)))) {
-        const found = await get(target, other);
-        // The caller did not ask for this one by its ID, so is not told that it is withheld.
-        if (found.is === 'shown') objects.push(found);
-      }
-      return { of, objects };
+      const ids = [...new Set(links.map((link) => farIdOf(link, direction)))];
+      if (ids.length === 0) return { of, objects: [] };
+      const far = typeNamed(target);
+      const found = new Map((await visible.named(far.name, ids)).map((object) => [object._id, object]));
+      return { of, objects: ids.flatMap((one) => { const object = found.get(one); return object ? [show(far, object)] : []; }) };
     },
   };
 }

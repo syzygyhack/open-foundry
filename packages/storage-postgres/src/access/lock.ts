@@ -96,7 +96,7 @@ const MAX_ATTEMPTS = 3;
  * permission and consent inside it, never before. Commits when `work` resolves; on
  * a deadlock all of it runs again, so `work` must do nothing outside the database.
  */
-export async function withAccessLock<T>(pool: Pool, options: AccessTransactionOptions, work: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function withAccessLock<T>(pool: Pool, options: AccessTransactionOptions, work: (client: PoolClient, transaction: PgTransaction) => Promise<T>): Promise<T> {
   const timeout = options.lockTimeoutMs ?? 5000;
   // To PostgreSQL, 0 means no limit.
   if (!Number.isInteger(timeout) || timeout <= 0) throw new RangeError('lockTimeoutMs must be a positive whole number');
@@ -110,7 +110,7 @@ export async function withAccessLock<T>(pool: Pool, options: AccessTransactionOp
       await transaction.client.query(
         `SELECT pg_advisory_xact_lock${options.mode === 'shared' ? '_shared' : ''}(${ACCESS_LOCK_KEY})`, [options.tenant],
       );
-      const result = await work(transaction.client);
+      const result = await work(transaction.client, transaction);
       await transaction.commit();
       return result;
     } catch (err) {

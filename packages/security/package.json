@@ -2,7 +2,7 @@
   "name": "@openfoundry/security",
   "version": "0.1.0",
   "private": true,
-  "description": "OIDC authentication and authorization for the Open Foundry platform",
+  "description": "Logins, hidden fields and the audit trail of the Open Foundry platform",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -19,7 +19,6 @@
     "clean": "rm -rf dist coverage"
   },
   "dependencies": {
-    "@openfga/sdk": "^0.9.8",
     "@openfoundry/observability": "workspace:*",
     "@openfoundry/spi": "workspace:*",
     "jose": "^6.3.1"

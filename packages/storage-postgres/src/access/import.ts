@@ -49,6 +49,8 @@ const IMPORT_LOCK = 0x4F47;
 export function generateImportDDL(accessSchema: string): string[] {
   return [
     `CREATE TABLE IF NOT EXISTS ${accessSchema}."imported" ("what" TEXT PRIMARY KEY, "at" TIMESTAMPTZ NOT NULL DEFAULT NOW());`,
+    // The opt-outs of v0.4 as they were: for a type of person that comes later they are asked again.
+    `CREATE TABLE IF NOT EXISTS ${accessSchema}."old_opt_outs" ("tenant_id" TEXT NOT NULL, "subject_id" TEXT NOT NULL, "opted_out_at" TIMESTAMPTZ NOT NULL, PRIMARY KEY ("tenant_id", "subject_id"));`,
     `CREATE TABLE IF NOT EXISTS ${accessSchema}."import_report" (
   "kind" TEXT NOT NULL,
   "tenant_id" TEXT,
@@ -62,14 +64,26 @@ export function generateImportDDL(accessSchema: string): string[] {
   ];
 }
 
+/** Whether the grants of v0.4 are in, or the database is new. Without that the checks would refuse what somebody was given. */
+export async function grantsAreImported(pool: Pool): Promise<boolean> {
+  return (await pool.query(`SELECT 1 FROM access.imported WHERE what = 'grants'`)).rows.length > 0;
+}
+
 /** Nothing if all of it was imported before. Either all of it is, or nothing. */
 export async function importAccess(pool: Pool, options: AccessImportOptions): Promise<AccessImported | undefined> {
-  const todo = async (q: Pool | PoolClient): Promise<{ grants: boolean; people: string[]; known: string[] }> => {
+  interface Todo { grants: boolean; people: string[]; known: string[]; optOuts: boolean }
+  const todo = async (q: Pool | PoolClient): Promise<Todo> => {
     const { rows } = await q.query<{ what: string }>('SELECT what FROM access.imported');
+    const { rows: [old] } = await q.query<{ there: boolean }>(`SELECT to_regclass('consent.opt_outs') IS NOT NULL there`);
     const done = new Set(rows.map(({ what }) => what));
-    return { grants: options.tuples !== undefined && !done.has('grants'), people: options.people.filter((type) => !done.has(`consent of ${type}`)), known: [...done].flatMap((what) => (what.startsWith('consent of ') ? [what.slice('consent of '.length)] : [])) };
+    return {
+      grants: options.tuples !== undefined && !done.has('grants'),
+      people: options.people.filter((type) => !done.has(`consent of ${type}`)),
+      known: [...done].flatMap((what) => (what.startsWith('consent of ') ? [what.slice('consent of '.length)] : [])),
+      optOuts: old!.there,
+    };
   };
-  const isNothing = ({ grants, people }: { grants: boolean; people: string[] }): boolean => !grants && people.length === 0;
+  const isNothing = ({ grants, people, optOuts }: Todo): boolean => !grants && people.length === 0 && !optOuts;
   if (isNothing(await todo(pool))) return undefined;
 
   // READ COMMITTED whatever the default is: what a gateway that held the lock before has done must be seen.
@@ -84,6 +98,8 @@ export async function importAccess(pool: Pool, options: AccessImportOptions): Pr
     const result: AccessImported = { grants: 0, decisions: 0, optOuts: 0, report: 0 };
     if (!isNothing(now)) {
       const lines = async () => Number((await q.query<{ n: string }>('SELECT count(*) n FROM access.import_report')).rows[0]!.n);
+      // Moved, so that an opt-out that somebody still writes there fails, and is not lost.
+      if (now.optOuts) await q.query('LOCK TABLE consent.opt_outs; INSERT INTO access.old_opt_outs SELECT tenant_id, subject_id, opted_out_at FROM consent.opt_outs ON CONFLICT DO NOTHING; DROP TABLE consent.opt_outs');
       if (now.grants) result.grants = await importGrants(q, options, options.tuples!);
       if (now.people.length > 0) Object.assign(result, await importConsent(q, options, now.people, now.known));
       result.report = await lines();
@@ -139,8 +155,6 @@ async function importGrants(q: PoolClient, options: AccessImportOptions, tuples:
     WHERE NOT ${isRelation}`);
   await q.query(`INSERT INTO access.import_report (kind, object_type, object_id, relation, other, reason)
     SELECT 'grant set aside', object_type, object_id, relation, user_type || ':' || user_id, reason FROM given WHERE reason IS NOT NULL`);
-  await q.query(`DELETE FROM access.grants g WHERE NOT EXISTS (
-    SELECT 1 FROM given WHERE reason IS NULL AND tenant_id = g.tenant_id AND name = g.object_type AND object_id = g.object_id AND relation = g.relation AND user_id = g.user_id)`);
   const { rowCount } = await q.query(`INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id, granted_at)
     SELECT tenant_id, name, object_id, relation, user_id, coalesce(at, now()) FROM given WHERE reason IS NULL ON CONFLICT DO NOTHING`);
 
@@ -194,7 +208,7 @@ async function importConsent(q: PoolClient, options: AccessImportOptions, types:
   await q.query(`CREATE TEMP TABLE last_decisions ON COMMIT DROP AS
       SELECT DISTINCT ON (tenant_id, subject_id, purpose) tenant_id, subject_id, purpose, decision, granted_at
         FROM consent.consent_records WHERE subject_type IS NULL ORDER BY tenant_id, subject_id, purpose, seq DESC;
-    CREATE TEMP TABLE named ON COMMIT DROP AS SELECT tenant_id, subject_id FROM last_decisions UNION SELECT tenant_id, subject_id FROM consent.opt_outs;
+    CREATE TEMP TABLE named ON COMMIT DROP AS SELECT tenant_id, subject_id FROM last_decisions UNION SELECT tenant_id, subject_id FROM access.old_opt_outs;
     CREATE TEMP TABLE people (subject_type text, tenant_id text, subject_id text) ON COMMIT DROP`);
   for (const type of candidates) {
     await q.query(`INSERT INTO people SELECT $1, n.tenant_id, n.subject_id FROM named n
@@ -215,7 +229,7 @@ async function importConsent(q: PoolClient, options: AccessImportOptions, types:
       FROM last_decisions d JOIN could_be c USING (tenant_id, subject_id) WHERE (c.is_this OR c.found = 0) AND c.subject_type = ANY ($1) ON CONFLICT DO NOTHING`, values);
   const { rowCount: optOuts } = await q.query(`INSERT INTO access.opt_outs (tenant_id, subject_type, subject_id, recorded_at)
     SELECT o.tenant_id, c.subject_type, o.subject_id, o.opted_out_at
-      FROM consent.opt_outs o JOIN could_be c USING (tenant_id, subject_id) WHERE (c.is_this OR c.found = 0) AND c.subject_type = ANY ($1) ON CONFLICT DO NOTHING`, values);
+      FROM access.old_opt_outs o JOIN could_be c USING (tenant_id, subject_id) WHERE (c.is_this OR c.found = 0) AND c.subject_type = ANY ($1) ON CONFLICT DO NOTHING`, values);
 
   // All of them again: a line of an earlier import may be settled, or have another reason.
   await q.query(`DELETE FROM access.import_report WHERE kind IN ('decision not certain', 'opt-out not certain')`);
@@ -225,6 +239,6 @@ async function importConsent(q: PoolClient, options: AccessImportOptions, types:
     SELECT 'decision not certain', d.tenant_id, d.subject_id, d.purpose, ${why} || CASE d.decision WHEN 'DENY' THEN '; the refusal counts for each' ELSE '; it counts as no consent' END
       FROM last_decisions d JOIN ${unsure} USING (tenant_id, subject_id)
     UNION ALL SELECT 'opt-out not certain', o.tenant_id, o.subject_id, NULL, ${why} || '; it counts for each'
-      FROM consent.opt_outs o JOIN ${unsure} USING (tenant_id, subject_id)`);
+      FROM access.old_opt_outs o JOIN ${unsure} USING (tenant_id, subject_id)`);
   return { decisions: decisions ?? 0, optOuts: optOuts ?? 0 };
 }

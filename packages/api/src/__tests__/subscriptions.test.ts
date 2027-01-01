@@ -22,12 +22,15 @@ import {
   mapLinkEvent,
   createIdFilteredSubscription,
   createFilteredSubscription,
+  TENANT,
 } from '../subscriptions/subscription-manager.js';
 import type {
   ChangeEvent,
 } from '../subscriptions/subscription-manager.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
+import { FieldPermissions } from '@openfoundry/security';
+import { accessThrough } from './fake-access.js';
 
 // ─── Fixtures ───
 
@@ -86,6 +89,7 @@ function createObjectUpdatedEvent(
     subject: `${objectType}/${objectId}`,
     time: '2025-01-15T10:30:00Z',
     datacontenttype: 'application/json',
+    tenantid: 'tenant-1',
     data: {
       objectType,
       objectId,
@@ -109,6 +113,7 @@ function createObjectCreatedEvent(
     subject: `${objectType}/${objectId}`,
     time: '2025-01-15T10:30:00Z',
     datacontenttype: 'application/json',
+    tenantid: 'tenant-1',
     data: {
       objectType,
       objectId,
@@ -132,6 +137,7 @@ function createLinkCreatedEvent(
     subject: `${linkType}/${linkId}`,
     time: '2025-01-15T10:30:00Z',
     datacontenttype: 'application/json',
+    tenantid: 'tenant-1',
     data: {
       linkType,
       linkId,
@@ -144,36 +150,25 @@ function createLinkCreatedEvent(
 }
 
 function createMockDeps(schema: ParsedSchema): ApiDependencies {
+  const objectManager = {
+    get: vi.fn(),
+    query: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false }),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+  } as unknown as ApiDependencies['objectManager'];
   return {
     schema,
-    objectManager: {
-      get: vi.fn(),
-      query: vi.fn(),
-      create: vi.fn(),
-      update: vi.fn(),
-      delete: vi.fn(),
-    } as unknown as ApiDependencies['objectManager'],
+    objectManager,
     linkManager: {} as unknown as ApiDependencies['linkManager'],
     actionExecutor: {
       execute: vi.fn(),
     } as unknown as ApiDependencies['actionExecutor'],
-    authorizationService: {
-      check: vi.fn().mockResolvedValue(true),
-      listObjects: vi.fn().mockResolvedValue([]),
-      redactFields: vi.fn().mockImplementation(
-        (_userId: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({
-          data: obj,
-          _redactedFields: [],
-        }),
-      ),
-      redactFieldsBatch: vi.fn().mockImplementation(
-        (_userId: string, _roles: string[], _type: string, objects: Record<string, unknown>[]) =>
-          objects.map(obj => ({ data: obj, _redactedFields: [] })),
-      ),
-      clearFieldCache: vi.fn(),
-    } as unknown as ApiDependencies['authorizationService'],
+    access: accessThrough(objectManager),
+    fields: new FieldPermissions(),
+    grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     authenticator: {} as unknown as ApiDependencies['authenticator'],
-    consentService: undefined,
+    consentService: { recordConsent: async () => undefined } as unknown as ApiDependencies['consentService'],
     dataSubjects: new Map(),
     consentPurposes: [],
     auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
@@ -491,6 +486,7 @@ describe('ID-filtered subscriptions', () => {
 
     // Publish matching event
     void pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -519,6 +515,7 @@ describe('ID-filtered subscriptions', () => {
 
     // Publish non-matching event, then after a microtask, publish matching event
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-2', _type: 'Patient' }, // Different ID
@@ -533,6 +530,7 @@ describe('ID-filtered subscriptions', () => {
 
     // Now publish a matching event
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-1', _type: 'Patient' }, // Matching ID
@@ -551,10 +549,11 @@ describe('ID-filtered subscriptions', () => {
   it('ends without the cause when an event cannot be authorized', async () => {
     const pubsub = new PubSub();
     const failing = createMockContext(createMockDeps(parsed));
-    (failing.deps.authorizationService.check as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.7:8080'));
+    vi.mocked(failing.deps.access.standing).mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.7:8080'));
     const next = createIdFilteredSubscription(pubsub, 'patientChanged').subscribe(null, { id: 'p-1' }, failing).next();
     const message = next.then(() => 'delivered', (err: Error) => err.message);
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED', object: { id: 'p-1', _type: 'Patient' }, previousValues: null, causedBy: null, timestamp: '2025-01-15T10:30:00Z',
       } satisfies ChangeEvent,
@@ -562,22 +561,30 @@ describe('ID-filtered subscriptions', () => {
     expect(await message).toBe('An internal error occurred');
   });
 
-  it('filters out events when authorizationService denies access', async () => {
+  it.each([['a withheld object', 'tenant-1', 'withheld'], ['another tenant', 'tenant-2', 'allowed'], ['no tenant', undefined, 'allowed']] as const)('filters out an event of %s', async (_what, tenant, standing) => {
+    const pubsub = new PubSub();
+    const context = createMockContext(createMockDeps(parsed));
+    vi.mocked(context.deps.access.standing).mockResolvedValue(new Map([['p-1', standing]]));
+    const iterator = createIdFilteredSubscription(pubsub, 'patientChanged').subscribe(null, { id: 'p-1' }, context);
+    const next = iterator.next();
+    await pubsub.publish('patientChanged', { [TENANT]: tenant, patientChanged: { changeType: 'UPDATED', object: { id: 'p-1', _type: 'Patient' }, previousValues: null, causedBy: null, timestamp: '' } });
+    await new Promise((done) => { setTimeout(done, 10); });
+    await iterator.return!();
+    expect((await next).done).toBe(true);
+  });
+
+  it('filters out events about what the caller may not see', async () => {
     const pubsub = new PubSub();
     const sub = createIdFilteredSubscription(pubsub, 'patientChanged');
 
-    // Override authorizationService to deny access to p-1, allow p-2
     const denyCtx = createMockContext(createMockDeps(parsed));
-    (denyCtx.deps.authorizationService.check as ReturnType<typeof vi.fn>)
-      .mockImplementation(async (_user: string, _rel: string, resource: string) =>
-        !resource.endsWith(':p-1'),
-      );
+    vi.mocked(denyCtx.deps.access.standing).mockResolvedValue(new Map());
 
     const iterator = sub.subscribe(null, { id: 'p-1' }, denyCtx);
     const resultPromise = iterator.next();
 
-    // Publish event for p-1 — authz will deny it
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -590,10 +597,10 @@ describe('ID-filtered subscriptions', () => {
     await new Promise(resolve => setTimeout(resolve, 10));
 
     // Now allow access by changing mock, and publish again
-    (denyCtx.deps.authorizationService.check as ReturnType<typeof vi.fn>)
-      .mockResolvedValue(true);
+    vi.mocked(denyCtx.deps.access.standing).mockResolvedValue(new Map([['p-1', 'allowed']]));
 
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -651,22 +658,22 @@ describe('subscription resolver shape (graphql-js execution contract)', () => {
 });
 
 describe('Subscription auth fail-closed', () => {
-  it('denies events when authorizationService is absent (ID-filtered)', async () => {
+  it('denies events when nobody can be asked (ID-filtered)', async () => {
     const pubsub = new PubSub();
     const sub = createIdFilteredSubscription(pubsub, 'patientChanged');
 
-    // Context with no authorizationService
     const noAuthCtx: ResolverContext = {
       requestContext: { tenantId: 'tenant-1', actorId: 'user-1', traceId: 'test' },
       user: createMockUser(),
-      deps: { authorizationService: undefined } as unknown as ApiDependencies,
+      deps: { access: undefined } as unknown as ApiDependencies,
     };
 
     const iterator = sub.subscribe(null, { id: 'p-1' }, noAuthCtx);
     const resultPromise = iterator.next();
 
-    // Publish matching event — should be denied (no authzService)
+    // Publish matching event — should be denied
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -678,7 +685,7 @@ describe('Subscription auth fail-closed', () => {
 
     await new Promise(resolve => setTimeout(resolve, 10));
 
-    // Re-attach authzService and publish again — should pass
+    // Attach it and publish again — should pass
     noAuthCtx.deps = createMockDeps(parseOdl(NHS_ACUTE_ODL));
     // But the iterator captured the context at subscribe-time, so it still denies.
     // Publish a second event and return the iterator to verify denial.
@@ -707,6 +714,7 @@ describe('Subscription auth fail-closed', () => {
     const resultPromise = iterator.next();
 
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -723,20 +731,21 @@ describe('Subscription auth fail-closed', () => {
     expect(result.done).toBe(true);
   });
 
-  it('denies events when authorizationService is absent (filtered)', async () => {
+  it('denies events when nobody can be asked (filtered)', async () => {
     const pubsub = new PubSub();
     const sub = createFilteredSubscription(pubsub, 'patientChanged');
 
     const noAuthCtx: ResolverContext = {
       requestContext: { tenantId: 'tenant-1', actorId: 'user-1', traceId: 'test' },
       user: createMockUser(),
-      deps: { authorizationService: undefined } as unknown as ApiDependencies,
+      deps: { access: undefined } as unknown as ApiDependencies,
     };
 
     const iterator = sub.subscribe(null, {}, noAuthCtx);
     const resultPromise = iterator.next();
 
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'CREATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -768,6 +777,7 @@ describe('Subscription auth fail-closed', () => {
     const resultPromise = iterator.next();
 
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'CREATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -802,6 +812,7 @@ describe('Filtered subscriptions (foosChanged)', () => {
     const resultPromise = iterator.next();
 
     void pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'CREATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -828,6 +839,7 @@ describe('Filtered subscriptions (foosChanged)', () => {
 
     // Publish non-matching event (UPDATED)
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-1', _type: 'Patient' },
@@ -842,6 +854,7 @@ describe('Filtered subscriptions (foosChanged)', () => {
 
     // Publish matching event (DELETED)
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'DELETED',
         object: { id: 'p-2', _type: 'Patient' },
@@ -929,6 +942,7 @@ describe('Resolver generation with subscriptions', () => {
 
     // Publish event for p-2 (should be filtered) then p-1 (should pass)
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-2', _type: 'Patient' },
@@ -942,6 +956,7 @@ describe('Resolver generation with subscriptions', () => {
     await new Promise(resolve => setTimeout(resolve, 10));
 
     await pubsub.publish('patientChanged', {
+      [TENANT]: 'tenant-1',
       patientChanged: {
         changeType: 'UPDATED',
         object: { id: 'p-1', _type: 'Patient' },

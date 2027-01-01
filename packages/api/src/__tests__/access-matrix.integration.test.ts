@@ -3,24 +3,28 @@
  * answer that there would be if the record did not exist: no value, ID, total, page or error may differ.
  *
  * Routes and query fields are taken from what the API generates. One that this file does not know how to ask fails.
+ *
+ * Requires PostgreSQL; set PG_TEST_URL or this is skipped.
  */
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { buildSchema, getNamedType, graphql, isObjectType } from 'graphql';
 import type { GraphQLFieldResolver, GraphQLObjectType, GraphQLSchema } from 'graphql';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EngineEventEmitter, InMemoryEventBus, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager } from '@openfoundry/engine';
 import { accessTypeName, generateGraphQLSchema, pluralNames } from '@openfoundry/odl';
-import type { ObjectType } from '@openfoundry/odl';
+import type { LinkType, ObjectType } from '@openfoundry/odl';
 import { compilePacks, findPacks } from '@openfoundry/packs';
-import { AuthorizationService, ConsentService, MemoryConsentStore } from '@openfoundry/security';
-import type { OpenFgaClientInterface } from '@openfoundry/security';
-import { MemoryStorageProvider } from '@openfoundry/storage-memory';
+import { FieldPermissions } from '@openfoundry/security';
+import { PostgresAccess, PostgresStorageProvider } from '@openfoundry/storage-postgres';
+import { accessSqlOf } from '../access.js';
 import { createCdmRouter, OBJECT_SOURCE_TYPES } from '../cdm/router.js';
+import { parsePostgresUrl } from '../config.js';
 import { createFhirRouter } from '../fhir/index.js';
 import { encodeCursor } from '../graphql/pagination.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
+import { readsFor } from '../reads/index.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
 import { toOntologySchema } from '../storage-schema.js';
 
@@ -30,6 +34,26 @@ const admissions = schema.objectTypes.find((t) => t.name === 'Patient')!.fields.
 schema.objectTypes.find((t) => t.name === 'Ward')!.fields.push({
   ...admissions, name: 'stays', directives: admissions.directives.map((d) => (d.kind === 'link' ? { ...d, direction: 'INBOUND' as const } : d)),
 });
+const PG_TEST_URL = process.env['PG_TEST_URL'];
+const dataSchema = `matrix_${process.pid}`;
+let storage: PostgresStorageProvider;
+let access: PostgresAccess;
+beforeAll(async () => {
+  if (!PG_TEST_URL) return;
+  storage = new PostgresStorageProvider({ ...parsePostgresUrl(PG_TEST_URL), dataSchema });
+  await storage.pool.query(`CREATE SCHEMA "${dataSchema}"`);
+  await storage.applySchema({ tenantId: 'x', actorId: 'x' }, toOntologySchema(schema));
+  // One grant for each object, so that each can be seen or not whatever it is linked to. What the rules of packs give is tested elsewhere.
+  const permissionRules = ['type user', ...schema.objectTypes.map((t) => `type ${accessTypeName(t.name)}\n  relations\n    define viewer: [user]`)].join('\n');
+  access = new PostgresAccess(storage, accessSqlOf({ schema, dataSubjects, permissionRules, relations: {} }, { exemption: false, everyoneMay: false, dataSchema }));
+});
+afterAll(async () => {
+  await storage?.pool.query(`DROP SCHEMA "${dataSchema}" CASCADE`);
+  for (const table of ['grants', 'consent']) await storage?.pool.query(`DELETE FROM access.${table} WHERE tenant_id LIKE $1`, [`${dataSchema}_%`]);
+  await storage?.close();
+});
+let worlds = 0;
+
 const sdl = generateGraphQLSchema(schema);
 const graph = buildSchema(sdl);
 const lower = (name: string): string => name.charAt(0).toLowerCase() + name.slice(1);
@@ -45,16 +69,17 @@ const HIDDEN_DAY = '1991-03-04';
 /** Why the hidden object of a type is not given out. `absent` is the world without it. */
 type Reason = 'absent' | 'shown' | 'no permission' | 'refusal' | 'another tenant';
 const PATIENT = 'Patient';
+/** Whether the object at one end is a record about the person at the other. */
+const isRecord = ({ directives }: LinkType): boolean => directives.some((d) => d.kind === 'linkType' && (d.aboutSubject ?? 'NONE') !== 'NONE');
 const isAbout = (name: string): boolean => name === PATIENT || typeNamed(name)!.fields.some((f) => f.type.name === PATIENT && !has(f, 'link', 'computed'));
 
 /**
  * One object of each type that the user sees, `kept`, and one of the type `hidden`, linked to all that it can be.
  * `alone`: the user has permission for no other of that type, so that an answer to nobody may give it away.
  */
-async function world(hidden: string, reason: Reason, against: Reason = reason, alone = false) {
-  const storage = new MemoryStorageProvider();
-  const mine = { tenantId: 't1', actorId: 'u' };
-  await storage.applySchema(mine, toOntologySchema(schema));
+async function world(hidden: string, reason: Reason, alone = false) {
+  const mine = { tenantId: `${dataSchema}_${worlds += 1}`, actorId: 'u' };
+  const other = { tenantId: `${mine.tenantId}_other`, actorId: 'u' };
   const names = new Map<string, string>();
   const denied = new Set<string>();
   const refusing = new Set<string>();
@@ -77,14 +102,18 @@ async function world(hidden: string, reason: Reason, against: Reason = reason, a
   }
 
   const connect = async (link: string, from: string, to: string, label: string): Promise<void> => {
-    const { _id } = await storage.createLink(mine, link, from, to, { reason: `mark ${label}` });
+    const day = label === 'HIDDEN' ? HIDDEN_DAY : '1990-01-02';
+    const own = schema.linkTypes.find((l) => l.name === link)!.fields.filter((f) => !has(f, 'primary', 'computed'));
+    const values = Object.fromEntries(own.map(({ name, type: of }) => [name, of.name === 'Date' ? day : of.name === 'DateTime' ? `${day}T00:00:00.000Z` : ['Int', 'Float'].includes(of.name) ? 7
+      : of.name === 'Boolean' ? true : schema.enums.find((e) => e.name === of.name)?.values[0]!.name ?? `mark ${label}`]));
+    const { _id } = await storage.createLink(mine, link, from, to, values);
     names.set(_id, `${label}${link}`);
   };
 
   const type = typeNamed(hidden)!;
   let id = 'there-is-none';
   if (reason !== 'absent') {
-    const ctx = reason === 'another tenant' ? { tenantId: 't2', actorId: 'u' } : mine;
+    const ctx = reason === 'another tenant' ? other : mine;
     // Somebody whom the user may see, and who refuses.
     let person = kept.get(PATIENT)!;
     if (reason === 'refusal' && hidden !== PATIENT) {
@@ -97,7 +126,8 @@ async function world(hidden: string, reason: Reason, against: Reason = reason, a
     if (reason !== 'another tenant') {
       for (const link of schema.linkTypes) {
         if (link.from === hidden) await connect(link.name, id, kept.get(link.to)!, 'HIDDEN');
-        if (link.to === hidden) await connect(link.name, kept.get(link.from)!, id, 'HIDDEN');
+        // Not one that makes the other object a record about the hidden person, as it would be withheld too: see below.
+        if (link.to === hidden && !(hidden === PATIENT && isRecord(link))) await connect(link.name, kept.get(link.from)!, id, 'HIDDEN');
       }
     }
   } else if (hidden !== PATIENT && isAbout(hidden)) {
@@ -111,38 +141,37 @@ async function world(hidden: string, reason: Reason, against: Reason = reason, a
     await connect(link.name, kept.get(link.from)!, kept.get(link.to)!, 'kept');
   }
 
-  // OpenFGA knows no tenants: a grant on an object of another one is there, and to be told from one on nothing by nobody.
-  if (reason === 'absent' && against !== 'another tenant') denied.add(id);
   if (alone) denied.add(kept.get(hidden)!);
-  const mayView = (object: string): boolean => names.has(object) && !denied.has(object);
-  const authorizationService = new AuthorizationService({
-    check: async ({ object }: { object: string }) => ({ allowed: mayView(object.split(':')[1]!) }),
-    listObjects: async ({ type: of }: { type: string }) => {
-      const { name } = schema.objectTypes.find((t) => accessTypeName(t.name) === of)!;
-      const all = await Promise.all(['t1', 't2'].map((tenantId) => storage.queryObjects({ tenantId, actorId: 'u' }, name, { and: [] }, { limit: 100 })));
-      return { objects: all.flatMap((page) => page.items).filter((o) => mayView(o._id)).map((o) => `${of}:${o._id}`) };
-    },
-  } as unknown as OpenFgaClientInterface, fieldPermissions);
-  const consentService = new ConsentService(new MemoryConsentStore(), authorizationService);
-  for (const person of names.keys()) await consentService.recordConsent({ type: PATIENT, id: person }, 'DIRECT_CARE', refusing.has(person) ? 'DENY' : 'GRANT', undefined, 't1');
+  const types = new Map<string, string>();
+  for (const { name } of schema.objectTypes) {
+    for (const { tenantId } of [mine, other]) for (const o of (await storage.queryObjects({ tenantId, actorId: 'u' }, name, { and: [] }, { limit: 100 })).items) types.set(o._id, name);
+  }
+  for (const [object, type] of types) {
+    // For an object of another tenant there is a grant in both, as somebody may have mistaken it for one of theirs.
+    const tenants = object === id && reason === 'another tenant' ? [mine, other] : [mine];
+    for (const { tenantId } of tenants) {
+      if (!denied.has(object)) await storage.pool.query(`INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id) VALUES ($1, $2, $3, 'viewer', 'u')`, [tenantId, type, object]);
+      if (type === PATIENT) await storage.pool.query(`INSERT INTO access.consent (tenant_id, subject_type, subject_id, purpose, decision) VALUES ($1, $2, $3, 'DIRECT_CARE', $4)`, [tenantId, type, object, refusing.has(object) ? 'refused' : 'granted']);
+    }
+  }
 
   const eventEmitter = new EngineEventEmitter(new InMemoryEventBus());
   const objectManager = new ObjectManager({ storage, schema, eventEmitter } as never);
   const objectSetManager = new ObjectSetManager(new InMemoryObjectSetStore());
   const deps = {
     schema, storage, objectManager, objectSetManager, linkManager: new LinkManager({ storage, schema, eventEmitter } as never),
-    authorizationService, consentService, dataSubjects, manifestRegistry: new Map(),
+    access, fields: new FieldPermissions(fieldPermissions), dataSubjects, manifestRegistry: new Map(),
   } as unknown as ApiDependencies;
   const set = await objectSetManager.create({
-    name: 's', objectType: hidden, isPublic: true, createdBy: 'u', tenantId: 't1', aggregation: { fields: [{ field: '*', fn: 'count', alias: 'n' }] },
+    name: 's', objectType: hidden, isPublic: true, createdBy: 'u', tenantId: mine.tenantId, aggregation: { fields: [{ field: '*', fn: 'count', alias: 'n' }] },
   } as never, mine);
   names.set(set.id, 'set');
 
-  const user = { id: 'u', name: '', email: '', roles: ['clinician'], groups: [], tenantId: 't1' };
+  const user = { id: 'u', name: '', email: '', roles: ['clinician'], groups: [], tenantId: mine.tenantId };
   const context = (): ResolverContext => ({ requestContext: { ...mine, traceId: 'trace' }, user, deps });
   /** With labels in place of IDs and of the time of this run, which differ from one world to the next. Dates in the objects stay. */
   const text = (answer: unknown): string => [...names].reduce((s, [from, label]) => s.replaceAll(from, label), JSON.stringify(answer))
-    .replace(/20\d\d-\d\d-\d\dT[\d:.]+Z/g, 'time').replace(/"traceId":"[^"]*"/g, '"traceId":""');
+    .replaceAll(mine.tenantId, 'tenant').replace(/20\d\d-\d\d-\d\dT[\d:.]+Z/g, 'time').replace(/"traceId":"[^"]*"/g, '"traceId":""');
   return { id, kept, set: set.id, deps, user, context, text };
 }
 type World = Awaited<ReturnType<typeof world>>;
@@ -302,10 +331,10 @@ function isRefusal(answer: unknown): boolean {
 
 const reasonsFor = (name: string): Reason[] => ['no permission', 'another tenant', ...(isAbout(name) ? ['refusal' as const] : [])];
 
-describe.each(schema.objectTypes.map((t) => t.name))('%s', (hidden) => {
+describe.skipIf(!PG_TEST_URL).each(schema.objectTypes.map((t) => t.name))('%s', (hidden) => {
   const asks = [...restAsks(hidden), ...graphqlAsks(hidden), ...viewAsks(hidden)];
   it.each(reasonsFor(hidden).flatMap((reason) => [[reason, 'one of several', false], [reason, 'the only one', true]] as const))('that is withheld does not show anywhere: %s, %s', async (reason, _, alone) => {
-    const [without, withheld, shown] = [await world(hidden, 'absent', reason, alone), await world(hidden, reason, reason, alone), await world(hidden, 'shown', 'shown', alone)];
+    const [without, withheld, shown] = [await world(hidden, 'absent', alone), await world(hidden, reason, alone), await world(hidden, 'shown', alone)];
     const differ: string[] = [];
     for (const [name, ask] of asks) {
       const [expected, answer, open] = [without.text(await ask(without)), withheld.text(await ask(withheld)), shown.text(await ask(shown))];
@@ -323,4 +352,47 @@ describe.each(schema.objectTypes.map((t) => t.name))('%s', (hidden) => {
     expect(differ).toEqual([]);
     expect(asks.filter(([, ask]) => ask.shows).length).toBeGreaterThan(12);
   }, 60_000);
+});
+
+describe.skipIf(!PG_TEST_URL)('a record about somebody by a link', () => {
+  const link = schema.linkTypes.find((l) => isRecord(l) && l.to === PATIENT)!;
+
+  it('is withheld if they refuse, whoever its fields name', async () => {
+    const w = await world(link.from, 'shown');
+    const reads = () => readsFor(w.deps, w.context());
+    expect((await reads().get(link.from, w.id)).is).toBe('shown');
+    // It names somebody who consents. Now a link says that it is about somebody else as well.
+    const ctx = { tenantId: w.user.tenantId, actorId: 'u' };
+    const { _id: person } = await storage.createObject(ctx, PATIENT, { nhsNumber: '1', name: 'R', dateOfBirth: '1950-01-01', status: schema.enums.find((e) => e.name === typeNamed(PATIENT)!.fields.find((f) => f.name === 'status')!.type.name)!.values[0]!.name });
+    for (const old of (await storage.getLinks(ctx, w.id, link.name, 'outbound')).items) await storage.deleteLink(ctx, link.name, old._id);
+    await storage.createLink(ctx, link.name, w.id, person, {});
+    for (const [decision, is] of [['refused', 'withheld'], ['granted', 'shown']] as const) {
+      await storage.pool.query(`INSERT INTO access.consent (tenant_id, subject_type, subject_id, purpose, decision) VALUES ($1, $2, $3, 'DIRECT_CARE', $4) ON CONFLICT (tenant_id, subject_type, subject_id, purpose) DO UPDATE SET decision = excluded.decision`, [ctx.tenantId, PATIENT, person, decision]);
+      expect((await reads().get(link.from, w.id)).is, decision).toBe(is);
+      // No version is given out either, though each names somebody who consents.
+      expect(await reads().versions(link.from, w.id), decision).toMatchObject({ is: 'shown', versions: is === 'shown' ? [{}, {}] : [] });
+      expect((await reads().list(link.from, { offset: 0, limit: 10 })).items.some((one) => one.object._id === w.id), decision).toBe(is === 'shown');
+    }
+  });
+});
+
+describe.skipIf(!PG_TEST_URL)('more than storage gives at once', () => {
+  it('a page, a total and a sum are of all that the user may see, if only the last consent', async () => {
+    const w = await world('Ward', 'absent');
+    const ctx = { tenantId: w.user.tenantId, actorId: 'u' };
+    await storage.pool.query(`INSERT INTO "${dataSchema}"."patient" ("_tenant_id", "_id", "_type", "nhs_number", "name", "date_of_birth", "status", "_created_at")
+      SELECT $1, 'many' || n, 'Patient', 'n' || n, 'Many ' || n, '1950-01-01', p."status", now() + n * interval '1 second' FROM generate_series(1, 1500) n, "${dataSchema}"."patient" p WHERE p."_tenant_id" = $1 AND p."_id" = $2`, [ctx.tenantId, w.kept.get(PATIENT)]);
+    await storage.pool.query(`INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id) SELECT $1, 'Patient', 'many' || n, 'viewer', 'u' FROM generate_series(1, 1500) n`, [ctx.tenantId]);
+    await storage.pool.query(`INSERT INTO access.consent (tenant_id, subject_type, subject_id, purpose, decision) SELECT $1, 'Patient', 'many' || n, 'DIRECT_CARE', CASE WHEN n > 1400 THEN 'granted' ELSE 'refused' END FROM generate_series(1, 1500) n`, [ctx.tenantId]);
+    const reads = readsFor(w.deps, w.context());
+    const filter = { field: 'name', operator: 'startsWith', value: 'Many' } as never;
+    const page = await reads.list(PATIENT, { filter, offset: 90, limit: 20 });
+    expect([page.items.map((one) => one.object._id), page.total, page.more]).toEqual([Array.from({ length: 10 }, (_, n) => `many${1491 + n}`), 100, false]);
+    expect((await reads.aggregate(PATIENT, { filter, fields: [{ field: '*', fn: 'count', alias: 'n' }] })).groups[0]!.values['n']).toBe(100);
+    expect((await reads.search(PATIENT, { query: 'Many', offset: 0, limit: 5 })).total).toBe(100);
+    // A saved set with a limit.
+    const set = await w.deps.objectSetManager!.create({ name: 'm', objectType: PATIENT, isPublic: true, createdBy: 'u', tenantId: ctx.tenantId, filter, limit: 7 } as never, ctx);
+    const route = generateRestRoutes(schema, w.deps).find((r) => r.pattern === '/api/v1/object-sets/:id/execute')!;
+    expect(await route.handler({ method: 'GET', path: '', params: { id: set.id }, query: {}, user: w.user } as never, w.context())).toMatchObject({ status: 200, body: { data: { length: 7 } } });
+  });
 });

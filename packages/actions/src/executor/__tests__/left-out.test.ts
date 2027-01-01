@@ -4,7 +4,7 @@ import { parseOdl } from '@openfoundry/odl';
 import type { AuditRecord } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { readManifest } from './read-manifest.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 type Case @objectType {
@@ -58,7 +58,7 @@ describe('a parameter that the caller left out', () => {
     const manifest = readManifest(`action: Change\n${rest}`);
     return executorWith({
       storage,
-      security: { checkPermission: async () => ({ allowed: true }) },
+      security: allowAll,
       auditWriter: { write: async (record) => { audit.push(record); } },
       eventPublisher: {
         publishObjectChange: async (change, type) => { changes.push(`${change} ${type}`); },
@@ -164,7 +164,7 @@ describe('an object of an action', () => {
   const run = async (rest: string, params: Record<string, unknown>, sent: unknown[] = []) => {
     const manifest = readManifest(`action: Change\n${rest}`);
     return executorWith({
-      storage, security: { checkPermission: async () => ({ allowed: true }) },
+      storage, security: allowAll,
       sideEffectHandler: { execute: async (_name, _type, config) => { sent.push(config['data']); return { success: true }; } },
     }).execute(manifest, { case: id, ...params }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
   };
@@ -191,7 +191,7 @@ describe('an object of an action', () => {
   it('is not looked for by an action that the schema does not have, which is refused', async () => {
     const manifest = readManifest('action: Unknown\neffects:\n  - type: updateObject\n    target: case\n    set: { notes: params.notes }\n');
     const checkPermission = vi.fn(async () => ({ allowed: true }));
-    const { success, errors } = await executorWith({ storage, security: { checkPermission } })
+    const { success, errors } = await executorWith({ storage, security: { ...allowAll, checkPermission } })
       .execute(manifest, { case: id }, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
     expect(success).toBe(false);
     expect(errors).toMatchObject([{ code: 'UNKNOWN_ACTION' }]);

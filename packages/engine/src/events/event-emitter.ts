@@ -172,7 +172,7 @@ export class EngineEventEmitter {
   private async emitEvent(
     type: CloudEventType,
     subject: string,
-    _ctx: RequestContext,
+    ctx: RequestContext,
     data: ObjectEventData | LinkEventData,
   ): Promise<void> {
     const event: CloudEvent<ObjectEventData | LinkEventData> = {
@@ -183,6 +183,7 @@ export class EngineEventEmitter {
       subject,
       time: new Date().toISOString() as DateTime,
       datacontenttype: 'application/json',
+      tenantid: ctx.tenantId,
       data,
     };
     await this.bus.publish(event);

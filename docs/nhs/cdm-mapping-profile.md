@@ -180,8 +180,7 @@ The export is capped at **1,000 rows**. The response carries
 `X-CDM-Export-Limit` and `X-CDM-Export-Truncated` (`true` when the cap was hit
 and rows were left behind); a truncated export is also logged server-side.
 Datasets larger than the cap need a paged/streaming export (not yet
-implemented). OpenFGA lists at most 1,000 objects for a user by default, and the
-headers cannot show rows missing for that reason.
+implemented).
 
 Patient and Encounter projections are consent-gated (subject = patient).
 `Ward`/`Bed`/`Consultant`/`Staff`/`DischargeRecord` are authorization + redaction gated.

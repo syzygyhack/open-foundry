@@ -9,9 +9,9 @@ import { resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EngineEventEmitter, ObjectManager } from '@openfoundry/engine';
 import { compilePacks, findPacks } from '@openfoundry/packs';
-import { AuditWriter, ConsentService } from '@openfoundry/security';
-import type { AuthorizationService } from '@openfoundry/security';
-import { PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
+import { AuditWriter } from '@openfoundry/security';
+import { PostgresAccess, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
+import { accessSqlOf } from '../access.js';
 import { parsePostgresUrl } from '../config.js';
 import { applyConsentRecord } from '../consent/router.js';
 import type { ApiDependencies } from '../graphql/types.js';
@@ -32,7 +32,6 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
   let deps: ApiDependencies;
   let patient: string;
   let made = 0;
-  const openfga = { writeRelationship: vi.fn(), deleteRelationship: vi.fn() };
 
   beforeAll(async () => {
     storage = new PostgresStorageProvider({ ...parsePostgresUrl(PG_TEST_URL!), dataSchema });
@@ -42,9 +41,9 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
     deps = {
       schema: packs.schema, dataSubjects: packs.dataSubjects, consentPurposes: ['DIRECT_CARE', 'RESEARCH'], storage,
       objectManager: new ObjectManager({ storage, schema: packs.schema, eventEmitter: new EngineEventEmitter({ publish: async () => undefined } as never) }),
-      authorizationService: openfga as unknown as AuthorizationService,
+      access: new PostgresAccess(storage, accessSqlOf(packs, { exemption: false, everyoneMay: false, dataSchema })),
       auditWriter: new AuditWriter(auditStore),
-      consentService: new ConsentService(new PostgresConsentStore(storage.pool), openfga as unknown as AuthorizationService),
+      consentService: new PostgresConsentStore(storage.pool),
       grants: new PostgresGrantStore(storage.pool),
     } as unknown as ApiDependencies;
   });
@@ -54,7 +53,6 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
   });
   beforeEach(async () => {
     vi.restoreAllMocks();
-    for (const call of Object.values(openfga)) call.mockReset().mockResolvedValue(undefined);
     patient = (await storage.createObject(ctx, 'Patient', { nhsNumber: String(made += 1), name: 'A', dateOfBirth: '1950-01-01', status: 'ACTIVE' }))._id;
   });
 
@@ -84,23 +82,26 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
 
   it('leaves nothing of a grant that is taken away while it is made', async () => {
     const order: string[] = [];
+    const append = auditStore.append.bind(auditStore);
     let told!: () => void;
     const reached = new Promise<void>((done) => { told = done; });
     // The grant is stored and not yet committed when somebody revokes it.
-    openfga.writeRelationship.mockImplementation(async () => { told(); await new Promise((done) => { setTimeout(done, 200); }); order.push('given'); });
-    openfga.deleteRelationship.mockImplementation(async () => { order.push('taken'); });
+    vi.spyOn(auditStore, 'append').mockImplementation(async (record, txn) => {
+      if (record.operation.type === 'link') { told(); await new Promise((done) => { setTimeout(done, 200); }); }
+      order.push(record.operation.type);
+      await append(record, txn);
+    });
     const given = change('grant');
     await reached;
     expect(await change('revoke')).toMatchObject({ ok: true });
     expect(await given).toMatchObject({ ok: true });
-    expect([order, await grants()]).toEqual([['given', 'taken'], []]);
+    expect([order, await grants()]).toEqual([['link', 'unlink'], []]);
   });
 
   it('gives nothing if the audit fails', async () => {
     failAudit();
     expect(await change('grant')).toMatchObject({ ok: false, code: 'RELATIONSHIP_WRITE_FAILED' });
     expect(await grants()).toEqual([]);
-    expect(openfga.writeRelationship).not.toHaveBeenCalled();
     expect(await audited()).toEqual(['link error']);
   });
 
@@ -109,14 +110,6 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
     failAudit();
     expect(await change('revoke')).toMatchObject({ ok: false });
     expect(await grants()).toHaveLength(1);
-    expect(openfga.deleteRelationship).not.toHaveBeenCalled();
-  });
-
-  it('records no grant that OpenFGA did not take', async () => {
-    openfga.writeRelationship.mockRejectedValue(new Error('down'));
-    expect(await change('grant')).toMatchObject({ ok: false, code: 'RELATIONSHIP_WRITE_FAILED' });
-    expect(await grants()).toEqual([]);
-    expect(await audited()).toEqual(['link error']);
   });
 
   it('answers in its own words if nothing at all can be audited', async () => {
@@ -137,6 +130,13 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
     expect(await audited()).toEqual(['update success', 'update success', 'update success']);
   });
 
+  it('keeps the decisions of two people apart who have one ID', async () => {
+    await decide('GRANT');
+    await deps.access.change({ tenantId, userId: 'boss' }, [{ kind: 'decision', decision: 'refused' }], (txn) => (
+      deps.consentService.recordConsent({ type: 'Consultant', id: patient }, 'DIRECT_CARE', 'DENY', undefined, tenantId, txn, 'boss')));
+    expect((await rows('access.consent')).map((r) => [r['subject_type'], r['decision']]).sort()).toEqual([['Consultant', 'refused'], ['Patient', 'granted']]);
+  });
+
   it('records no decision if the audit fails', async () => {
     await decide('DENY');
     failAudit();
@@ -151,7 +151,7 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
       const txn = await other.beginTransaction(ctx);
       const grant = { tenantId, objectType: 'Patient', objectId: patient, relation: 'clinician', userId: 'nurse' };
       await expect(deps.grants!.add(grant, 'boss', txn)).rejects.toThrow('not on this database');
-      await expect(deps.consentService!.recordConsent({ type: 'Patient', id: patient }, 'RESEARCH', 'GRANT', undefined, tenantId, txn)).rejects.toThrow('not on this database');
+      await expect(deps.consentService!.recordConsent({ type: 'Patient', id: patient }, 'RESEARCH', 'GRANT', undefined, tenantId, txn, 'boss')).rejects.toThrow('not on this database');
       await expect(deps.auditWriter.write({ tenantId, actor: { type: 'user', id: 'boss', roles: [] }, operation: { type: 'link', objectId: patient }, detail: {} }, txn)).rejects.toThrow('not on this database');
       await txn.rollback();
     } finally {
@@ -161,8 +161,18 @@ describe.skipIf(!PG_TEST_URL)('a grant or a decision, and its audit record', () 
   });
 
   it('audits no success of what was not committed', async () => {
-    const begin = storage.beginTransaction.bind(storage);
-    vi.spyOn(storage, 'beginTransaction').mockImplementation(async (c) => Object.assign(await begin(c), { commit: async () => { throw new Error('the connection is gone'); } }));
+    // COMMIT does not get through.
+    type Client = { query: (...args: unknown[]) => unknown };
+    const pool = storage.pool as unknown as { connect: (...callback: unknown[]) => Promise<Client> };
+    const connect = pool.connect.bind(pool);
+    vi.spyOn(pool, 'connect').mockImplementation(async (...callback) => {
+      // `pool.query` takes a connection with a callback.
+      if (callback.length > 0) return connect(...callback);
+      const client = await connect();
+      const query = client.query.bind(client);
+      vi.spyOn(client, 'query').mockImplementation((...args) => { if (args[0] === 'COMMIT') throw new Error('the connection is gone'); return query(...args); });
+      return client;
+    });
     expect(await decide('GRANT')).toMatchObject({ ok: false, code: 'CONSENT_WRITE_FAILED' });
     expect(await change('grant')).toMatchObject({ ok: false, code: 'RELATIONSHIP_WRITE_FAILED' });
     expect(await audited()).toEqual(['update error', 'link error']);

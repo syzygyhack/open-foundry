@@ -21,6 +21,8 @@ import { generateRestRoutes } from '../rest/route-generator.js';
 import { mapErrorToHttpStatus, createRestErrorResponse, wrapErrorToRest } from '../rest/errors.js';
 import type { RestRequest, RestRoute } from '../rest/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
+import { FieldPermissions } from '@openfoundry/security';
+import { accessThrough, hiding } from './fake-access.js';
 
 // ─── NHS Acute ODL fixture ───
 
@@ -142,37 +144,25 @@ function createPatientObject(id: string, overrides: Record<string, unknown> = {}
 }
 
 function createMockDeps(schema: ParsedSchema): ApiDependencies {
+  const objectManager = {
+    get: vi.fn(),
+    query: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false }),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+  } as unknown as ApiDependencies['objectManager'];
   return {
     schema,
-    objectManager: {
-      get: vi.fn(),
-      query: vi.fn(),
-      create: vi.fn(),
-      update: vi.fn(),
-      delete: vi.fn(),
-    } as unknown as ApiDependencies['objectManager'],
+    objectManager,
     linkManager: {
       getLinks: vi.fn(),
     } as unknown as ApiDependencies['linkManager'],
     actionExecutor: {
       execute: vi.fn(),
     } as unknown as ApiDependencies['actionExecutor'],
-    authorizationService: {
-      check: vi.fn().mockResolvedValue(true),
-      listObjects: vi.fn().mockResolvedValue([]),
-      getVisibleFields: vi.fn().mockReturnValue(undefined),
-      redactFields: vi.fn().mockImplementation(
-        (_userId: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({
-          data: obj,
-          _redactedFields: [],
-        }),
-      ),
-      redactFieldsBatch: vi.fn().mockImplementation(
-        (_userId: string, _roles: string[], _type: string, objects: Record<string, unknown>[]) =>
-          objects.map(obj => ({ data: obj, _redactedFields: [] })),
-      ),
-      clearFieldCache: vi.fn(),
-    } as unknown as ApiDependencies['authorizationService'],
+    access: accessThrough(objectManager),
+    fields: new FieldPermissions(),
+    grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     authenticator: {} as unknown as ApiDependencies['authenticator'],
     manifestRegistry: {
       get: (name: string) => ({
@@ -184,7 +174,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
         sideEffects: [],
       }),
     },
-    consentService: undefined,
+    consentService: { recordConsent: async () => undefined } as unknown as ApiDependencies['consentService'],
     dataSubjects: new Map(),
     consentPurposes: [],
     auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
@@ -282,9 +272,6 @@ describe('REST API', () => {
   describe('GET /api/v1/patients (list)', () => {
     it('returns paginated list', async () => {
       const deps = createMockDeps(parsed);
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-2', 'patient:p-3']);
-
       const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
       const page: ObjectPage = {
         items: [createPatientObject('p-1'), createPatientObject('p-2')],
@@ -314,9 +301,6 @@ describe('REST API', () => {
 
     it('applies query param filters', async () => {
       const deps = createMockDeps(parsed);
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1']);
-
       const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
       queryMock.mockResolvedValue({
         items: [createPatientObject('p-1')],
@@ -334,16 +318,13 @@ describe('REST API', () => {
       await route.handler(req, ctx);
 
       const queryArgs = queryMock.mock.calls[0]!;
-      const filter = queryArgs[1];
-      // Should include both auth filter and user filter
-      expect(filter).toBeDefined();
+      expect(queryArgs[1]).toEqual({ field: 'status', operator: 'eq', value: 'ACTIVE' });
     });
   });
 
   describe('list filters and schema errors', () => {
     it('a filter on the primary field reaches storage as _id', async () => {
       const deps = createMockDeps(parsed);
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>).mockResolvedValue(['*']);
       const queryMock = deps.objectManager.query as ReturnType<typeof vi.fn>;
       queryMock.mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false });
 
@@ -357,7 +338,6 @@ describe('REST API', () => {
 
     it('an undeclared filter field is a non-retryable 400 INVALID_FILTER', async () => {
       const deps = createMockDeps(parsed);
-      (deps.authorizationService.listObjects as ReturnType<typeof vi.fn>).mockResolvedValue(['*']);
       (deps.objectManager.query as ReturnType<typeof vi.fn>).mockRejectedValue(
         new SchemaGuardError('INVALID_FILTER', 'Filter on Patient names undeclared field(s): nope'),
       );
@@ -406,6 +386,8 @@ describe('REST API', () => {
       const deps = createMockDeps(parsed);
       const getMock = deps.objectManager.get as ReturnType<typeof vi.fn>;
       getMock.mockResolvedValue(null);
+      // In development, where nobody is without permission.
+      deps.access = { ...deps.access, everyoneMay: true, standing: async () => new Map() };
 
       const routes = generateRestRoutes(parsed, deps);
       const route = findRoute(routes, 'GET', '/api/v1/patients/:id')!;
@@ -425,8 +407,7 @@ describe('REST API', () => {
 
     it('returns 403 when user lacks access', async () => {
       const deps = createMockDeps(parsed);
-      const checkMock = deps.authorizationService.check as ReturnType<typeof vi.fn>;
-      checkMock.mockResolvedValue(false);
+      vi.mocked(deps.access.standing).mockResolvedValue(new Map());
 
       const routes = generateRestRoutes(parsed, deps);
       const route = findRoute(routes, 'GET', '/api/v1/patients/:id')!;
@@ -592,10 +573,6 @@ describe('REST API', () => {
 
     it('calls objectManager.aggregate and returns result', async () => {
       const deps = createMockDeps(parsed);
-      // Auth: allow aggregate to proceed
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1', 'patient:p-2']);
-
       const aggregateMock = vi.fn().mockResolvedValue({
         groups: [{ keys: {}, values: { count: 5 } }],
         totalGroups: 1,
@@ -629,10 +606,6 @@ describe('REST API', () => {
 
     it('passes filter and pagination to aggregate query', async () => {
       const deps = createMockDeps(parsed);
-      // Auth: allow aggregate to proceed
-      const listMock = deps.authorizationService.listObjects as ReturnType<typeof vi.fn>;
-      listMock.mockResolvedValue(['patient:p-1']);
-
       const aggregateMock = vi.fn().mockResolvedValue({
         groups: [],
         totalGroups: 0,
@@ -655,11 +628,7 @@ describe('REST API', () => {
       await route.handler(req, ctx);
 
       const callArgs = aggregateMock.mock.calls[0]!;
-      // Filter now includes auth ID filter combined with user filter
-      expect(callArgs[1].filter).toBeDefined();
-      expect(callArgs[1].filter.and).toBeDefined();
-      const userFilter = callArgs[1].filter.and[1];
-      expect(userFilter).toEqual({ field: 'status', operator: 'eq', value: 'ACTIVE' });
+      expect(callArgs[1].filter).toEqual({ field: 'status', operator: 'eq', value: 'ACTIVE' });
       expect(callArgs[1].limit).toBe(10);
       expect(callArgs[1].offset).toBe(5);
     });
@@ -748,17 +717,7 @@ describe('REST API', () => {
       const patient = createPatientObject('p-1');
       (deps.objectManager.get as ReturnType<typeof vi.fn>).mockResolvedValue(patient);
 
-      const redactMock = deps.authorizationService.redactFields as ReturnType<typeof vi.fn>;
-      redactMock.mockImplementation(
-        (_userId: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({
-          data: {
-            ...obj,
-            dateOfBirth: null,
-            nhsNumber: null,
-          },
-          _redactedFields: ['dateOfBirth', 'nhsNumber'],
-        }),
-      );
+      deps.fields = hiding('dateOfBirth', 'nhsNumber');
 
       const routes = generateRestRoutes(parsed, deps);
       const route = findRoute(routes, 'GET', '/api/v1/patients/:id')!;

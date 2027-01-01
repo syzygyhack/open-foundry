@@ -19,10 +19,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ActionExecutor, packRules } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
 import { RuleEvaluator } from '@openfoundry/cel-evaluator';
-import { ConsentService, AuditWriter } from '@openfoundry/security';
-import type { AuthorizationService } from '@openfoundry/security';
-import { PostgresAuditStore, PostgresConsentStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
-import { parsePostgresUrl } from '../config.js';
+import { AuditWriter } from '@openfoundry/security';
+import { PostgresAccess, PostgresAuditStore, PostgresConsentStore, PostgresStorageProvider } from '@openfoundry/storage-postgres';
+import { accessSqlOf } from '../access.js';
+import { createSecurityLayer, parsePostgresUrl } from '../config.js';
 import { ruleFacts } from '@openfoundry/engine';
 import { parseOdl } from '@openfoundry/odl';
 import { compilePacks, findPacks } from '@openfoundry/packs';
@@ -42,7 +42,10 @@ async function environment(packNames: string[], maxPoolSize: number) {
   const storage = new PostgresStorageProvider({ ...parsePostgresUrl(PG_TEST_URL!), maxPoolSize, dataSchema });
   await storage.pool.query(`CREATE SCHEMA "${dataSchema}"`);
   await storage.applySchema(ctx, toOntologySchema(packs.schema));
-  const consent = new ConsentService(new PostgresConsentStore(storage.pool), {} as AuthorizationService);
+  const consent = new PostgresConsentStore(storage.pool);
+  // Who may do what is tested elsewhere. Whoever an action is about has to consent here too.
+  const access = new PostgresAccess(storage, accessSqlOf(packs, { exemption: false, everyoneMay: false, dataSchema }));
+  const security = { ...createSecurityLayer(access, packs.access), checkPermission: async () => ({ allowed: true }) };
   const audit = new AuditWriter(new PostgresAuditStore(storage.pool));
   const ran = new Set<string>();
   let failConsentAfterWrite = false;
@@ -52,33 +55,33 @@ async function environment(packNames: string[], maxPoolSize: number) {
   );
   const executor = new ActionExecutor({
     storage,
-    security: { checkPermission: async () => ({ allowed: true }) },
+    security,
     rules: {
       pathsOf: (id) => evaluator.pathsOf(id),
       evaluate: async (id, values, question) => !id.includes('condition of effect') || evaluator.evaluate(id, values, question),
     },
     auditWriter: { write: async (r) => { await audit.write(r); } },
     dataSubjects: packs.dataSubjects,
-    consentManager: new Proxy(consent, {
-      get(target, key) {
-        if (key !== 'recordConsent') return Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key);
-        return async (...args: Parameters<ConsentService['recordConsent']>) => {
-          await target.recordConsent(...args);
-          if (failConsentAfterWrite) throw new Error('later failure');
-        };
+    consentManager: {
+      recordConsent: async (...args) => {
+        await consent.recordConsent(...args);
+        if (failConsentAfterWrite) throw new Error('later failure');
       },
-    }),
+    },
   });
   return {
     storage,
-    consent,
     failConsentAfterWrite(on: boolean) { failConsentAfterWrite = on; },
     /** Actions of the pack that no test has run successfully yet. */
     notRun: () => packs.schema.actionTypes.map((a) => a.name).filter((name) => !ran.has(name)),
     async create(type: string, properties: Record<string, unknown>) {
       const { _id: id } = await storage.createObject(ctx, type, properties);
       const purpose = packs.dataSubjects.get(type)?.purpose;
-      if (purpose) await consent.recordConsent({ type, id }, purpose, 'GRANT', undefined, ctx.tenantId);
+      if (purpose) {
+        const txn = await storage.beginTransaction(ctx);
+        await consent.recordConsent({ type, id }, purpose, 'GRANT', undefined, ctx.tenantId, txn, actor.id);
+        await txn.commit();
+      }
       return id;
     },
     manifest: (name: string) => packs.manifests.get(name)!,
@@ -86,7 +89,7 @@ async function environment(packNames: string[], maxPoolSize: number) {
     async check(manifest: ActionManifest, params: Record<string, unknown>) {
       const rules = await RuleEvaluator.start(packRules(packs.schema, [manifest]), { limits: { threads: 1 } });
       try {
-        return await new ActionExecutor({ storage, security: { checkPermission: async () => ({ allowed: true }) }, rules })
+        return await new ActionExecutor({ storage, dataSubjects: packs.dataSubjects, security, rules })
           .execute(manifest, params, actor, { requestContext: ctx }, packs.schema);
       } finally {
         await rules.close();
@@ -253,13 +256,14 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
     }, 60_000);
 
     it('commits a consent record with the action, and rolls it back with it', async () => {
+      const recorded = async (id: string) => (await nhs.storage.pool.query('SELECT subject_type, decision, evidence, recorded_by FROM consent.consent_records WHERE tenant_id = $1 AND subject_id = $2 ORDER BY seq', [ctx.tenantId, id])).rows;
       const kept = await registered('1000000002');
-      expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: kept }, ctx.tenantId)).toMatchObject([{ decision: 'GRANT', evidence: 'Recorded at registration', subjectType: 'Patient', recordedBy: actor.id }]);
+      expect(await recorded(kept)).toEqual([{ decision: 'GRANT', evidence: 'Recorded at registration', subject_type: 'Patient', recorded_by: actor.id }]);
       expect((await nhs.storage.pool.query('SELECT subject_type, decision, recorded_by FROM access.consent WHERE subject_id = $1', [kept])).rows).toEqual([{ subject_type: 'Patient', decision: 'granted', recorded_by: actor.id }]);
 
       // What nobody asked is not recorded, and a refusal is one.
-      expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: await registered('1000000004', null) }, ctx.tenantId)).toEqual([]);
-      expect(await nhs.consent.getConsentRecord({ type: 'Patient', id: await registered('1000000005', false) }, ctx.tenantId)).toMatchObject([{ decision: 'DENY' }]);
+      expect(await recorded(await registered('1000000004', null))).toEqual([]);
+      expect(await recorded(await registered('1000000005', false))).toMatchObject([{ decision: 'DENY' }]);
 
       const count = async () => Number((await nhs.storage.pool.query(
         `SELECT count(*) AS n FROM "consent"."consent_records" WHERE "tenant_id" = $1`, [ctx.tenantId],

@@ -12,6 +12,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type { ApiDependencies } from '../graphql/types.js';
+import { FieldPermissions } from '@openfoundry/security';
+import { accessThrough } from './fake-access.js';
 
 // Minimal schema for resolver generation
 const schema: ParsedSchema = {
@@ -40,6 +42,9 @@ const schema: ParsedSchema = {
 };
 
 function mockDeps(): ApiDependencies {
+  const objectManager = {
+    query: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false }),
+  } as unknown as ApiDependencies['objectManager'];
   return {
     schema: schema,
     dataSubjects: new Map(),
@@ -47,25 +52,12 @@ function mockDeps(): ApiDependencies {
     consentPurposes: [],
     authenticator: {} as ApiDependencies['authenticator'],
     storage: {} as ApiDependencies['storage'],
-    objectManager: {
-      query: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false }),
-      get: vi.fn(),
-      create: vi.fn(),
-      update: vi.fn(),
-      delete: vi.fn(),
-      aggregate: vi.fn().mockResolvedValue({ groups: [], totalGroups: 0 }),
-      search: vi.fn().mockResolvedValue({ hits: [], totalCount: 0, hasNextPage: false }),
-    } as unknown as ApiDependencies['objectManager'],
+    objectManager,
+    access: accessThrough(objectManager),
+    fields: new FieldPermissions(),
+    grants: {} as ApiDependencies['grants'],
+    consentService: {} as ApiDependencies['consentService'],
     linkManager: {} as ApiDependencies['linkManager'],
-    authorizationService: {
-      check: vi.fn().mockResolvedValue(true),
-      listObjects: vi.fn().mockResolvedValue(['widget:w-1']),
-      redactFields: vi.fn().mockImplementation((_u: string, _r: string[], _t: string, data: unknown) => ({ data, _redactedFields: [] })),
-      redactFieldsBatch: vi.fn().mockImplementation((_u: string, _r: string[], _t: string, items: unknown[]) =>
-        items.map((data: unknown) => ({ data, _redactedFields: [] })),
-      ),
-      getVisibleFields: vi.fn().mockReturnValue(undefined),
-    } as unknown as ApiDependencies['authorizationService'],
     actionExecutor: {} as ApiDependencies['actionExecutor'],
   };
 }

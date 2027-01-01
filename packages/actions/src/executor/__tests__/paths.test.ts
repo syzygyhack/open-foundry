@@ -7,9 +7,8 @@ import { parseOdl } from '@openfoundry/odl';
 import { subjectsOf } from '@openfoundry/engine';
 import type { AuditRecord, OntologyLink, OntologyObject } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
-import { ActionExecutor } from '../action-executor.js';
 import { readManifest } from './read-manifest.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, allowingBy, executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 type Patient @objectType { id: ID! @primary  name: String!  bed: Bed @link(type: "InBed", direction: OUTBOUND) }
@@ -24,6 +23,7 @@ type OnMany @actionType { patients: [Patient!]! @param }
 type OnBeds @actionType { beds: [Bed!]! @param }
 `);
 const T1 = { tenantId: 't1', actorId: 'u1' };
+const PEOPLE = new Map([['Patient', { purpose: 'CARE' }]]);
 const IGNORED = { preconditions: '', effects: '', sideEffects: '' };
 
 /** The storage, noting every object that it gives to the action before its transaction. */
@@ -67,21 +67,20 @@ describe('an object that an action reaches by itself', () => {
           asked.push(`${permission} ${type} ${id}`);
           return { allowed: !refused.has(`${permission} ${type} ${id}`) };
         },
+        consentingByLink: allowAll.consentingByLink,
+        allowing: allowingBy(({ type, id }) => {
+          asked.push(`CARE ${type} ${id}`);
+          return !refused.has(id);
+        }),
       },
       auditWriter: { write: async (record) => { audited.push(record); } },
       sideEffectHandler: { execute: async (...args: unknown[]) => { sent.push(args); return {}; } } as never,
-      consentManager: {
-        recordConsent: async () => {},
-        checkConsent: async ({ type, id }: { type: string; id: string }, purpose: string) => {
-          asked.push(`${purpose} ${type} ${id}`);
-          return { allowed: !refused.has(id) };
-        },
-      } as never,
-      dataSubjects: new Map([['Patient', { purpose: 'CARE' }]]),
+      consentManager: { recordConsent: async () => {} },
+      dataSubjects: PEOPLE,
     }).execute(readManifest(`action: ${action}\n${parts}`), params, { id: 'u1', type: 'user', roles: [] }, { requestContext: T1 }, schema);
     if (errors[0]) return `${errors[0].code}: ${errors[0].message}`;
     // Whatever the test is about: everybody whom anything that was read concerns was asked.
-    const people = read.flatMap((object) => subjectsOf(schema, new Map([['Patient', { purpose: 'CARE' }]]), object)!);
+    const people = read.flatMap((object) => subjectsOf(schema, PEOPLE, object)!);
     expect(asked).toEqual(expect.arrayContaining(people.map(({ type, id }) => `CARE ${type} ${id}`)));
     // Nothing is read twice, so that nothing can differ from what was asked about.
     expect(new Set(read.map((o) => `${o._type} ${o._id}`)).size).toBe(read.length);
@@ -101,7 +100,7 @@ describe('an object that an action reaches by itself', () => {
     it('needs the permission that the effect names', async () => {
       const effects = rename('patient.bed', ', permission: can_edit');
       expect(await run('OnPatient', { patient }, { effects })).toBe('ok');
-      expect(asked).toEqual(['parameters', `can_edit Bed ${bed}`, `CARE Patient ${patient}`]);
+      expect(asked).toEqual(['parameters', `CARE Patient ${patient}`, `can_edit Bed ${bed}`]);
       expect(await nameOf('Bed', bed)).toBe('new');
     });
 
@@ -110,8 +109,8 @@ describe('an object that an action reaches by itself', () => {
       const result = await run('OnPatient', { patient }, { effects: `${rename('patient')}, ${rename('patient.bed', ', permission: can_edit')}` });
       expect(result).toBe('AUTHORIZATION_DENIED: Actor u1 is not authorized to change the Bed at "patient.bed"');
       expect([await nameOf('Bed', bed), await nameOf('Patient', patient)]).toEqual(['bed', 'patient']);
-      // Consent is not asked of anybody for somebody who may not do it anyway.
-      expect(asked).toEqual(['parameters', `can_edit Bed ${bed}`]);
+      // The patient was given, and is asked before anything is said about the bed.
+      expect(asked).toEqual(['parameters', `CARE Patient ${patient}`, `can_edit Bed ${bed}`]);
       expect(audited).toEqual([expect.objectContaining({ detail: expect.objectContaining({ result: 'denied' }) as unknown })]);
     });
 
@@ -182,13 +181,29 @@ describe('an object that an action reaches by itself', () => {
       expect(await run('OnBed', { bed }, { preconditions: '{ expr: "bed.patient.name == \'x\'", error: "is not x" }' })).toMatch(/^CONSENT_DENIED/);
     });
 
-    it('asks each person once, for the purpose of their type, and stops at the first refusal', async () => {
+    it('asks for the consent of its parameters before anything is said about what they lead to', async () => {
+    const effects = '{ type: updateObject, target: patient.bed, permission: editor, set: { name: "\'x\'" } }';
+    refused.add(`editor Bed ${bed}`);
+    expect(await run('OnPatient', { patient }, { effects })).toMatch(/^AUTHORIZATION_DENIED/);
+    refused.add(patient);
+    expect(await run('OnPatient', { patient }, { effects })).toBe('CONSENT_DENIED: Consent denied for purpose CARE');
+  });
+
+  it('names nobody in the audit if it cannot tell who refuses', async () => {
+    const records: AuditRecord[] = [];
+    const { errors } = await executorWith({
+      storage, dataSubjects: PEOPLE, security: { ...allowAll, consentingByLink: async () => new Set() }, auditWriter: { write: async (record) => { records.push(record as AuditRecord); } },
+    }).execute(readManifest('action: OnBed\npreconditions: []\neffects: []\nsideEffects: []'), { bed }, { id: 'u1', type: 'user', roles: [] }, { requestContext: T1 }, schema);
+    expect(errors).toEqual([{ code: 'CONSENT_DENIED', message: 'Consent denied' }]);
+    expect(records.map(({ operation }) => (operation as { objectId?: string }).objectId)).toEqual([undefined]);
+  });
+
+  it('asks each person once, and says who it is that refuses', async () => {
       expect(await run('OnMany', { patients: [patient, second, patient] }, {})).toBe('ok');
       expect(asked).toEqual(['parameters', `CARE Patient ${patient}`, `CARE Patient ${second}`]);
-      refused.add(patient);
-      await run('OnMany', { patients: [patient, second] }, {});
-      expect(asked).toEqual(['parameters', `CARE Patient ${patient}`]);
-      expect(audited.at(-1)).toMatchObject({ operation: { objectType: 'Patient', objectId: patient } });
+      refused.add(second);
+      expect(await run('OnMany', { patients: [patient, second] }, {})).toBe('CONSENT_DENIED: Consent denied for purpose CARE');
+      expect(audited.at(-1)).toMatchObject({ operation: { objectType: 'Patient', objectId: second } });
     });
 
     it('is refused if it cannot be told who', async () => {
@@ -240,7 +255,8 @@ describe('an object that an action reaches by itself', () => {
 
     it('is refused if a record there is gone, as nobody can tell whom it was about', async () => {
       await storage.createLink(T1, 'NoteOn', await create('Note', { name: 'n', about: second }), bed, {});
-      storage.queryObjects = async () => ({ items: [], totalCount: 0, hasNextPage: false });
+      const query = storage.queryObjects.bind(storage);
+      storage.queryObjects = async (ctx, type, ...rest) => (type === 'Note' ? { items: [], totalCount: 0, hasNextPage: false } : query(ctx, type, ...rest));
       const effects = '{ type: deleteLink, linkType: NoteOn, filter: { to: bed }, permission: none }';
       expect(await run('OnBed', { bed }, { effects })).toBe('CONSENT_DENIED: It cannot be told whose consent is needed');
     });
@@ -268,11 +284,17 @@ describe('an object that an action reaches by itself', () => {
       expect(await linksOf(bed, 'InBed', 'inbound')).toBe(2);
     });
 
-    it.each(['getLinks', 'queryObjects'] as const)('fails the action, as other storage errors do, if %s does', async (method) => {
-      storage[method] = async () => { throw new Error('connection to 10.0.0.1 lost'); };
+    it('fails the action, as other storage errors do, if the links cannot be read', async () => {
+      storage.getLinks = async () => { throw new Error('connection to 10.0.0.1 lost'); };
       const result = await run('OnBed', { bed }, { effects: clear('permission: none') });
       expect(result).toMatch(/^EFFECT_EXECUTION_ERROR/);
       expect(result).not.toContain('10.0.0.1');
+    });
+
+    it('is left alone if nobody can be asked for consent', async () => {
+      storage.queryObjects = async () => { throw new Error('connection lost'); };
+      await expect(run('OnBed', { bed }, { effects: clear('permission: none') })).rejects.toThrow('connection lost');
+      expect(await linksOf(bed, 'InBed', 'inbound')).toBe(1);
     });
 
     it('is asked once, and read once, if a path leads there too', async () => {
@@ -299,10 +321,5 @@ describe('an object that an action reaches by itself', () => {
     expect(await run('OnMany', { patients: ids(1000) }, {})).toBe('ok');
     refused.add(second);
     expect(await run('OnMany', { patients: [...ids(999), second] }, {})).toMatch(/^CONSENT_DENIED/);
-  });
-
-  it('cannot be asked about without knowing whose consent counts', () => {
-    const config = { storage, security: { checkPermission: async () => ({ allowed: true }) }, rules: {} as never, consentManager: {} as never };
-    expect(() => new ActionExecutor(config)).toThrow(/dataSubjects/);
   });
 });

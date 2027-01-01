@@ -15,7 +15,7 @@
  */
 
 import { newId, ERROR_CODES } from '@openfoundry/spi';
-import { STORAGE_QUERY_MAX } from '../consent-pagination.js';
+import { STORAGE_QUERY_MAX } from '../utils.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';

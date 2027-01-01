@@ -1,20 +1,18 @@
 /**
  * Production configuration helpers.
  *
- * Parses environment variables and instantiates real service clients
- * for production deployment. Dev mode uses in-memory stubs instead.
+ * Reads the environment variables, and sets up what the gateway needs from them.
  */
 
-import type { PostgresStorageConfig, RelationTuple } from '@openfoundry/storage-postgres';
-import type { ConsentExemption, OpenFgaClientInterface, OidcAuthenticator } from '@openfoundry/security';
-import { AuthenticationError, AuthorizationService } from '@openfoundry/security';
-import type { LinkTupleMap, SecurityLayer } from '@openfoundry/actions';
-import type { ParsedSchema } from '@openfoundry/odl';
+import type { Caller, PostgresStorageConfig, RelationTuple } from '@openfoundry/storage-postgres';
+import type { OidcAuthenticator } from '@openfoundry/security';
+import { AuthenticationError } from '@openfoundry/security';
+import type { SecurityLayer } from '@openfoundry/actions';
 import type { CompiledPacks } from '@openfoundry/packs';
 import type { Request } from 'express';
+import type { Access } from './access.js';
 import type { AuthenticatedUserInfo } from './graphql/types.js';
 import { packNames } from './packs.js';
-import { toSnakeCase } from './utils.js';
 
 // ---------------------------------------------------------------------------
 // Postgres URL parsing
@@ -39,61 +37,7 @@ export function parsePostgresUrl(url: string): PostgresStorageConfig {
   };
 }
 
-// ---------------------------------------------------------------------------
-// OpenFGA client adapter
-// ---------------------------------------------------------------------------
-
-/** A client that asks by one set of rules: without its ID, OpenFGA takes the latest that anybody wrote. */
-export async function createFgaClient(apiUrl: string, storeId: string, authorizationModelId: string): Promise<OpenFgaClientInterface> {
-  // Dynamic import to avoid pulling @openfga/sdk in dev mode
-  const { OpenFgaClient } = await import('@openfga/sdk');
-  const client = new OpenFgaClient({ apiUrl, storeId, authorizationModelId });
-  return {
-    check: (body) => client.check(body),
-    listObjects: (body) => client.listObjects(body),
-    writeTuples: (tuples) => client.writeTuples(tuples),
-    deleteTuples: (tuples) => client.deleteTuples(tuples),
-  };
-}
-
-function modelIdIn(text: string): string | undefined {
-  try {
-    const id = (JSON.parse(text) as { authorization_model_id?: unknown } | null)?.authorization_model_id;
-    return typeof id === 'string' ? id : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Writes the permission rules to the store and gives their ID. Without that the gateway must
- * not start: OpenFGA would answer by the rules of another version. One that is still
- * starting is waited for.
- */
-export async function writeAccessModel(
-  apiUrl: string, storeId: string, model: object, { attempts = 15, waitMs = 2000 }: { attempts?: number; waitMs?: number } = {},
-): Promise<string> {
-  for (let attempt = 1; ; attempt += 1) {
-    let reason: string;
-    let final = false;
-    try {
-      const response = await fetch(`${apiUrl}/stores/${storeId}/authorization-models`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(model), signal: AbortSignal.timeout(10_000),
-      });
-      const text = await response.text();
-      const id = response.ok ? modelIdIn(text) : undefined;
-      if (id) return id;
-      final = response.status >= 400 && response.status < 500 && response.status !== 429;
-      reason = `${response.status} ${text}`;
-    } catch (err) {
-      reason = err instanceof Error ? err.message : 'unknown';
-    }
-    if (final || attempt >= attempts) throw new Error(`The permission rules could not be written to OpenFGA: ${reason}`);
-    await new Promise((resolve) => { setTimeout(resolve, waitMs); });
-  }
-}
-
-/** All that the store holds, page by page, whatever rules it was written under. */
+/** All that an OpenFGA of v0.4 holds, page by page, whatever rules it was written under. */
 export async function* readTuples(apiUrl: string, storeId: string): AsyncGenerator<RelationTuple[], void, undefined> {
   let token = '';
   do {
@@ -108,34 +52,16 @@ export async function* readTuples(apiUrl: string, storeId: string): AsyncGenerat
 }
 
 /**
- * The exemption from recorded consent that the packs name. One setting turns it on, so
+ * The types of people for whom the packs name an exemption from recorded consent. One setting turns it on, so
  * for now only one type can have it: otherwise a pack that is added later could bring
  * another into force without anybody having decided that.
  */
-export function consentExemptionsOf(subjects: CompiledPacks['dataSubjects']): Map<string, ConsentExemption> {
-  const exemptions = new Map([...subjects].flatMap(([type, { purpose, exemption }]) => (
-    exemption === undefined ? [] : [[type, { purpose, permission: exemption, resource: toSnakeCase(type) }] as const]
-  )));
-  if (exemptions.size > 1) {
-    throw new Error(`CONSENT_DIRECT_CARE_EXEMPTION=true can turn on the exemption of one type only, and the packs name one for ${[...exemptions.keys()].join(', ')}. Turn it off, or load fewer packs.`);
+export function exemptedTypes(subjects: CompiledPacks['dataSubjects']): string[] {
+  const types = [...subjects].flatMap(([type, { exemption }]) => (exemption === undefined ? [] : [type]));
+  if (types.length > 1) {
+    throw new Error(`CONSENT_DIRECT_CARE_EXEMPTION=true can turn on the exemption of one type only, and the packs name one for ${types.join(', ')}. Turn it off, or load fewer packs.`);
   }
-  return exemptions;
-}
-
-/**
- * What OpenFGA has to be told of each link: the relations whose field follows links of
- * that type. Those of a field that holds an ID give no access until the gateway
- * answers from the database.
- */
-export function linkTupleMapOf(schema: ParsedSchema, relations: CompiledPacks['relations']): LinkTupleMap {
-  const map = new Map<string, { relation: string; objectIs: 'from' | 'to'; fromType: string; toType: string }[]>();
-  for (const [key, source] of Object.entries(relations)) {
-    if (source.kind !== 'link') continue;
-    const { from, to } = schema.linkTypes.find((t) => t.name === source.link)!;
-    const tuple = { relation: key.split('.')[1]!, objectIs: source.objectIs, fromType: toSnakeCase(from), toType: toSnakeCase(to) };
-    map.set(source.link, [...map.get(source.link) ?? [], tuple]);
-  }
-  return map;
+  return types;
 }
 
 // ---------------------------------------------------------------------------
@@ -147,28 +73,36 @@ export function linkTupleMapOf(schema: ParsedSchema, relations: CompiledPacks['r
  * states on every object that is given. Both are settled before anything is read, so a
  * refusal says nothing about whether an object exists.
  */
-export function createSecurityLayer(authz: AuthorizationService, access: CompiledPacks['access']): SecurityLayer {
+export function createSecurityLayer(access: Access, needs: CompiledPacks['access']): SecurityLayer {
+  const mayAll = async (caller: Caller, permission: string, type: string, ids: readonly string[]): Promise<boolean> => {
+    // In development, where an object that is not there is then said to be missing.
+    if (access.everyoneMay) return true;
+    const standing = await access.standing(caller, permission, type, ids);
+    // One that is withheld is there, and consent is asked for all that the action reaches.
+    return ids.every((id) => standing.has(id));
+  };
   return {
-    async checkPermission(actor, actionType, params) {
-      const needs = access.get(actionType);
-      if (!needs) return { allowed: false };
-      const { roles, objects } = needs;
+    async checkPermission(actor, actionType, params, { tenantId }) {
+      const need = needs.get(actionType);
+      if (!need) return { allowed: false };
+      const { roles, objects } = need;
       if (roles && !roles.some((role) => actor.roles.includes(role))) {
         return { allowed: false, reason: `Actor ${actor.id} needs one of these roles: ${roles.join(', ')}` };
       }
       for (const { param, type, permission, required } of objects) {
-        const ids = new Set([params[param] ?? []].flat());
-        const refusal = { allowed: false, reason: `Actor ${actor.id} is not authorized to use the ${type} given as "${param}"` };
-        if (required && ids.size === 0) return refusal;
-        for (const id of ids) {
-          if (typeof id !== 'string' || id === '' || !(await authz.check(`user:${actor.id}`, permission, `${type}:${id}`))) return refusal;
+        const ids = [params[param] ?? []].flat();
+        const isId = (id: unknown): id is string => typeof id === 'string' && id !== '';
+        if ((required && ids.length === 0) || !ids.every(isId) || !(await mayAll({ tenantId, userId: actor.id }, permission, type, ids))) {
+          return { allowed: false, reason: `Actor ${actor.id} is not authorized to use the ${type} given as "${param}"` };
         }
       }
       return { allowed: true };
     },
+    allowing: (actor, type, ids, { tenantId }) => access.allowing({ tenantId, userId: actor.id }, type, ids),
+    consentingByLink: (actor, type, ids, { tenantId }) => access.consenting({ tenantId, userId: actor.id }, type, ids, 'links'),
     // `none` and what is missing never get here as a permission: the executor sees to both.
-    async checkObject(actor, permission, type, id) {
-      return { allowed: await authz.check(`user:${actor.id}`, permission, `${toSnakeCase(type)}:${id}`) };
+    async checkObject(actor, permission, type, id, { tenantId }) {
+      return { allowed: await mayAll({ tenantId, userId: actor.id }, permission, type, [id]) };
     },
   };
 }
@@ -215,8 +149,6 @@ export async function extractUser(
 const REQUIRED_IN_PRODUCTION = [
   'OIDC_ISSUER',
   'OIDC_CLIENT_ID',
-  'OPENFGA_URL',
-  'OPENFGA_STORE_ID',
   'POSTGRES_URL',
   'DOMAIN_PACKS',
 ] as const;

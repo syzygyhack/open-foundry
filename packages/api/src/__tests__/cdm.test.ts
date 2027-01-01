@@ -8,8 +8,9 @@ import {
   findMappingByCdmResource,
   createCdmRouter,
 } from '../cdm/index.js';
-import type { CdmRequest } from '../cdm/index.js';
+import { FieldPermissions } from '@openfoundry/security';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
+import { accessThrough } from './fake-access.js';
 
 describe('CDM mapping profile', () => {
   it('declares the operational subset and a profile/CDM version', () => {
@@ -178,48 +179,29 @@ function makeUser(): AuthenticatedUserInfo {
   return { id: 'u-1', tenantId: 't-1', roles: ['clinician'] } as AuthenticatedUserInfo;
 }
 
-interface AuthzCalls {
-  check: Array<{ relation: string; object: string }>;
-  list: Array<{ relation: string; type: string }>;
-}
-
 const { schema } = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')], names: ['nhs-acute'] }));
 
 function makeDeps(over: {
-  checkResult?: boolean;
-  listResult?: string[];
   getResult?: Record<string, unknown> | null;
   queryItems?: Record<string, unknown>[];
-}): { deps: ApiDependencies; calls: AuthzCalls } {
-  const calls: AuthzCalls = { check: [], list: [] };
+}): { deps: ApiDependencies } {
+  const objectManager = {
+    get: vi.fn(async () => over.getResult ?? null),
+    query: vi.fn(async (_type: string, filter: { value?: unknown }, options: { limit: number }) => {
+      const ids = filter.value;
+      const all = (over.queryItems ?? []).filter((item) => !Array.isArray(ids) || ids.includes(item['_id']));
+      return { items: all.slice(0, options.limit), totalCount: all.length, hasNextPage: all.length > options.limit };
+    }),
+  };
   const deps = {
     schema,
     dataSubjects: new Map(),
-    authorizationService: {
-      clearFieldCache: () => {},
-      getVisibleFields: () => undefined,
-      check: vi.fn(async (_user: string, relation: string, object: string) => {
-        calls.check.push({ relation, object });
-        return over.checkResult ?? true;
-      }),
-      listObjects: vi.fn(async (_user: string, relation: string, type: string) => {
-        calls.list.push({ relation, type });
-        return over.listResult ?? ['*'];
-      }),
-      redactFields: (_id: string, _roles: string[], _type: string, obj: Record<string, unknown>) => ({ data: obj, _redactedFields: [] as string[] }),
-      redactFieldsBatch: (_id: string, _roles: string[], _type: string, items: Record<string, unknown>[]) => items.map(data => ({ data, _redactedFields: [] as string[] })),
-    },
-    objectManager: {
-      get: vi.fn(async () => over.getResult ?? null),
-      query: vi.fn(async (_type: string, filter: { value?: unknown }, options: { limit: number }) => {
-        const ids = filter.value;
-        const all = (over.queryItems ?? []).filter((item) => !Array.isArray(ids) || ids.includes(item['_id']));
-        return { items: all.slice(0, options.limit), totalCount: all.length, hasNextPage: all.length > options.limit };
-      }),
-    },
+    access: accessThrough(objectManager as unknown as ApiDependencies['objectManager']),
+    fields: new FieldPermissions(),
+    objectManager,
     linkManager: { getLinks: vi.fn(async () => ({ items: [] })) },
   } as unknown as ApiDependencies;
-  return { deps, calls };
+  return { deps };
 }
 
 describe('CDM Encounter projection', () => {
@@ -252,39 +234,17 @@ describe('CDM Encounter projection', () => {
 });
 
 describe('CDM router authorization type derivation', () => {
-  it('derives snake_case FGA type for multi-word source types (DischargeRecord → discharge_record)', async () => {
-    const { deps, calls } = makeDeps({
+  it('asks for the permission on the source type, by its name in the schema', async () => {
+    const { deps } = makeDeps({
       getResult: { _id: 'd-1', _version: 1, patient: 'p-1', ward: 'w-1', destination: 'HOME', dischargeDate: '2026-05-25' },
     });
-    const router = createCdmRouter({ deps });
-    const req: CdmRequest = { method: 'GET', path: 'DischargeRecord/d-1', query: {}, user: makeUser() };
-
-    const res = await router(req);
+    const res = await createCdmRouter({ deps })({ method: 'GET', path: 'DischargeRecord/d-1', query: {}, user: makeUser() });
     expect(res.status).toBe(200);
-    expect(calls.check).toEqual([{ relation: 'viewer', object: 'discharge_record:d-1' }]);
-  });
-
-  it('uses snake_case FGA type for list authorization', async () => {
-    const { deps, calls } = makeDeps({ listResult: ['*'], queryItems: [] });
-    const router = createCdmRouter({ deps });
-    const req: CdmRequest = { method: 'GET', path: 'DischargeRecord', query: {}, user: makeUser() };
-
-    await router(req);
-    expect(calls.list).toEqual([{ relation: 'viewer', type: 'discharge_record' }]);
-  });
-
-  it('leaves single-word types unchanged (Patient → patient)', async () => {
-    const { deps, calls } = makeDeps({
-      getResult: { _id: 'p-1', _version: 1, name: 'Jane', status: 'ACTIVE' },
-    });
-    const router = createCdmRouter({ deps });
-    await router({ method: 'GET', path: 'Patient/p-1', query: {}, user: makeUser() });
-    expect(calls.check[0]!.object).toBe('patient:p-1');
+    expect(deps.access.standing).toHaveBeenCalledWith({ tenantId: expect.any(String), userId: makeUser().id }, 'viewer', 'DischargeRecord', ['d-1']);
   });
 
   it('empty list advertises the CDM resource name, not the source type (Ward → Location)', async () => {
-    // Restricted with no authorized ids → empty-list branch.
-    const { deps } = makeDeps({ listResult: [] });
+    const { deps } = makeDeps({});
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Ward', query: {}, user: makeUser() });
     expect(res.status).toBe(200);
@@ -337,7 +297,7 @@ describe('CDM dataset export (v0.2.0 B3)', () => {
   ];
 
   it('exports NDJSON by default — one full CDM record per line', async () => {
-    const { deps } = makeDeps({ listResult: ['*'], queryItems: rows });
+    const { deps } = makeDeps({ queryItems: rows });
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Patient/export', query: {}, user: makeUser() });
 
@@ -355,7 +315,7 @@ describe('CDM dataset export (v0.2.0 B3)', () => {
   });
 
   it('exports CSV with a header row and lossy-field provenance column', async () => {
-    const { deps } = makeDeps({ listResult: ['*'], queryItems: rows });
+    const { deps } = makeDeps({ queryItems: rows });
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Patient/export', query: { format: 'csv' }, user: makeUser() });
 
@@ -377,7 +337,7 @@ describe('CDM dataset export (v0.2.0 B3)', () => {
     const dateRows = [
       { _id: 'p-9', _version: 1, nhsNumber: '999', name: 'Date Pat', status: 'ACTIVE', dateOfBirth: '1992-07-20' },
     ];
-    const { deps } = makeDeps({ listResult: ['*'], queryItems: dateRows });
+    const { deps } = makeDeps({ queryItems: dateRows });
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Patient/export', query: { format: 'csv' }, user: makeUser() });
 
@@ -388,14 +348,14 @@ describe('CDM dataset export (v0.2.0 B3)', () => {
   });
 
   it('rejects an unsupported export format', async () => {
-    const { deps } = makeDeps({ listResult: ['*'], queryItems: rows });
+    const { deps } = makeDeps({ queryItems: rows });
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Patient/export', query: { format: 'xml' }, user: makeUser() });
     expect(res.status).toBe(400);
   });
 
-  it('export honours authorization (restricted with no ids → empty body)', async () => {
-    const { deps } = makeDeps({ listResult: [], queryItems: rows });
+  it('exports an empty text if there is nothing', async () => {
+    const { deps } = makeDeps({ queryItems: [] });
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Patient/export', query: {}, user: makeUser() });
     expect(res.status).toBe(200);
@@ -403,7 +363,7 @@ describe('CDM dataset export (v0.2.0 B3)', () => {
   });
 
   it('signals an un-truncated export via headers (not capped)', async () => {
-    const { deps } = makeDeps({ listResult: ['*'], queryItems: rows });
+    const { deps } = makeDeps({ queryItems: rows });
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Patient/export', query: {}, user: makeUser() });
     expect(res.headers['X-CDM-Export-Truncated']).toBe('false');
@@ -425,7 +385,7 @@ describe('CDM truncation signalling', () => {
   }));
 
   it('list route caps at QUERY_LIMIT and flags truncated', async () => {
-    const { deps } = makeDeps({ listResult: ['*'], queryItems: overLimit });
+    const { deps } = makeDeps({ queryItems: overLimit });
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Patient', query: {}, user: makeUser() });
 
@@ -436,7 +396,7 @@ describe('CDM truncation signalling', () => {
   });
 
   it('list route reports truncated=false when under the cap', async () => {
-    const { deps } = makeDeps({ listResult: ['*'], queryItems: overLimit.slice(0, 5) });
+    const { deps } = makeDeps({ queryItems: overLimit.slice(0, 5) });
     const router = createCdmRouter({ deps });
     const res = await router({ method: 'GET', path: 'Patient', query: {}, user: makeUser() });
     expect((res.body as { truncated: boolean }).truncated).toBe(false);

@@ -63,6 +63,7 @@ beforeEach(async () => {
 
   executor = new ActionExecutor({
     storage,
+    dataSubjects: new Map(),
     security: createAllowAllSecurity(),
     rules,
     sideEffectHandler: createMockSideEffectHandler(),

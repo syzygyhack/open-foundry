@@ -9,7 +9,7 @@ import type { OntologySchema } from '@openfoundry/spi';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PostgresStorageProvider } from '../../postgres-storage-provider.js';
-import { importAccess } from '../import.js';
+import { grantsAreImported, importAccess } from '../import.js';
 import type { RelationTuple } from '../import.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
@@ -50,8 +50,11 @@ describe.skipIf(!PG_TEST_URL)('the import of access from v0.4', () => {
     await admin.end();
   }, 200_000);
   beforeEach(async () => {
-    await sql(`TRUNCATE access.grants, access.consent, access.opt_outs, access.imported, access.import_report, consent.consent_records, consent.opt_outs,
+    await sql(`TRUNCATE access.grants, access.consent, access.opt_outs, access.imported, access.import_report, consent.consent_records, access.old_opt_outs,
       public.patient, public.ward, public.consultant, public.purchase_order, public.supplier, public.admitted_to`);
+    // As v0.4 has it.
+    await sql(`CREATE TABLE IF NOT EXISTS consent.opt_outs (tenant_id text NOT NULL DEFAULT 'default', subject_id text NOT NULL, opted_out_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (tenant_id, subject_id))`);
+    await sql('TRUNCATE consent.opt_outs');
   });
 
   const object = (type: string, id: string, { tenant = 'a', deleted = false } = {}) => (
@@ -170,6 +173,21 @@ describe.skipIf(!PG_TEST_URL)('the import of access from v0.4', () => {
     expect(await report()).toEqual(['opt-out not certain | a | nobody | nobody has this ID; it counts for each']);
   });
 
+  it('moves opt-outs, so that one that somebody still writes to the old table fails', async () => {
+    await sql(`INSERT INTO consent.opt_outs (tenant_id, subject_id) VALUES ('a', 'p1')`);
+    await run([]);
+    await expect(sql(`INSERT INTO consent.opt_outs (tenant_id, subject_id) VALUES ('a', 'p2')`)).rejects.toThrow('does not exist');
+    expect(await sql('SELECT tenant_id, subject_id FROM access.old_opt_outs')).toEqual([{ tenant_id: 'a', subject_id: 'p1' }]);
+    // Also where no pack names anybody, and there is nothing else to import.
+    await sql(`CREATE TABLE consent.opt_outs (tenant_id text, subject_id text, opted_out_at timestamptz)`);
+    await run(undefined, []);
+    await expect(sql('SELECT 1 FROM consent.opt_outs')).rejects.toThrow('does not exist');
+    // They still count for a type of person that comes later.
+    await sql(`DELETE FROM access.imported WHERE what = 'consent of Consultant'; DELETE FROM access.opt_outs`);
+    await run([]);
+    expect(await sql('SELECT subject_type, subject_id FROM access.opt_outs')).toEqual([{ subject_type: 'Consultant', subject_id: 'p1' }]);
+  });
+
   it('leaves what was decided since', async () => {
     await object('Patient', 'p1');
     await decided('p1', 'GRANT');
@@ -179,15 +197,14 @@ describe.skipIf(!PG_TEST_URL)('the import of access from v0.4', () => {
     expect(await sql('SELECT decision, recorded_by FROM access.consent')).toEqual([{ decision: 'refused', recorded_by: 'boss' }]);
   });
 
-  it('runs once, and takes out a grant that OpenFGA does not have', async () => {
+  it('runs once, and leaves what has been given since', async () => {
     await object('Patient', 'p1');
-    await sql(`INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id) VALUES ('a', 'Patient', 'p1', 'clinician', 'revoked')`);
+    await sql(`INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id, granted_by) VALUES ('a', 'Patient', 'p1', 'clinician', 'new', 'boss')`);
     for (const tenant of ['a', 'b']) await object('Ward', 'twice', { tenant });
-    await sql(`INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id) VALUES ('a', 'Ward', 'twice', 'assigned', 'u'), ('b', 'Patient', 'p1', 'clinician', 'u')`);
     await run([tuple('user:u clinician patient:p1'), tuple('user:u assigned ward:twice')]);
-    expect(await grants()).toEqual(['a Patient p1 clinician u']);
+    expect(await grants()).toEqual(['a Patient p1 clinician new', 'a Patient p1 clinician u']);
     expect(await run([tuple('user:late clinician patient:p1')])).toBeUndefined();
-    expect(await grants()).toEqual(['a Patient p1 clinician u']);
+    expect(await grants()).toEqual(['a Patient p1 clinician new', 'a Patient p1 clinician u']);
   });
 
   it('gives refusals to a type of person that a pack brings later', async () => {
@@ -249,7 +266,9 @@ describe.skipIf(!PG_TEST_URL)('the import of access from v0.4', () => {
   it('does not count grants as imported where there is no OpenFGA to read', async () => {
     await object('Patient', 'p1');
     await run(undefined);
+    expect(await grantsAreImported(provider.pool)).toBe(false);
     expect(await run([tuple('user:u clinician patient:p1')])).toMatchObject({ grants: 1 });
+    expect(await grantsAreImported(provider.pool)).toBe(true);
   });
 
   it('leaves nothing if it is cut short, and then begins again', async () => {

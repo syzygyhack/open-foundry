@@ -10,12 +10,11 @@ import type { PubSub } from 'graphql-subscriptions';
 import type { CloudEvent } from '@openfoundry/spi';
 import type { ObjectEventData, LinkEventData } from '@openfoundry/engine';
 import type { EventBus } from '@openfoundry/engine';
-import { subjectFields } from '@openfoundry/engine';
-import { consentGateForType } from '../consent/subjects.js';
+import { subjectsOf } from '../access.js';
 import { forgetReads } from '../reads/index.js';
 import { wrapError } from '../graphql/errors.js';
 import type { AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
-import { lowerFirst, toSnakeCase } from '../utils.js';
+import { lowerFirst } from '../utils.js';
 import { logger } from '../logger.js';
 
 // ─── Types ───
@@ -226,6 +225,7 @@ export class SubscriptionManager {
         // CQ-19: Log errors from pubsub publish instead of silently swallowing
         this.pubsub.publish(mapped.topic, {
           [mapped.topic]: mapped.changeEvent,
+          [TENANT]: event.tenantid,
         }).catch((err: unknown) => {
           logger.warn({ topic: mapped.topic, err: err instanceof Error ? err.message : String(err) }, 'PubSub publish failed');
         });
@@ -248,7 +248,7 @@ export class SubscriptionManager {
             timestamp: event.time,
           };
           // Use a generic topic based on the objectId
-          this.pubsub.publish(link.topic, { [link.topic]: changeEvent }).catch((err: unknown) => {
+          this.pubsub.publish(link.topic, { [link.topic]: changeEvent, [TENANT]: event.tenantid }).catch((err: unknown) => {
             logger.warn({ topic: link.topic, err: err instanceof Error ? err.message : String(err) }, 'PubSub link event publish failed');
           });
         }
@@ -259,138 +259,65 @@ export class SubscriptionManager {
 
 // ─── Subscription resolver helpers ───
 
+/** Beside the event, and so in no answer: the tenant whose object it is about. */
+export const TENANT = 'openfoundry.tenant';
+
 /**
- * The event as this subscriber may see it. Of the changes, those of hidden fields are left
- * out, as are all if the subject of the object does not consent, or the event cannot tell
- * who that is.
+ * Whether this subscriber may hear of the event: it is of their own tenant, as another can have an object with the
+ * same ID, they may see the object, and everybody whom it is about consents. Asked anew for each event.
  */
-async function eventFor(payload: unknown, topic: string, ctx: ResolverContext | undefined): Promise<ChangeEvent | undefined> {
-  // Consent can have changed since the event before.
-  if (ctx) forgetReads(ctx);
+async function mayHear(payload: unknown, event: ChangeEvent, ctx: ResolverContext | undefined): Promise<boolean> {
+  // Without somebody to ask about, nobody hears anything.
+  if (!ctx?.deps?.access || !ctx.user?.id || !ctx.requestContext?.tenantId) return false;
+  // What was asked for the event before is no answer for this one.
+  forgetReads(ctx);
+  const { tenantId } = ctx.requestContext;
+  if ((payload as Record<string, unknown>)[TENANT] !== tenantId) return false;
+  const { id, _type: type } = event.object;
+  return (await ctx.deps.access.standing({ tenantId, userId: ctx.user.id }, 'viewer', type, [id])).get(id) === 'allowed';
+}
+
+/** The event as a subscriber who may hear of it sees it: without the changes of fields that are hidden from them. */
+function eventFor(payload: unknown, topic: string, ctx: ResolverContext | undefined): ChangeEvent | undefined {
   const event = (payload as Record<string, ChangeEvent | undefined> | undefined)?.[topic];
   if (!event?.previousValues) return event;
-  const { object: { id, _type: type }, previousValues } = event;
+  const { object: { _type: type }, previousValues } = event;
   const withheld = { ...event, previousValues: null };
-  if (!ctx?.deps?.authorizationService || !ctx.user) return withheld;
-  const { deps, user, requestContext } = ctx;
-
-  try {
-    const consent = consentGateForType(type, deps);
-    if (consent) {
-      // The event does not say whom a record was about when it changed, and by now it may
-      // be about somebody else. Only an object that is the subject itself is safe to check.
-      const definition = deps.schema.objectTypes.find((t) => t.name === type)!;
-      if (subjectFields(definition, deps.dataSubjects).length > 0) return withheld;
-      if (!(await consent.filterIds([id], user.id, requestContext)).has(id)) return withheld;
-    }
-  } catch (err) {
-    logger.error({ err, objectType: type }, 'Consent could not be checked, so a subscriber gets no old values');
-    return withheld;
-  }
-
-  const { _redactedFields: hidden } = deps.authorizationService.redactFields(user.id, user.roles, type, previousValues);
+  if (!ctx?.deps?.fields || !ctx.user) return withheld;
+  const { deps, user } = ctx;
+  // The event does not say whom a record was about when it changed, and by now it may be about somebody else.
+  const definition = deps.schema.objectTypes.find((t) => t.name === type);
+  if (!definition || subjectsOf(deps.schema, definition, deps.dataSubjects).some(({ kind }) => kind !== 'self')) return withheld;
+  const { _redactedFields: hidden } = deps.fields.redact(user.roles, type, previousValues);
   const shown = Object.entries(previousValues).filter(([field]) => !hidden.includes(field));
   return shown.length > 0 ? { ...event, previousValues: Object.fromEntries(shown) } : withheld;
 }
 
-/**
- * Create a subscription resolver that filters by object ID.
- *
- * Used for `fooChanged(id: ID!)` subscriptions.
- *
- * Authorization: Each emitted event is checked against FGA — subscribers
- * only receive events for objects they have `viewer` access to.
- */
-export function createIdFilteredSubscription(
-  pubsub: PubSub,
-  topic: string,
-): {
-  subscribe: (_parent: unknown, args: { id: string }, ctx: ResolverContext) => AsyncIterator<unknown>;
+interface Subscription<Args> {
+  subscribe: (_parent: unknown, args: Args, ctx: ResolverContext) => AsyncIterator<unknown>;
   resolve: (payload: unknown, args?: unknown, ctx?: ResolverContext) => unknown;
-} {
+}
+
+/** The events of a topic that the arguments ask for, and that the subscriber may hear of. */
+function subscription<Args>(pubsub: PubSub, topic: string, wanted: (event: ChangeEvent, args: Args) => boolean): Subscription<Args> {
   return {
-    // The payload is published keyed by `topic` (e.g. "patientChanged"); the
-    // subscription FIELD may differ (e.g. plural "patientsChanged"). Extract the
-    // change event by the topic key so graphql-js's default field resolver
-    // (which would look up the field name) doesn't return undefined.
+    // The payload has the name of the topic, and the field of the subscription can have another (`patientsChanged`).
     resolve: (payload, _args, ctx) => eventFor(payload, topic, ctx),
-    subscribe: (_parent: unknown, args: { id: string }, ctx: ResolverContext) => {
-      const baseIterator = pubsub.asyncIterableIterator(topic);
-      const authzService = ctx?.deps?.authorizationService;
-      const userId = ctx?.user?.id;
-
-      return filterAsyncIteratorAsync(baseIterator, async (payload: unknown) => {
-        const p = payload as Record<string, unknown>;
-        const event = p[topic] as ChangeEvent | undefined;
-        if (!event) return false;
-        if (event.object.id !== args.id) return false;
-
-        // Fail closed: deny events when authorization context is unavailable
-        if (!authzService || !userId) return false;
-
-        // Authorize: check viewer access on the specific object
-        const fgaType = toSnakeCase(event.object._type);
-        const allowed = await authzService.check(
-          `user:${userId}`,
-          'viewer',
-          `${fgaType}:${event.object.id}`,
-        );
-        if (!allowed) return false;
-        return true;
-      });
-    },
+    subscribe: (_parent, args, ctx) => filterAsyncIteratorAsync(pubsub.asyncIterableIterator(topic), async (payload: unknown) => {
+      const event = (payload as Record<string, unknown>)[topic] as ChangeEvent | undefined;
+      return event !== undefined && wanted(event, args) && await mayHear(payload, event, ctx);
+    }),
   };
 }
 
-/**
- * Create a subscription resolver for type-level changes with optional filter.
- *
- * Used for `foosChanged(filter: FooFilter)` subscriptions.
- *
- * Authorization: Each emitted event is checked against FGA — subscribers
- * only receive events for objects they have `viewer` access to.
- */
-export function createFilteredSubscription(
-  pubsub: PubSub,
-  topic: string,
-): {
-  subscribe: (_parent: unknown, args: { filter?: SubscriptionFilter }, ctx: ResolverContext) => AsyncIterator<unknown>;
-  resolve: (payload: unknown, args?: unknown, ctx?: ResolverContext) => unknown;
-} {
-  return {
-    // See createIdFilteredSubscription: payload is keyed by `topic`, field name
-    // may differ (plural). Extract by topic key.
-    resolve: (payload, _args, ctx) => eventFor(payload, topic, ctx),
-    subscribe: (_parent: unknown, args: { filter?: SubscriptionFilter }, ctx: ResolverContext) => {
-      const baseIterator = pubsub.asyncIterableIterator(topic);
-      const authzService = ctx?.deps?.authorizationService;
-      const userId = ctx?.user?.id;
+/** `fooChanged(id: ID!)`: the changes of one object. */
+export function createIdFilteredSubscription(pubsub: PubSub, topic: string): Subscription<{ id: string }> {
+  return subscription(pubsub, topic, (event, args) => event.object.id === args.id);
+}
 
-      return filterAsyncIteratorAsync(baseIterator, async (payload: unknown) => {
-        const p = payload as Record<string, unknown>;
-        const event = p[topic] as ChangeEvent | undefined;
-        if (!event) return false;
-
-        // Apply user-provided filters
-        if (args.filter && Object.keys(args.filter).length > 0) {
-          if (!matchesFilter(event, args.filter)) return false;
-        }
-
-        // Fail closed: deny events when authorization context is unavailable
-        if (!authzService || !userId) return false;
-
-        // Authorize: check viewer access on the specific object
-        const fgaType = toSnakeCase(event.object._type);
-        const allowed = await authzService.check(
-          `user:${userId}`,
-          'viewer',
-          `${fgaType}:${event.object.id}`,
-        );
-        if (!allowed) return false;
-        return true;
-      });
-    },
-  };
+/** `foosChanged(filter: FooFilter)`: the changes of all objects of a type, or of those that match. */
+export function createFilteredSubscription(pubsub: PubSub, topic: string): Subscription<{ filter?: SubscriptionFilter }> {
+  return subscription(pubsub, topic, (event, args) => !args.filter || matchesFilter(event, args.filter));
 }
 
 /**
@@ -415,7 +342,7 @@ function matchesFilter(event: ChangeEvent, filter: SubscriptionFilter): boolean 
 
 /**
  * Wrap an AsyncIterator with an async predicate filter.
- * Supports both sync and async predicates (e.g. FGA authorization checks).
+ * Supports both sync and async predicates (e.g. permission checks).
  */
 function filterAsyncIteratorAsync<T>(
   iterator: AsyncIterator<T>,

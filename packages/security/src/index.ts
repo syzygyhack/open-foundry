@@ -1,7 +1,7 @@
 /**
  * @openfoundry/security
  *
- * OIDC authentication and authorization for the Open Foundry platform.
+ * Logins, hidden fields and the audit trail of the Open Foundry platform.
  * Supports NHS CIS2 token format with configurable role mapping.
  */
 
@@ -17,26 +17,10 @@ export { OidcAuthenticator } from "./auth/index.js";
 
 export { CIS2_ROLE_MAPPINGS, resolveRoles, resolveGroups } from "./auth/index.js";
 
-// Authorization — ReBAC via OpenFGA (Section 7.1)
-export type {
-  PermissionLevel,
-  FieldPermissionConfig,
-  RedactionResult,
-  FieldCacheKey,
-  OpenFgaClientInterface,
-} from "./authz/index.js";
-export { AuthorizationError, AuthorizationService } from "./authz/index.js";
+// Hidden fields (Section 7.1.3)
+export type { FieldPermissionConfig, RedactionResult } from "./authz/index.js";
+export { FieldPermissions } from "./authz/index.js";
 
 // Audit trail (Section 7.2)
 export type { AuditStore, AuditQueryFilter, AuditWriteInput } from "./audit/index.js";
 export { AuditWriter, AuditQuery, MemoryAuditStore } from "./audit/index.js";
-
-// Consent management (Section 7.3)
-export type {
-  ConsentExemption,
-  ConsentManagerConfig,
-  ConsentFilterResult,
-  SingleObjectConsentResult,
-  ConsentStore,
-} from "./consent/index.js";
-export { ConsentError, ConsentService, MemoryConsentStore } from "./consent/index.js";

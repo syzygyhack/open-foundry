@@ -34,7 +34,7 @@ import type {
 import { ERROR_CODES, isPlatformError, newId, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
-import { checkWritable, concernsSubjects, isReference, ruleFacts, subjectsOf, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
+import { checkWritable, isReference, ruleFacts, subjectsOf, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
 import type { Rule, ValidationFailure } from '@openfoundry/engine';
 import type {
   ActionManifest,
@@ -54,9 +54,7 @@ import type {
   ActionError,
   AffectedObject,
   ActionExecutorConfig,
-  ChangeType,
 } from './types.js';
-import { linkTuples } from './types.js';
 import { createdName, rulesOfAction } from './rules.js';
 
 /** Exported for tests. */
@@ -367,7 +365,6 @@ export class ActionExecutor {
   private readonly config: ActionExecutorConfig;
 
   constructor(config: ActionExecutorConfig) {
-    if (config.consentManager && !config.dataSubjects) throw new Error('With a consentManager, dataSubjects has to say whose consent counts');
     this.config = config;
   }
 
@@ -453,12 +450,28 @@ export class ActionExecutor {
     resolvedVariables['now'] = now();
     resolvedVariables['params'] = params;
 
+    // Consent for the parameters first: whether something is allowed further on would tell where one that is withheld leads.
+    const asked = new Set<string>();
+    const consentTo = async (objects: readonly ConsentSubject[]): Promise<ActionResult | undefined> => {
+      const open = objects.filter(({ type, id }) => !asked.has(`${type}:${id}`));
+      for (const { type, id } of open) asked.add(`${type}:${id}`);
+      const refusal = await this.refusalOf(open, schema, reader, actor, reqCtx);
+      if (!refusal) return undefined;
+      const { reason, subject } = refusal;
+      // Whoever a stored reference names need not be there.
+      const there = subject && await reader.getAll(subject.type, new Set([subject.id])).catch(() => undefined);
+      await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'CONSENT_DENIED', there && subject);
+      return failResult(actionId, [{ code: 'CONSENT_DENIED', message: reason }]);
+    };
+    const objects = new Set(schema.objectTypes.map(({ name }) => name));
+    const given = actionTypeDef.fields.filter(({ type }) => objects.has(type.name)).flatMap(({ name }) => [resolvedVariables[name] as OntologyObject | OntologyObject[] | null | undefined].flat());
+    const withheld = await consentTo(given.flatMap((o) => (o ? [{ type: o._type, id: o._id }] : [])));
+    if (withheld) return withheld;
+
     const reached = await this.followPaths(manifest, resolvedVariables, schema, reader);
     let ending: LinksToEnd;
-    let about: OntologyObject[] | undefined;
     try {
       ending = await this.linksToEnd(manifest, resolvedVariables, reader);
-      if (this.config.consentManager) about = await this.concernedAtEnds(ending, schema, reader);
     } catch (err) {
       logger.error({ err: loggable(err), actionId, action: manifest.action }, 'The links to delete could not be read');
       return failResult(actionId, [{ code: 'EFFECT_EXECUTION_ERROR', message: clientMessage(err) }], failureOf(err));
@@ -478,16 +491,9 @@ export class ActionExecutor {
     // ------------------------------------------------------------------
     // Step 3b: CONSENT — of everybody whom any of that is about
     // ------------------------------------------------------------------
-    if (this.config.consentManager) {
-      const refusal = await this.refusalOf(about && this.peopleIn([...reached, ...about], schema), actor, reqCtx);
-      if (refusal) {
-        const { reason, subject } = refusal;
-        // Whoever a stored reference names need not be there.
-        const there = subject && await reader.getAll(subject.type, new Set([subject.id])).catch(() => undefined);
-        await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'CONSENT_DENIED', there && subject);
-        return failResult(actionId, [{ code: 'CONSENT_DENIED', message: reason }]);
-      }
-    }
+    const ends = [...ending].flatMap(([effect, links]) => otherEnds(effect, links, schema));
+    const refused = await consentTo([...[...reached].map((o) => ({ type: o._type, id: o._id })), ...ends]);
+    if (refused) return refused;
 
     // ------------------------------------------------------------------
     // Step 4: PRECONDITIONS
@@ -608,9 +614,6 @@ export class ActionExecutor {
               cause,
               reqCtx,
             );
-            // Mint/remove the graph-derived ReBAC tuple for this link, so
-            // `... from <link>` rules resolve without out-of-band provisioning.
-            await this.syncLinkTuple(affected.type, affected.changeType, fromId, toId);
           } else {
             // Use publishObjectChange for object effects
             await this.config.eventPublisher.publishObjectChange(
@@ -790,30 +793,6 @@ export class ActionExecutor {
     return ending;
   }
 
-  /** The records at the other end of these links that are about somebody, or undefined if one is not there. */
-  private async concernedAtEnds(ending: LinksToEnd, schema: ParsedSchema, reader: ReadOnce): Promise<OntologyObject[] | undefined> {
-    const idsByType = new Map<string, Set<string>>();
-    for (const { type, id } of [...ending].flatMap(([effect, links]) => otherEnds(effect, links, schema))) {
-      if (!idsByType.has(type)) idsByType.set(type, new Set());
-      idsByType.get(type)!.add(id);
-    }
-    const found: OntologyObject[] = [];
-    for (const [type, ids] of idsByType) {
-      if (!concernsSubjects(schema.objectTypes.find((t) => t.name === type)!, this.config.dataSubjects!)) continue;
-      const objects = await reader.getAll(type, ids);
-      if (!objects) return undefined;
-      // One by one: a call cannot take a hundred thousand arguments.
-      for (const object of objects) found.push(object);
-    }
-    return found;
-  }
-
-  /** Everybody whom these objects are about, or undefined if that cannot be told of one of them. */
-  private peopleIn(objects: readonly OntologyObject[], schema: ParsedSchema): ConsentSubject[] | undefined {
-    const people = objects.map((object) => subjectsOf(schema, this.config.dataSubjects!, object));
-    return people.includes(undefined) ? undefined : people.flatMap((some) => some!);
-  }
-
   // ─── Step 5: Effect execution ───
 
   private async executeEffect(
@@ -847,27 +826,43 @@ export class ActionExecutor {
     }
   }
 
-  /** The first of these people who does not consent, or why nobody can be asked. */
+  /**
+   * Why the action may not go on, if somebody whom one of these objects is about does not consent, and who that is if it
+   * can be told. Asked are those whom the objects named when they were read, as that is what the action goes by.
+   */
   private async refusalOf(
-    subjects: readonly ConsentSubject[] | undefined, actor: ActionActor, reqCtx: RequestContext,
+    objects: readonly ConsentSubject[], schema: ParsedSchema, reader: ReadOnce, actor: ActionActor, reqCtx: RequestContext,
   ): Promise<{ reason: string; subject?: ConsentSubject } | undefined> {
-    if (!subjects) return { reason: 'It cannot be told whose consent is needed' };
-    const asked = new Set<string>();
-    for (const subject of subjects) {
-      const key = `${subject.type}:${subject.id}`;
-      if (asked.has(key)) continue;
-      asked.add(key);
-      const purpose = this.config.dataSubjects?.get(subject.type)?.purpose;
-      if (purpose === undefined) return { reason: `Nothing says what the consent of a ${subject.type} is for`, subject };
-      const { allowed } = await this.config.consentManager!.checkConsent(subject, purpose, actor.id, reqCtx.tenantId);
-      if (!allowed) return { reason: `Consent denied for purpose ${purpose}`, subject };
+    const subjects = this.config.dataSubjects;
+    const byType = (some: readonly ConsentSubject[]): [string, string[]][] => (
+      [...new Set(some.map((o) => o.type))].map((type) => [type, [...new Set(some.filter((o) => o.type === type).map((o) => o.id))]])
+    );
+    const people: ConsentSubject[] = [];
+    for (const [type, ids] of byType(objects)) {
+      const stored = await reader.getAll(type, new Set(ids));
+      for (const object of stored ?? [undefined]) {
+        const about = object && subjectsOf(schema, subjects, object);
+        if (!about) return { reason: 'It cannot be told whose consent is needed' };
+        people.push(...about);
+      }
+    }
+    const { security } = this.config;
+    for (const [type, ids] of byType(people)) {
+      const allowing = await security.allowing(actor, type, ids, reqCtx);
+      const id = ids.find((one) => !allowing.has(one));
+      if (id !== undefined) return { reason: `Consent denied for purpose ${subjects.get(type)!.purpose}`, subject: { type, id } };
+    }
+    for (const [type, ids] of byType(objects)) {
+      const consenting = await security.consentingByLink(actor, type, ids, reqCtx);
+      // Who it is, only the database knows.
+      if (!ids.every((id) => consenting.has(id))) return { reason: 'Consent denied' };
     }
     return undefined;
   }
 
   /**
    * Record a consent decision via the ConsentManager. The subject is
-   * somebody that the action has just created. No-op if no consent manager is wired. The
+   * somebody that the action has just created. Without a consent manager the action fails. The
    * record is part of the action's transaction when the consent store shares its database
    * (PostgreSQL); the in-memory store cannot roll back, so there it should be the last effect.
    */
@@ -879,7 +874,8 @@ export class ActionExecutor {
     schema: ParsedSchema,
     written: Written,
   ): Promise<void> {
-    if (!this.config.consentManager) return;
+    // To go on would leave somebody as undecided who has just refused.
+    if (!this.config.consentManager) throw effectError('recordConsent: there is nowhere to record it');
     const { subject, purpose, decision } = effect;
     const person = context[subject] as Partial<OntologyObject> | null | undefined;
     if (!person?._id || !person._type) throw effectError(`recordConsent: subject "${subject}" is no object`);
@@ -1184,22 +1180,6 @@ export class ActionExecutor {
       });
     } catch (err) {
       logger.warn({ err: loggable(err), actionId: record.operation.actionId }, 'Failed to write denial audit record');
-    }
-  }
-
-  /**
-   * Tells OpenFGA of the relations that a link stands for, or that they are gone. It
-   * runs after the commit, so a failure does not fail the action.
-   */
-  private async syncLinkTuple(type: string, changeType: ChangeType, fromId: string, toId: string): Promise<void> {
-    const writer = this.config.relationshipWriter;
-    if (!writer || !fromId || !toId || changeType === 'updated') return;
-    for (const tuple of linkTuples(this.config.linkTupleMap, { type, fromId, toId })) {
-      try {
-        await (changeType === 'created' ? writer.writeRelationship(...tuple) : writer.deleteRelationship(...tuple));
-      } catch (err) {
-        logger.warn({ err: loggable(err), linkType: type, relation: tuple[1] }, 'Failed to sync ReBAC tuple for link');
-      }
     }
   }
 

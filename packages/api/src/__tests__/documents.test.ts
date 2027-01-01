@@ -3,7 +3,7 @@
  * parameter that is read and no other, and every answer has the form that it gives.
  */
 import { Ajv } from 'ajv';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseOdl } from '@openfoundry/odl';
 import { EngineEventEmitter, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager, isDay, isTime } from '@openfoundry/engine';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
@@ -16,6 +16,7 @@ import { generateOpenApiSpec } from '../rest/openapi.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
 import type { RestRequest, RestResponse } from '../rest/types.js';
 import { toOntologySchema } from '../storage-schema.js';
+import { fakeAccess } from './fake-access.js';
 
 const schema = parseOdl(`
 extend schema @namespace(name: "test", version: "0.1.0")
@@ -108,18 +109,14 @@ beforeAll(async () => {
   const eventEmitter = new EngineEventEmitter({ publish: async () => undefined } as never);
   const objectManager = new ObjectManager({ storage, schema, eventEmitter });
   const linkManager = new LinkManager({ storage, schema, eventEmitter });
-  const same = (data: object) => ({ data, _redactedFields: ['beds'] });
   deps = {
     schema, storage, auditWriter: { write: async () => undefined }, objectManager, linkManager, objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
     dataSubjects: new Map([['Nurse', { purpose: 'CARE' }]]), consentPurposes: ['CARE'],
-    // Everybody consents.
-    consentService: { checkConsentBatch: async (people: unknown[]) => people.map(() => ({ allowed: true })) },
-    authorizationService: {
-      check: vi.fn(async (_user: string, _relation: string, object: string) => !object.endsWith('hidden')), listObjects: async () => ['*'], getVisibleFields: () => undefined,
-      redactFields: (_u: string, _r: string[], _t: string, data: object) => same(data),
-      redactFieldsBatch: (_u: string, _r: string[], _t: string, all: object[]) => all.map(same),
-      writeRelationship: async () => undefined, deleteRelationship: async () => undefined,
-    },
+    access: fakeAccess({ schema, storage, dataSubjects: new Map([['Nurse', { purpose: 'CARE' }]]) }),
+    // Says that `beds` is hidden, and gives it.
+    fields: { visible: () => undefined, redact: (_roles: readonly string[], _type: string, data: object) => ({ data, _redactedFields: ['beds'] }) },
+    authorizationService: { writeRelationship: async () => undefined, deleteRelationship: async () => undefined },
+    grants: { add: async () => undefined, remove: async () => undefined },
     manifestRegistry: { get: () => ({}) },
     actionExecutor: { execute: async () => ({ success: true, actionId: 'a', errors: [], affectedObjects: [{ type: 'Ward', id: ward, changeType: 'updated' }] }) },
   } as unknown as ApiDependencies;
@@ -168,13 +165,20 @@ describe('the OpenAPI document', () => {
       expect((await ask('GET', '/api/v1/wards', 400, { query: { 'filter[beds]': text } })).error, text).toMatchObject({ code: 'INVALID_FILTER', message: 'filter[beds] takes a whole number.' });
     }
     expect((await ask('GET', '/api/v1/wards/:id', 200, { params: { id: ward } })).data.lead).toBe(nurse);
-    await ask('GET', '/api/v1/wards/:id', 404, { params: { id: 'nobody' } });
     await ask('GET', '/api/v1/wards/:id', 403, { params: { id: 'hidden' } });
     expect((await ask('GET', '/api/v1/wards/search', 200, { query: { q: 'North' } })).data).toHaveLength(1);
     await ask('GET', '/api/v1/wards/search', 400);
     expect((await ask('GET', '/api/v1/wards/:id/history', 200, { params: { id: ward } })).data).toHaveLength(1);
-    await ask('GET', '/api/v1/wards/:id/history', 404, { params: { id: 'nobody' } });
     await ask('GET', '/api/v1/wards/:id/history', 403, { params: { id: 'hidden' } });
+  });
+
+  it('says that there is no such object only in development, where nobody is without permission', async () => {
+    const { access } = deps;
+    for (const [everyoneMay, status] of [[false, 403], [true, 404]] as const) {
+      deps.access = { ...access, everyoneMay };
+      for (const path of ['/api/v1/wards/:id', '/api/v1/wards/:id/history']) await ask('GET', path, status, { params: { id: 'nobody' } });
+    }
+    deps.access = access;
   });
 
   it('takes a date that there is, and no other', async () => {

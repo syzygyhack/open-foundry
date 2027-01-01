@@ -4,12 +4,13 @@
  * Every question names its caller: a tenant and a user. Types are named as in the schema.
  */
 
-import type { AggregateQuery, AggregateResult, FilterExpression, ObjectPage, QueryOptions, SearchQuery, SearchResult } from '@openfoundry/spi';
+import type { AggregateQuery, AggregateResult, FilterExpression, ObjectPage, OntologyObject, QueryOptions, SearchQuery, SearchResult, Transaction } from '@openfoundry/spi';
 import { accessTypeName } from '@openfoundry/odl';
 import type { PostgresStorageProvider } from '../postgres-storage-provider.js';
 import { withRetry } from '../retry.js';
-import type { AccessSql } from './index.js';
+import type { AccessSql, ReadFrom } from './index.js';
 import { SMALL } from './lists.js';
+import type { AccessChange } from './lock.js';
 
 export interface Caller {
   tenantId: string;
@@ -24,6 +25,8 @@ export interface VisibleObjects {
   query(type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage>;
   search(type: string, query: SearchQuery): Promise<SearchResult>;
   aggregate(type: string, query: AggregateQuery): Promise<AggregateResult>;
+  /** Those of these objects that the caller may see, in no order. At most as many as storage gives for one query. */
+  named(type: string, ids: readonly string[]): Promise<OntologyObject[]>;
 }
 
 /** Which rows of a table, called "o", a query may use. In the condition, $1 is the tenant and $2 the user. */
@@ -63,16 +66,33 @@ export class PostgresAccess {
     return new Set((await this.ask<{ _id: string }>(this.sql.allowing(accessTypeName(type)), caller, ids)).map(({ _id }) => _id));
   }
 
+  /**
+   * Changes who may see what. `work` runs in a transaction that holds the access lock as these changes need it, and
+   * which is committed when it is done: what takes access away waits for every write that relies on it. It can
+   * run again after a deadlock, so it must do nothing outside the database.
+   */
+  async change<T>(caller: Caller, changes: readonly AccessChange[], work: (txn: Transaction) => Promise<T>): Promise<T> {
+    const { tenantId, userId } = known(caller);
+    return this.storage.withAccessLock({ tenantId, actorId: userId }, this.sql.lockFor(changes), work);
+  }
+
   /** What this caller may view, with the consent of everybody whom it is about. */
   visible(caller: Caller): VisibleObjects {
     const { tenantId, userId } = known(caller);
-    return this.storage.visibleObjects({ tenantId, actorId: userId }, async (typeName) => {
+    const ctx = { tenantId, actorId: userId };
+    const rows = (type: string, from: ReadFrom): VisibleRows => ({ condition: this.sql.withConsent.condition(type, 'viewer', 'o', from), user: userId });
+    const all = this.storage.visibleObjects(ctx, async (typeName) => {
       const type = accessTypeName(typeName);
-      const { rows } = await withRetry(() => this.storage.pool.query<{ size: number }>(this.sql.size(type, 'viewer'), [tenantId, userId, this.options.few + 1]));
+      const { rows: [reached] } = await withRetry(() => this.storage.pool.query<{ size: number }>(this.sql.size(type, 'viewer'), [tenantId, userId, this.options.few + 1]));
       // The answer is the same from either side. This only decides how long it takes.
-      const from = rows[0]!.size > this.options.few ? 'objects' : 'grants';
-      return { condition: this.sql.withConsent.condition(type, 'viewer', 'o', from), user: userId };
+      return rows(type, reached!.size > this.options.few ? 'objects' : 'grants');
     });
+    // Each of a few objects is asked about by itself, however many the caller may see.
+    const few = this.storage.visibleObjects(ctx, async (typeName) => rows(accessTypeName(typeName), 'objects'));
+    return {
+      ...all,
+      named: async (type, ids) => (ids.length === 0 ? [] : (await few.query(type, { field: '_id', operator: 'in', value: [...new Set(ids)] }, { offset: 0, limit: ids.length })).items),
+    };
   }
 
   private async ask<R extends object>(sql: string, caller: Caller, ids: readonly string[]): Promise<R[]> {

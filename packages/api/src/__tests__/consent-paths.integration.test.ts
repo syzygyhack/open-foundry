@@ -1,96 +1,54 @@
 /**
  * Consent on every way to learn about a data subject, not only reading the
  * object: aggregates, links, fields that follow links, the CDM projection, and
- * actions on more than one subject. Real engine and in-memory storage.
+ * actions on more than one subject.
+ *
+ * Requires PostgreSQL; set PG_TEST_URL or this is skipped.
  */
 import { resolve } from 'node:path';
 import { PubSub } from 'graphql-subscriptions';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionExecutor } from '@openfoundry/actions';
 import type { ActionManifest } from '@openfoundry/actions';
-import {
-  EngineEventEmitter, InMemoryEventBus, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager,
-} from '@openfoundry/engine';
 import { parseOdl } from '@openfoundry/odl';
-import type { ParsedSchema } from '@openfoundry/odl';
-import { AuthorizationService, ConsentService, MemoryConsentStore } from '@openfoundry/security';
-import type { OpenFgaClientInterface } from '@openfoundry/security';
-import type { OntologySchema } from '@openfoundry/spi';
-import { MemoryStorageProvider } from '@openfoundry/storage-memory';
+import { compilePacks, findPacks } from '@openfoundry/packs';
+import { FieldPermissions } from '@openfoundry/security';
 import { createCdmRouter } from '../cdm/index.js';
-import { consentGateForType } from '../consent/subjects.js';
 import { createFhirRouter } from '../fhir/index.js';
 import { encodeCursor } from '../graphql/pagination.js';
-import { generateResolvers } from '../graphql/resolver-generator.js';
-import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
-import { generateRestRoutes } from '../rest/route-generator.js';
-import { createIdFilteredSubscription } from '../subscriptions/subscription-manager.js';
-import { compilePacks, findPacks } from '@openfoundry/packs';
-import { toOntologySchema } from '../storage-schema.js';
+import { createSecurityLayer } from '../config.js';
+import { readsFor } from '../reads/index.js';
+import { createIdFilteredSubscription, TENANT } from '../subscriptions/subscription-manager.js';
+import { PG_TEST_URL, pgWorld } from './pg-world.js';
+import type { Tenant, World } from './pg-world.js';
 
-const T1 = { tenantId: 't1', actorId: 'u' };
-const user = { id: 'u', name: '', email: '', roles: ['clinician'], groups: [], tenantId: 't1' };
+const CARE = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
 
-function setup(schema: ParsedSchema, spiSchema: OntologySchema, manifests: Map<string, ActionManifest>) {
-  const storage = new MemoryStorageProvider();
-  // The caller may view everything: only consent can hide anything here.
-  const authz = new AuthorizationService({
-    check: async () => ({ allowed: true }), listObjects: async () => ({ objects: ['*'] }),
-    writeTuples: async () => ({}), deleteTuples: async () => ({}),
-  } as unknown as OpenFgaClientInterface);
-  const consent = new ConsentService(new MemoryConsentStore(), authz);
-  const dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
-  const emitter = new EngineEventEmitter(new InMemoryEventBus());
-  const objectManager = new ObjectManager({ storage, schema, eventEmitter: emitter });
-  const deps = {
-    schema, storage, objectManager,
-    linkManager: new LinkManager({ storage, schema, eventEmitter: emitter }),
-    objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
-    authorizationService: authz, consentService: consent, dataSubjects, manifestRegistry: manifests,
-    actionExecutor: new ActionExecutor({
-      storage, consentManager: consent, dataSubjects,
-      security: { checkPermission: async () => ({ allowed: true }) },
-      rules: { pathsOf: () => [], evaluate: async () => true },
-    }),
-  } as unknown as ApiDependencies;
-  const context = (): ResolverContext => ({ requestContext: { ...T1, traceId: 't' }, user, deps });
-  const rest = async (method: string, pattern: string, params: Record<string, string> = {}, body?: unknown, query = {}) => {
-    const route = generateRestRoutes(schema, deps).find((r) => r.method === method && r.pattern === pattern)!;
-    const res = await route.handler({ method, path: pattern, params, query, body, user } as never, context());
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return { status: res.status, ...(res.body as any) };
-  };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const resolvers = generateResolvers(schema, deps).resolvers as any;
-  const decide = (id: string, decision: 'GRANT' | 'DENY') => consent.recordConsent({ type: 'Patient', id }, 'DIRECT_CARE', decision, undefined, 't1');
-  const create = async (type: string, props: Record<string, unknown>) =>
-    (await storage.createObject(T1, type, props))._id;
-  return { storage, deps, context, rest, resolvers, decide, create, applySchema: () => storage.applySchema(T1, spiSchema) };
-}
-
-describe('consent on the NHS pack', () => {
-  let packs: ReturnType<typeof compilePacks>;
-  let env: ReturnType<typeof setup>;
+describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
+  const packs = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')], names: ['core', 'nhs-acute'] }));
+  let world: World;
+  let env: Tenant;
   let yes: string, no: string, ward: string, recordYes: string, recordNo: string;
 
-  beforeAll(async () => {
-    packs = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')], names: ['core', 'nhs-acute'] }));
-  });
-
-  beforeEach(async () => {
-    env = setup(packs.schema, toOntologySchema(packs.schema), new Map());
-    await env.applySchema();
-    const patient = (nhsNumber: string, name: string) =>
-      env.create('Patient', { nhsNumber, name, dateOfBirth: '1950-01-01', status: 'ACTIVE' });
-    yes = await patient('1', 'Consents');
-    no = await patient('2', 'Refuses');
+  const person = (nhsNumber: string, name = 'x') => env.create('Patient', { nhsNumber, name, dateOfBirth: '1950-01-01', status: 'ACTIVE' });
+  const admit = (patient: string, to = ward) => env.storage.createLink(env.ctx, 'AdmittedTo', patient, to, { admissionDate: '2026-01-01T00:00:00Z', reason: `r-${patient}` });
+  const PERSON = { nhs_number: "'n' || n", name: "'x'", date_of_birth: "'1950-01-01'", status: "'ACTIVE'" };
+  const people = (count: number, more: object = {}): Promise<string[]> => env.createMany('Patient', count, { ...PERSON, ...more }, 'granted');
+  const admitAll = (patients: readonly string[], to = ward, ended = false) => env.linkMany('AdmittedTo', patients, to, { admission_date: "'2026-01-01'" }, ended);
+  const fill = async (tenant: Tenant): Promise<void> => {
+    env = tenant;
+    yes = await person('1', 'Consents');
+    no = await person('2', 'Refuses');
     ward = await env.create('Ward', { name: 'Ward', specialty: 's', capacity: 5 });
-    const record = (p: string) => env.create('DischargeRecord', { patient: p, ward, destination: 'HOME', dischargedAt: '2026-01-01T00:00:00Z' });
+    const record = (p: string) => env.create('DischargeRecord', { patient: p, ward, destination: 'HOME', dischargeDate: '2026-01-01T00:00:00Z' });
     [recordYes, recordNo] = [await record(yes), await record(no)];
-    for (const p of [no, yes]) await env.storage.createLink(T1, 'AdmittedTo', p, ward, { admissionDate: '2026-01-01T00:00:00Z', reason: `r-${p}` });
-    await env.decide(yes, 'GRANT');
-    await env.decide(no, 'DENY');
-  });
+    for (const p of [no, yes]) await admit(p);
+    await env.decide(yes, 'granted');
+    await env.decide(no, 'refused');
+  };
+  beforeAll(async () => { world = await pgWorld(packs.schema, CARE); });
+  afterAll(async () => { await world?.close(); });
+  beforeEach(async () => { await fill(world.tenant()); });
 
   const aggregation = { fields: [{ field: '*', fn: 'COUNT', alias: 'n' }], groupBy: ['name'] };
   const names = (r: { groups: { keys: { name: string } }[] }) => r.groups.map((g) => g.keys.name);
@@ -126,20 +84,26 @@ describe('consent on the NHS pack', () => {
     expect((await env.rest('GET', '/api/v1/object-sets/:id/aggregate', { id: saved.id })).data.groups).toEqual([{ keys: { name: 'Ward' }, values: { 'COUNT_*': 1 } }]);
   });
 
-  it('gives nothing if consent counts and cannot be asked for', async () => {
-    env.deps.consentService = undefined;
+  it('asks for the consent of those whom a record is about when it is read, whatever was asked before', async () => {
+    const reads = readsFor(env.deps, env.context());
+    expect((await reads.get('DischargeRecord', recordYes)).is).toBe('shown');
+    await env.storage.updateObject(env.ctx, 'DischargeRecord', recordYes, { patient: no, notes: 'of somebody who refuses' });
+    expect(await reads.get('DischargeRecord', recordYes)).toMatchObject({ is: 'withheld', id: recordYes });
+  });
+
+  it('gives nothing if nobody can say who may see what', async () => {
+    const down = async (): Promise<never> => { throw new Error('connect ECONNREFUSED db.internal'); };
+    Object.assign(env.deps.access, { standing: down, consenting: down, allowing: down, visible: () => ({ named: down, query: down, search: down, aggregate: down }) });
     for (const [pattern, query] of [['/:id', {}], ['', {}], ['/search', { q: 'Consents' }], ['/:id/history', {}], ['/:id/links/:linkType', {}]] as const) {
       const answer = await env.rest('GET', `/api/v1/patients${pattern}`, { id: yes, linkType: 'AdmittedTo' }, undefined, query);
       expect([answer.status, answer.data], pattern).toEqual([500, undefined]);
+      expect(JSON.stringify(answer)).not.toContain('db.internal');
     }
-    expect((await env.rest('GET', '/api/v1/wards')).data).toHaveLength(1);
-    const event = { object: { id: yes, _type: 'Patient' }, previousValues: { name: 'old' } };
-    expect(await createIdFilteredSubscription(new PubSub(), 'patientChanged').resolve({ patientChanged: event }, {}, env.context())).toEqual({ ...event, previousValues: null });
   });
 
   it('believes storage that there are more links, where the count is older than the page', async () => {
     const consultant = await env.create('Consultant', { name: 'C', specialty: 's' });
-    env.deps.schema = { ...packs.schema, linkTypes: [...packs.schema.linkTypes, { ...packs.schema.linkTypes[0]!, name: 'Leads', from: 'Consultant', to: 'Ward' }] };
+    Object.assign(env.deps, { schema: { ...packs.schema, linkTypes: [...packs.schema.linkTypes, { ...packs.schema.linkTypes[0]!, name: 'Leads', from: 'Consultant', to: 'Ward' }] } });
     vi.spyOn(env.deps.linkManager, 'getLinks').mockImplementation(async (_id, _type, _direction, options) => (
       { items: [{ _id: options?.after ? 'second' : 'first', _fromId: consultant, _toId: ward } as never], totalCount: 1, hasNextPage: !options?.after, cursor: 'c' }
     ));
@@ -150,43 +114,37 @@ describe('consent on the NHS pack', () => {
     const pubsub = new PubSub();
     const [ctx, { subscribe, resolve: resolveEvent }] = [env.context(), createIdFilteredSubscription(pubsub, 'patientChanged')];
     const events = subscribe(null, { id: yes }, ctx);
-    const wardAfterEvent = async () => {
-      const next = events.next();
-      await pubsub.publish('patientChanged', { patientChanged: { changeType: 'UPDATED', object: { id: yes, _type: 'Patient' }, previousValues: null, causedBy: null, timestamp: '' } });
+    const wardAfterEvent = async (next: Promise<IteratorResult<unknown>> = events.next(), tenantId = env.ctx.tenantId) => {
+      await pubsub.publish('patientChanged', { [TENANT]: tenantId, patientChanged: { changeType: 'UPDATED', object: { id: yes, _type: 'Patient' }, previousValues: null, causedBy: null, timestamp: '' } });
       const { object } = await resolveEvent((await next).value, {}, ctx) as { object: Record<string, unknown> };
       return (await env.resolvers.Patient.currentWard(object, {}, ctx))?.id ?? null;
     };
     expect(await wardAfterEvent()).toBe(ward);
-    await env.decide(yes, 'DENY');
-    expect(await wardAfterEvent()).toBeNull();
+    // Neither an event about somebody who refuses by now arrives, nor one about somebody with the same ID in another tenant.
+    const next = events.next();
+    let arrived = false;
+    void next.then(() => { arrived = true; });
+    const publish = (tenantId: string) => pubsub.publish('patientChanged', { [TENANT]: tenantId, patientChanged: { changeType: 'UPDATED', object: { id: yes, _type: 'Patient' }, previousValues: null, causedBy: null, timestamp: '' } });
+    await publish('another');
+    await env.decide(yes, 'refused');
+    await publish(env.ctx.tenantId);
+    await new Promise((done) => { setTimeout(done, 200); });
+    expect(arrived).toBe(false);
+    await env.decide(yes, 'granted');
+    expect(await wardAfterEvent(next)).toBe(ward);
   });
 
-  it('refuses an aggregate over more subjects than it can check, rather than guess', async () => {
-    const more = async (n: number) => {
-      for (let i = 0; i < n; i++) await env.create('Patient', { nhsNumber: `n${i}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' });
-    };
-    await more(998);
-    expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, aggregation)).toMatchObject({ status: 200 });
-    await more(1);
-    // The message must give the limit that really applies.
-    expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, aggregation)).toMatchObject({
-      status: 400, error: { code: 'AGGREGATE_TOO_LARGE', message: expect.stringContaining('at most 1000 ') },
-    });
-    // What is wrong with the request comes first.
-    expect(await env.rest('POST', '/api/v1/patients/aggregate', {}, { fields: [] })).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
-    await expect(env.resolvers.Query.patientAggregate(null, { fields: [] }, env.context())).rejects.toMatchObject({ extensions: { openfoundry: { code: 'VALIDATION_ERROR' } } });
-    // Nor does a page past the end make up a total.
+  it('makes up no total for a page past the end', async () => {
     const past = await env.resolvers.Query.patients(null, { first: 10, after: encodeCursor(1199) }, env.context());
-    expect([past.edges, past.totalCount, past.pageInfo.hasNextPage]).toEqual([[], 1, true]);
+    expect([past.edges, past.totalCount, past.pageInfo.hasNextPage]).toEqual([[], 1, false]);
   });
 
   it('hides a patient who refuses, and their admissions, in the FHIR and CDM views', async () => {
     const [fhir, cdm] = [createFhirRouter({ deps: env.deps }), createCdmRouter({ deps: env.deps })];
-    const get = async (router: typeof cdm, path: string, query = {}) => (await router({ method: 'GET', path, query, user } as never)) as { status: number; body: { total?: number } };
+    const get = async (router: typeof cdm, path: string, query = {}) => (await router({ method: 'GET', path, query, user: env.user } as never)) as { status: number; body: { total?: number } };
     expect((await get(fhir as never, `Patient/${yes}`)).status).toBe(200);
     expect((await get(fhir as never, `Patient/${no}`)).status).toBe(403);
     // Both match the search, which must give neither the one who refuses nor their number.
-    vi.spyOn(env.deps.authorizationService, 'listObjects').mockResolvedValue([`patient:${yes}`, `patient:${no}`]);
     const found = await get(fhir as never, 'Patient', { birthdate: '1950-01-01' });
     expect([found.body.total, JSON.stringify(found.body).includes(yes), JSON.stringify(found.body).includes(no)]).toEqual([1, true, false]);
     for (const router of [fhir as never, cdm]) {
@@ -196,32 +154,31 @@ describe('consent on the NHS pack', () => {
   });
 
   it('asks for the consent of whoever the ward is about in the Encounter views, as in the list of admissions', async () => {
-    const patient = packs.schema.objectTypes.find((t) => t.name === 'Patient')!;
-    const lead = { ...patient.fields.find((f) => f.name === 'name')!, name: 'lead', type: { name: 'Consultant', nonNull: false, isList: false } };
-    env.deps.schema = { ...packs.schema, objectTypes: packs.schema.objectTypes.map((t) => (t.name === 'Ward' ? { ...t, fields: [...t.fields, lead as never] } : t)) };
-    env.deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }], ['Consultant', { purpose: 'STAFFING' }]]);
-    const stored = (await env.storage.getObject(T1, 'Ward', ward))!;
-    const query = env.deps.objectManager.query.bind(env.deps.objectManager);
-    vi.spyOn(env.deps.objectManager, 'query').mockImplementation(async (type, ...rest) => (
-      type === 'Ward' ? { items: [{ ...stored, lead: 'doctor' }], totalCount: 1, hasNextPage: false } : query(type, ...rest)
-    ));
-    const admissions = async () => Promise.all([createFhirRouter({ deps: env.deps }) as never, createCdmRouter({ deps: env.deps })].map(async (router: ReturnType<typeof createCdmRouter>) => (
-      ((await router({ method: 'GET', path: 'Encounter', query: { patient: yes }, user } as never)).body as { total: number }).total
-    )));
-    expect(await admissions()).toEqual([0, 0]);
-    await env.deps.consentService!.recordConsent({ type: 'Consultant', id: 'doctor' }, 'STAFFING', 'GRANT', undefined, 't1');
-    expect(await admissions()).toEqual([1, 1]);
+    const name = packs.schema.objectTypes.find((t) => t.name === 'Patient')!.fields.find((f) => f.name === 'name')!;
+    const lead = { ...name, name: 'lead', directives: [], type: { name: 'Consultant', nonNull: false, isList: false } };
+    const schema = { ...packs.schema, objectTypes: packs.schema.objectTypes.map((t) => (t.name === 'Ward' ? { ...t, fields: [...t.fields, lead] } : t)) } as typeof packs.schema;
+    const other = await pgWorld(schema, new Map([...CARE, ['Consultant', { purpose: 'STAFFING' }]]));
+    try {
+      await fill(other.tenant());
+      const doctor = await env.create('Consultant', { name: 'D', specialty: 's' });
+      await env.storage.updateObject(env.ctx, 'Ward', ward, { lead: doctor });
+      const admissions = async () => Promise.all([createFhirRouter({ deps: env.deps }) as never, createCdmRouter({ deps: env.deps })].map(async (router: ReturnType<typeof createCdmRouter>) => (
+        ((await router({ method: 'GET', path: 'Encounter', query: { patient: yes }, user: env.user } as never)).body as { total: number }).total
+      )));
+      expect(await admissions()).toEqual([0, 0]);
+      await env.decide(doctor, 'granted', { type: 'Consultant' });
+      expect(await admissions()).toEqual([1, 1]);
+    } finally {
+      await other.close();
+    }
   });
 
   it('applies restrictions on admission fields to the Encounter views too', async () => {
-    env.deps.authorizationService = new AuthorizationService(
-      { check: async () => ({ allowed: true }), listObjects: async () => ({ objects: ['*'] }) } as unknown as OpenFgaClientInterface,
-      [{ objectType: 'AdmittedTo', alwaysVisible: ['id'], fieldsByRole: { admin: ['reason', 'admissionDate'] } }],
-    );
+    env.deps.fields = new FieldPermissions([{ objectType: 'AdmittedTo', alwaysVisible: ['id'], fieldsByRole: { admin: ['reason', 'admissionDate'] } }]);
     const request = { method: 'GET', path: '/Encounter', query: { patient: `Patient/${yes}` } };
     const seen = async (roles: string[]) => {
-      const cdm = await createCdmRouter({ deps: env.deps })({ ...request, user: { ...user, roles } });
-      const fhir = await createFhirRouter({ deps: env.deps })({ ...request, user: { ...user, roles } } as never);
+      const cdm = await createCdmRouter({ deps: env.deps })({ ...request, user: { ...env.user, roles } });
+      const fhir = await createFhirRouter({ deps: env.deps })({ ...request, user: { ...env.user, roles } } as never);
       expect([cdm.status, fhir.status]).toEqual([200, 200]);
       const [a, b] = [JSON.stringify(cdm.body), JSON.stringify(fhir.body)];
       return [a.includes(`r-${yes}`), a.includes('2026-01-01'), b.includes('2026-01-01')];
@@ -231,9 +188,7 @@ describe('consent on the NHS pack', () => {
   });
 
   it('pages a search past the first 1,000 matches', async () => {
-    for (let i = 0; i < 1004; i++) {
-      await env.decide(await env.create('Patient', { nhsNumber: `n${i}`, name: 'Findable', dateOfBirth: '1950-01-01', status: 'ACTIVE' }), 'GRANT');
-    }
+    await people(1004, { name: "'Findable'" });
     const page = await env.rest('GET', '/api/v1/patients/search', {}, undefined, { q: 'Findable', limit: '10', offset: '1000' });
     expect(page.data).toHaveLength(4);
     expect(page.pagination).toMatchObject({ totalCount: 1004, hasNextPage: false });
@@ -241,10 +196,10 @@ describe('consent on the NHS pack', () => {
 
   it('says when a CDM export was cut short', async () => {
     const exported = async () => {
-      const res = await createCdmRouter({ deps: env.deps })({ method: 'GET', path: '/Ward/export', query: {}, user });
+      const res = await createCdmRouter({ deps: env.deps })({ method: 'GET', path: '/Ward/export', query: {}, user: env.user });
       return { rows: String(res.body).split('\n').length, truncated: res.headers['X-CDM-Export-Truncated'], limit: res.headers['X-CDM-Export-Limit'] };
     };
-    for (let i = 0; i < 999; i++) await env.create('Ward', { name: `w${i}`, specialty: 's', capacity: 1 });
+    await env.createMany('Ward', 999, { name: "'w' || n", specialty: "'s'", capacity: '1' });
     expect(await exported()).toEqual({ rows: 1000, truncated: 'false', limit: '1000' });
     await env.create('Ward', { name: 'one more', specialty: 's', capacity: 1 });
     expect(await exported()).toEqual({ rows: 1000, truncated: 'true', limit: '1000' });
@@ -274,59 +229,45 @@ describe('consent on the NHS pack', () => {
 
   it('gives a full page of the FHIR and CDM views, and does not tell that somebody is withheld', async () => {
     const views = async () => {
-      vi.spyOn(env.deps.authorizationService, 'listObjects').mockResolvedValue(all.map((id) => `patient:${id}`));
-      const fhir = (await createFhirRouter({ deps: env.deps })({ method: 'GET', path: 'Patient', query: { birthdate: '1950-01-01' }, user } as never)).body as { total: number; entry: unknown[] };
+      const fhir = (await createFhirRouter({ deps: env.deps })({ method: 'GET', path: 'Patient', query: { birthdate: '1950-01-01' }, user: env.user } as never)).body as { total: number; entry: unknown[] };
       entries = fhir.entry.length;
-      const cdm = (await createCdmRouter({ deps: env.deps })({ method: 'GET', path: '/Patient', query: {}, user })).body as { total: number; truncated: boolean };
+      const cdm = (await createCdmRouter({ deps: env.deps })({ method: 'GET', path: '/Patient', query: {}, user: env.user })).body as { total: number; truncated: boolean };
       return [fhir.total, cdm.total, cdm.truncated];
     };
     let entries = 0;
-    const all = [yes];
-    const more = async (decision: 'GRANT' | 'DENY') => {
-      const id = await env.create('Patient', { nhsNumber: `n${all.length}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' });
-      all.push(id);
-      await env.decide(id, decision);
-    };
-    for (let i = 0; i < 50; i++) { await more('DENY'); await more('GRANT'); }
-    for (let i = 0; i < 49; i++) await more('GRANT');
+    let made = 0;
+    const more = async (decision: 'granted' | 'refused') => { await env.decide(await person(`n${made += 1}`), decision); };
+    for (let i = 0; i < 50; i++) { await more('refused'); await more('granted'); }
+    for (let i = 0; i < 49; i++) await more('granted');
     expect(await views()).toEqual([100, 100, false]);
-    await more('DENY');
+    await more('refused');
     expect(await views()).toEqual([100, 100, false]);
-    await more('GRANT');
+    await more('granted');
     // In FHIR the total is of all that match, and in CDM of what is given.
     expect(await views()).toEqual([101, 100, true]);
     expect(entries).toBe(100);
   });
 
   it('gives only links to what the caller may see, however many there are', async () => {
-    const [seen, unseen] = [[yes], [] as string[]];
-    for (let i = 0; i < 120; i++) {
-      const id = await env.create('Patient', { nhsNumber: `n${i}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' });
-      (i % 3 === 0 ? unseen : seen).push(id);
-      await env.decide(id, 'GRANT');
-      await env.storage.createLink(T1, 'AdmittedTo', id, ward, { admissionDate: '2026-01-01T00:00:00Z', reason: 'r' });
+    const seen = [yes];
+    const more = await people(120);
+    await admitAll(more);
+    for (const [i, id] of more.entries()) {
+      if (i % 3 === 0) await env.hide('Patient', id);
+      else seen.push(id);
     }
-    const check = vi.spyOn(env.deps.authorizationService, 'check').mockImplementation(async (_user, _relation, object) => !unseen.includes(object.split(':')[1]!));
+    const standing = vi.spyOn(env.deps.access, 'standing');
     const from = async (limit: string, offset: string) => {
       const { data, pagination } = await env.rest('GET', '/api/v1/wards/:id/links/:linkType', { id: ward, linkType: 'AdmittedTo' }, undefined, { direction: 'inbound', limit, offset });
       return [data.map((l: { _fromId: string }) => l._fromId), pagination.totalCount, pagination.hasNextPage];
     };
     expect(await from('50', '0')).toEqual([seen.slice(0, 50), 81, true]);
-    // The ward once, and each patient once.
-    expect(check).toHaveBeenCalledTimes(123);
+    // The ward once, and all patients at once.
+    expect(standing.mock.calls.map(([, , type, ids]) => [type, ids.length])).toEqual([['Ward', 1], ['Patient', 122]]);
     expect(await from('50', '50')).toEqual([seen.slice(50), 81, false]);
   });
 
   describe('with more than a thousand links', () => {
-    const admit = (patient: string, to = ward) => env.storage.createLink(T1, 'AdmittedTo', patient, to, { admissionDate: '2026-01-01T00:00:00Z', reason: 'r' });
-    const patients = async (count: number) => {
-      const ids: string[] = [];
-      for (let i = 0; i < count; i++) {
-        ids.push(await env.create('Patient', { nhsNumber: `n${i}`, name: 'x', dateOfBirth: '1950-01-01', status: 'ACTIVE' }));
-        await env.decide(ids[i]!, 'GRANT');
-      }
-      return ids;
-    };
     const inWard = async (id: string, offset = 0) => {
       const { data, pagination } = await env.rest('GET', '/api/v1/wards/:id/links/:linkType', { id, linkType: 'AdmittedTo' }, undefined, { direction: 'inbound', limit: '100', offset: String(offset) });
       return [data.map((l: { _fromId: string }) => l._fromId), pagination.hasNextPage, pagination.totalCount];
@@ -334,28 +275,29 @@ describe('consent on the NHS pack', () => {
 
     it('pages to the last of them', async () => {
       const full = await env.create('Ward', { name: 'Full', specialty: 's', capacity: 1 });
-      const ids = await patients(1101);
-      for (const id of ids) await admit(id, full);
+      const ids = await people(1101);
+      await admitAll(ids, full);
       for (const offset of [0, 900, 1000, 1100, 1200]) expect((await inWard(full, offset)).slice(0, 2), String(offset)).toEqual([ids.slice(offset, offset + 100), offset + 100 < ids.length]);
       expect((await inWard(full, 1100))[2]).toBe(1101);
       // One that is hidden changes nothing in the count, which goes no further than it has to.
       expect((await inWard(full))[2]).toBe(1000);
-      vi.spyOn(env.deps.authorizationService, 'check').mockImplementation(async (_user, _relation, object) => object !== `patient:${ids[0]}`);
+      await env.hide('Patient', ids[0]!);
       expect((await inWard(full))[2]).toBe(1000);
     });
 
     it('finds the one that the caller may see behind those that they may not', async () => {
       const full = await env.create('Ward', { name: 'Full', specialty: 's', capacity: 1 });
-      const ids = await patients(1002);
-      for (const id of ids) await admit(id, full);
+      const ids = await people(1002);
+      await admitAll(ids, full);
       const [last, moved] = [ids.at(-1)!, ids[0]!];
-      vi.spyOn(env.deps.authorizationService, 'check').mockImplementation(async (_user, _relation, object) => [`ward:${full}`, `patient:${last}`].includes(object));
+      await env.storage.pool.query(`DELETE FROM access.grants WHERE tenant_id = $1 AND object_type = 'Patient' AND object_id = ANY ($2)`, [env.ctx.tenantId, ids.slice(0, -1)]);
       expect(await inWard(full)).toEqual([[last], false, 1]);
 
       // The same in the history of one patient, who has been in a hidden ward again and again.
-      vi.spyOn(env.deps.authorizationService, 'check').mockImplementation(async (_user, _relation, object) => object !== `ward:${full}`);
-      await env.storage.deleteLink(T1, 'AdmittedTo', (await env.storage.getLinks(T1, moved, 'AdmittedTo', 'outbound')).items[0]!._id);
-      for (let i = 0; i < 1000; i++) await env.storage.deleteLink(T1, 'AdmittedTo', (await admit(moved, full))._id);
+      await env.show('Patient', moved);
+      await env.hide('Ward', full);
+      await env.storage.deleteLink(env.ctx, 'AdmittedTo', (await env.storage.getLinks(env.ctx, moved, 'AdmittedTo', 'outbound')).items[0]!._id);
+      await admitAll(Array.from({ length: 1000 }, () => moved), full, true);
       const now = await admit(moved);
       const parent = await env.resolvers.Query.patient(null, { id: moved }, env.context());
       expect((await env.resolvers.Patient.admissions(parent, {}, env.context())).map((l: { id: string }) => l.id)).toEqual([now._id]);
@@ -363,8 +305,8 @@ describe('consent on the NHS pack', () => {
   });
 
   it('keeps the numbers of the versions of a record, if one of them was about somebody who refuses', async () => {
-    const id = await env.create('Transfer', { patient: yes, reason: 'first' });
-    for (const [patient, reason] of [[no, 'of somebody else'], [yes, 'corrected']]) await env.storage.updateObject(T1, 'Transfer', id, { patient, reason });
+    const id = await env.create('Transfer', { patient: yes, fromWard: ward, toWard: ward, transferDate: '2026-01-01T00:00:00Z', reason: 'first' });
+    for (const [patient, reason] of [[no, 'of somebody else'], [yes, 'corrected']]) await env.storage.updateObject(env.ctx, 'Transfer', id, { patient, reason });
     const { data } = await env.rest('GET', '/api/v1/transfers/:id/history', { id });
     expect(data.map((v: Record<string, unknown>) => [v['_version'], v['reason']])).toEqual([[1, 'first'], [3, 'corrected']]);
     expect(JSON.stringify(data)).not.toContain(no);
@@ -385,7 +327,7 @@ describe('consent on the NHS pack', () => {
 
   it('projects no CDM record about a subject who refuses', async () => {
     const cdm = createCdmRouter({ deps: env.deps });
-    const get = (path: string) => cdm({ method: 'GET', path, query: {}, user });
+    const get = (path: string) => cdm({ method: 'GET', path, query: {}, user: env.user });
     expect((await get(`/DischargeRecord/${recordYes}`)).status).toBe(200);
     expect((await get(`/DischargeRecord/${recordNo}`)).status).toBe(403);
     expect((await get('/DischargeRecord')).body).toMatchObject({ total: 1 });
@@ -394,36 +336,48 @@ describe('consent on the NHS pack', () => {
   });
 });
 
-describe('consent for actions on more than one subject', () => {
+describe.skipIf(!PG_TEST_URL)('consent for actions on more than one subject', () => {
   const schema = parseOdl(`
 extend schema @namespace(name: "t", version: "0.1.0")
 type Patient @objectType { id: ID! @primary  name: String! }
 type Note @objectType { id: ID! @primary  patient: Patient!  text: String }
 type Room @objectType { id: ID! @primary  name: String! }
+type Letter @objectType { id: ID! @primary  name: String! }
+type LetterTo @linkType(from: "Letter", to: "Patient", cardinality: MANY_TO_MANY, aboutSubject: OPTIONAL) { id: ID! @primary }
 type Merge @actionType { keep: Patient! @param  drop: Patient! @param }
 type Call @actionType { patients: [Patient!]! @param }
 type Review @actionType { notes: [Note!]! @param }
 type Edit @actionType { note: Note! @param  text: String! @param }
 type Paint @actionType { room: Room! @param  text: String! @param }
+type Write @actionType { letter: Letter! @param  text: String! @param }
 `);
   const manifest = (action: string, target: string, field: string, value: string): [string, ActionManifest] => (
     [action, { action, preconditions: [], effects: [{ type: 'updateObject', target, set: { [field]: value } }], sideEffects: [] }]
   );
   const manifests = new Map<string, ActionManifest>([
     manifest('Merge', 'drop', 'name', "'merged'"), manifest('Edit', 'note', 'text', 'params.text'),
-    manifest('Paint', 'room', 'name', 'params.text'),
+    manifest('Paint', 'room', 'name', 'params.text'), manifest('Write', 'letter', 'name', 'params.text'),
     ['Call', { ...manifest('Call', 'x', 'name', 'x')[1], effects: [] }],
     ['Review', { ...manifest('Review', 'x', 'name', 'x')[1], effects: [] }],
   ]);
-  let env: ReturnType<typeof setup>;
+  let world: World;
+  let env: Tenant;
   let a: string, b: string, refuses: string;
 
+  beforeAll(async () => { world = await pgWorld(schema, CARE); });
+  afterAll(async () => { await world?.close(); });
   beforeEach(async () => {
-    env = setup(schema, toOntologySchema(schema), manifests);
-    await env.applySchema();
+    env = world.tenant({ manifestRegistry: manifests });
+    const { access } = env.deps;
+    env.deps.actionExecutor = new ActionExecutor({
+      storage: env.storage, dataSubjects: CARE,
+      // The caller may do everything: only consent can stop an action here.
+      security: { ...createSecurityLayer(access, new Map()), checkPermission: async () => ({ allowed: true }) },
+      rules: { pathsOf: () => [], evaluate: async () => true },
+    });
     [a, b, refuses] = [await env.create('Patient', { name: 'a' }), await env.create('Patient', { name: 'b' }), await env.create('Patient', { name: 'c' })];
-    for (const p of [a, b]) await env.decide(p, 'GRANT');
-    await env.decide(refuses, 'DENY');
+    for (const p of [a, b]) await env.decide(p, 'granted');
+    await env.decide(refuses, 'refused');
   });
 
   /** The outcome over REST and GraphQL, which must agree. */
@@ -439,31 +393,62 @@ type Paint @actionType { room: Room! @param  text: String! @param }
     expect(await run('Merge', { keep: a, drop: b })).toBe('ok');
     expect(await run('Merge', { keep: refuses, drop: a })).toBe('CONSENT_DENIED');
     expect(await run('Merge', { keep: a, drop: refuses })).toBe('CONSENT_DENIED');
-    expect((await env.storage.getObject(T1, 'Patient', refuses))!['name']).toBe('c');
+    expect((await env.storage.getObject(env.ctx, 'Patient', refuses))!['name']).toBe('c');
     expect(await run('Call', { patients: [a, b] })).toBe('ok');
     expect(await run('Call', { patients: [a, refuses] })).toBe('CONSENT_DENIED');
   });
 
+  it('asks those to whom only a link makes it a record', async () => {
+    const letter = await env.create('Letter', { name: 'x' });
+    expect(await run('Write', { letter, text: 'to nobody' })).toBe('ok');
+    await env.storage.createLink(env.ctx, 'LetterTo', letter, a, {});
+    expect(await run('Write', { letter, text: 'to one who consents' })).toBe('ok');
+    await env.storage.createLink(env.ctx, 'LetterTo', letter, refuses, {});
+    expect(await run('Write', { letter, text: 'to one who refuses' })).toBe('CONSENT_DENIED');
+    expect((await env.storage.getObject(env.ctx, 'Letter', letter))!['name']).toBe('to one who consents');
+  });
+
+  it('goes by those whom a record was about when the action read it', async () => {
+    const id = await env.create('Note', { patient: refuses, text: 'x' });
+    const read = env.storage.getObject.bind(env.storage);
+    vi.spyOn(env.storage, 'getObject').mockImplementation(async (ctx, type, one) => {
+      const found = await read(ctx, type, one);
+      // By the time of the question, the note is about somebody who consents.
+      if (type === 'Note') await env.storage.updateObject(env.ctx, 'Note', id, { patient: a });
+      return found;
+    });
+    const { data } = await env.rest('POST', '/api/v1/actions/Edit', {}, { note: id, text: 'y' });
+    vi.restoreAllMocks();
+    expect(data.errors).toMatchObject([{ code: 'CONSENT_DENIED' }]);
+    expect(await env.storage.getObject(env.ctx, 'Note', id)).toMatchObject({ patient: a, text: 'x' });
+  });
+
   it('looks nothing up for a parameter of the wrong form', async () => {
     const id = await env.create('Note', { patient: a, text: 'x' });
-    const query = vi.spyOn(env.storage, 'queryObjects');
+    const [query, consenting] = [vi.spyOn(env.storage, 'queryObjects'), vi.spyOn(env.deps.access, 'allowing')];
     for (const input of [{ note: [id], text: 'y' }, { note: id, text: false }, { note: id, text: 'y', extra: 1 }]) {
       expect(await run('Edit', input)).toBe('INVALID_PARAM');
     }
-    expect(query).not.toHaveBeenCalled();
+    expect([query, consenting].map((asked) => asked.mock.calls.length)).toEqual([0, 0]);
+    query.mockRestore();
   });
 
   it('needs the consent of the subject a record is about, and refuses if it is unknown', async () => {
     const note = (props: Record<string, unknown>) => env.create('Note', props);
     expect(await run('Edit', { note: await note({ patient: a }), text: 'x' })).toBe('ok');
     expect(await run('Edit', { note: await note({ patient: refuses }), text: 'x' })).toBe('CONSENT_DENIED');
-    expect(await run('Edit', { note: await note({ text: 'no patient' }), text: 'x' })).toBe('CONSENT_DENIED');
+    // As it can be after the field has become required.
+    const table = `"${env.ctx.tenantId.split('-')[0]}"."note"`;
+    const nobody = await note({ patient: a, text: 'no patient' });
+    await env.storage.pool.query(`ALTER TABLE ${table} ALTER COLUMN "patient" DROP NOT NULL`);
+    await env.storage.pool.query(`UPDATE ${table} SET "patient" = NULL WHERE "_id" = $1`, [nobody]);
+    expect(await run('Edit', { note: nobody, text: 'x' })).toBe('CONSENT_DENIED');
   });
 
   it('asks everybody whom a list of records is about, also past one page of storage', async () => {
     const notes: string[] = [];
-    for (let i = 0; i <= 1000; i += 1) notes.push(await env.create('Note', { patient: a }));
-    const seen = async () => (await consentGateForType('Note', env.deps)!.filterIds(notes, 'u', T1)).size;
+    notes.push(...await env.createMany('Note', 1001, { patient: `'${a}'` }));
+    const seen = async () => (await env.deps.access.consenting({ tenantId: env.ctx.tenantId, userId: 'u' }, 'Note', notes)).size;
     expect(await seen()).toBe(1001);
     // An action takes 1,000 at most, and asks about the last of them too.
     expect([await run('Review', { notes }), await run('Review', { notes: notes.slice(1) })]).toEqual(['INVALID_PARAM', 'ok']);

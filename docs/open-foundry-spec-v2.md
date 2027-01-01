@@ -802,7 +802,7 @@ TTL auto-purge rules:
 
 ### 3.4 Transaction Semantics
 
-> **Partly built.** The PostgreSQL provider only. The in-memory provider, for tests and development, writes at once and has no isolation.
+> **Partly built.** The PostgreSQL provider only. The in-memory provider, for tests, writes at once and has no isolation.
 
 The SPI requires ACID transactions for all write operations. A single Action execution maps to a single transaction — all effects either commit together or roll back.
 
@@ -974,6 +974,7 @@ All state changes produce CloudEvents published to the event bus.
   "subject": "Patient/patient-abc-123",
   "time": "2026-02-06T14:30:00Z",
   "datacontenttype": "application/json",
+  "tenantid": "st-marys",
   "data": {
     "objectType": "Patient",
     "objectId": "patient-abc-123",
@@ -989,6 +990,8 @@ All state changes produce CloudEvents published to the event bus.
   }
 }
 ```
+
+`tenantid` is an extension attribute: two tenants can have objects with the same ID. An event of the platform without it is given to no subscriber.
 
 Event types:
 
@@ -1472,12 +1475,13 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
      └────┬──────┘
           │
      ┌────▼──────┐
-     │    Read    │  Everything that the manifest names, once. Then a
-     │            │  permission on what it changes beside the parameters
+     │    Read    │  Everything that the manifest names, once
      └────┬──────┘
           │
      ┌────▼──────┐
-     │  Consent   │  Of everybody whom any of that is about (7.3.2)
+     │  Consent   │  Of everybody whom a parameter is about (7.3.2).
+     │            │  Then the permission on what the action changes beside
+     │            │  the parameters, and then consent for all that it reaches
      └────┬──────┘
           │
      ┌────▼──────────┐
@@ -1524,7 +1528,7 @@ The platform core MAY be implemented in TypeScript, but CEL evaluation MUST use 
 2. On `createObject` and `createLink`, such a field gets its `@default`, if it has one (Section 2.3.4).
 3. In rules and in the data of events, both are `null`.
 4. An `updateObject` of which nothing remains writes nothing: no version, no history and no object event. Its target must exist all the same. The action is audited, and its side effects run.
-5. The ID of an object that does not exist, or is deleted, is refused with `INVALID_PARAM`. It does not count as left out.
+5. The ID of an object that does not exist, or is deleted, is refused like one that the caller may not use, with `AUTHORIZATION_DENIED`, and in development mode with `INVALID_PARAM`. It does not count as left out.
 
 **`deleteLink` filter resolution:** When an effect specifies `type: deleteLink` with a `filter` (rather than a direct link ID), the Action Executor resolves the filter to concrete link IDs before issuing the SPI `deleteLink(type, linkId)` call. Resolution steps:
 
@@ -1973,7 +1977,7 @@ Conflicts are logged as events (`openfoundry.sync.conflict`) with full details o
 
 ### 7.1 Access Control Model
 
-Open Foundry uses Relationship-Based Access Control (ReBAC), implemented via the OpenFGA model (Google Zanzibar). Permissions are derived from the ontology graph itself — not from static role tables.
+Open Foundry uses Relationship-Based Access Control (ReBAC), after the model of Google Zanzibar. Permissions are derived from the ontology graph itself — not from static role tables. The rules are written in the OpenFGA language, and checked in the database that holds the objects, by the same query that reads them. No OpenFGA server is needed.
 
 #### 7.1.1 Authorisation Model
 
@@ -2011,10 +2015,11 @@ type Patient @objectType {
 }
 ```
 
-> **Partly built.** A relation whose field holds an ID gives no access yet.
-
 1. Each relation to another object MUST have exactly one field with `@relation`, on the type that has the relation. The field leads to the type that the rule names. A pack where one is missing, or stands behind nothing, is refused.
 2. The field is a link, from either end, or holds an ID. A list of links counts with every link in it. A field with `history: true` is refused, since links that are over would still give access.
+3. Access through a link or a field is never stored by itself: it begins and ends with the link, or with the value of the field.
+
+**Grants.** What the rules define as `[user]`, such as `assigned`, is given to one user for one object, and taken away again, through the relationships API. The object has to be in the tenant of the caller, and a grant counts in that tenant only. A grant or its removal is stored together with its audit record, or not at all.
 
 #### 7.1.2 Permission Levels
 
@@ -2081,22 +2086,19 @@ Every generated ObjectType includes `_redactedFields: [String!]` and `_consentRe
 - **Aggregates** (REST and GraphQL): fields, `groupBy`, filter, and on REST the fields behind `orderBy` (GraphQL aggregates take no `orderBy`). Each name must be in the caller's visible set (`count(*)` names none); there is no system-field exemption. An `orderBy` may name the aggregate's outputs, by alias or by implicit name (`<fn>_<field>`, such as `count_*`), unless the name is also a declared field, which is then checked as that field.
 - **Search** (REST and GraphQL): named fields must be visible (`_id` as the primary field; no system-field exemption); a GraphQL search's `filter` follows the list rules. If such a caller names no fields, the API searches the visible, stored (not primary, `@computed` or `@link`), single-valued `String` properties whose names do not start with `_`. An empty list searches nothing: GraphQL `fields: []`, or a REST `fields` value with only separators (`fields=,`); an empty REST `fields=` counts as naming no fields. REST reads every `fields` parameter (`?fields=a&fields=b`, each comma-separated).
 
-The request is checked first, whether or not there is anything to see, and an empty result has one form: a count is 0, and a page states the offset that was asked for. Otherwise the answer would tell somebody who has permission that a person has refused. Consent is checked for no more than the first 1,000 records that match, or in a search the first 1,000 and as far as the page goes, up to 10,000. With more matches than that, totals, `truncated` and pages can still tell.
+The request is checked first, whether or not there is anything to see, and an empty result has one form: a count is 0, and a page states the offset that was asked for. Otherwise the answer would tell somebody who has permission that a person has refused. Totals, groups and pages cover only what the caller may see, however much matches.
 
 A hidden field is refused: REST answers 403 (`FORBIDDEN`), GraphQL with `extensions.openfoundry.code` `FORBIDDEN`. Callers without field restrictions are not checked, and their searches use the provider defaults (§8.1).
 
 #### 7.1.4 Permission Evaluation
 
-> **Partly built.** Which fields a user sees depends on the roles in their token and the pack's field permissions, not on OpenFGA.
-
 Every API request:
 
-1. Authenticates the caller (via OIDC token).
-2. Resolves the caller's identity to a `user` in the authorisation model.
-3. For each requested object, evaluates the OpenFGA check: `check(user:X, viewer, patient:Y)`.
-4. Filters the response to include only permitted objects; redacts impermissible fields per Section 7.1.3.
+1. Authenticates the caller (via OIDC token), which gives their user ID, roles and tenant.
+2. Reads only what the caller may see. The permission `viewer`, and the consent of everybody whom an object is about (Section 7.3), are conditions of the query itself, so that a list, its total, a search and an aggregate agree.
+3. Redacts fields per Section 7.1.3. Which fields a user sees depends on the roles in their token and the pack's field permissions, not on grants.
 
-Check latency target: < 5ms per check (OpenFGA is designed for this).
+An object that the tenant does not have is answered like one that the caller may not see, with `FORBIDDEN` (403), also if somebody once had a grant on it. In development mode, where everybody has every permission, asking for it by its ID is a 404.
 
 **Actions.** An ActionType says what its caller needs:
 
@@ -2114,34 +2116,17 @@ type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
 4. **What else the action changes** needs what its manifest says (Section 5.3).
 5. **Whether the objects belong together** is not a question of permission. A precondition has to check it, such as `sar.caseRef == investigationCase.id`.
 
-#### 7.1.5 Permission Check Batching
+#### 7.1.5 How Much a Check Costs
 
-> **Partly built.** There is no cache between requests, consent is looked up for each subject, and the objects at the other end of links are checked one by one.
+> **Partly built.** Totals of objects are exact. For a user who sees tens of thousands of objects among a million, that takes seconds. A total and its page are two queries, and can differ for a moment while somebody writes. The total of a list of links is at most 1,000, or as far as the page goes.
 
-List queries can generate a large number of permission checks (N objects x M fields). To meet latency targets, the Security Layer MUST implement batching and pre-filtering strategies:
+1. A list, a search or an aggregate MUST be answered by queries that hold the conditions of Section 7.1.4, not by reading first and filtering after. The objects at the other ends of a page of links are checked by one query for each type.
+2. The query starts from what the user was given if that is little, and otherwise from the objects.
+3. Nothing is kept from one request to the next, so that a change counts from the next request on. Within a request, whether somebody may see an object at the other end of a link is asked once. At each event of a subscription it is asked again.
 
-1. **Batch checks:** The Security Layer MUST use OpenFGA's `ListObjects` API to pre-compute the set of accessible object IDs for the requesting user and object type, then intersect this set with query results. This replaces per-object `Check` calls with a single `ListObjects` call per query.
-2. **Field-level caching:** Field-level permission results are cached per (user, role-set, object-type) tuple for the duration of a request. Within a single request, if a user can see `Patient.name` on one patient, they can see it on all patients (field permissions are schema-level, not instance-level).
-3. **Warm cache:** For frequently-accessed role/type combinations, the Security Layer SHOULD maintain a short-lived (TTL: 30s) local cache of `ListObjects` results to avoid redundant OpenFGA calls across concurrent requests from the same user.
-4. **Consent pre-filter:** When the consent manager is active, the Query Layer SHOULD issue a batch consent check for all data-subject IDs in the result set before assembling the response, rather than checking consent per-object sequentially.
+#### 7.1.6 If a Check Cannot Be Made
 
-#### 7.1.6 Security Layer Circuit Breaker
-
-> **Not built.** If OpenFGA or the consent store cannot be reached, requests fail. The evaluator has a circuit breaker.
-
-The Security Layer MUST implement circuit breaker logic for its external dependencies (OpenFGA, consent store, OIDC provider) to prevent cascade failures when a dependency becomes unavailable or degraded.
-
-Circuit breaker states:
-
-1. **Closed** (normal): Requests flow to the dependency. The breaker monitors error rate and latency.
-2. **Open** (tripped): The dependency has exceeded the failure threshold. All requests fail immediately with a structured error (`AUTH_SERVICE_UNAVAILABLE`, `CONSENT_SERVICE_UNAVAILABLE`) rather than waiting for timeouts. The breaker enters this state when the error rate exceeds a configurable threshold (default: 50% over a 30-second window).
-3. **Half-open** (probing): After a configurable cooldown (default: 15 seconds), the breaker allows a single probe request. If it succeeds, the breaker returns to Closed. If it fails, the breaker returns to Open.
-
-Fail-closed policy:
-
-- When the OpenFGA circuit is open, all permission checks return **denied**. The system does not degrade to "allow all" — it fails closed.
-- When the consent circuit is open, consent-protected operations return `CONSENT_SERVICE_UNAVAILABLE` unless an emergency override policy is enabled (see Section 12.4 degraded mode).
-- Circuit breaker state transitions emit `openfoundry.security.circuit_breaker` events and are visible in the health endpoint (Section 3.1).
+Permissions, grants and consent are in the same database as the objects. If it cannot be reached, a request fails with an error of the category `system`; nothing is shown, and no action is run. The system MUST NOT degrade to allowing what it cannot check. A token is verified with the keys of the identity provider, and refused if there are none.
 
 ### 7.2 Audit Trail
 
@@ -2252,29 +2237,19 @@ Audit query access MUST be restricted to users with the `audit:read` permission.
 
 ### 7.3 Consent Management
 
-> **Partly built.** `restrictions` is not used. There is no API to read consent records or manage opt-outs.
+> **Partly built.** There is no API to read consent records or manage opt-outs.
 
 Every decision is kept, with the type and ID of the person, the purpose, the evidence, and who recorded it and when. The last one for a person and purpose counts. A decision is only taken for somebody whom the tenant has, deleted or not.
 
 The consent layer is **integrated into the Action and Query execution pipelines** (not a standalone bolt-on). When activated by a Domain Pack, consent checks run as part of every data access operation.
 
+Whether somebody consents is part of the checks of Section 7.1.4. What the packs and the API record goes through:
+
 ```typescript
 interface ConsentManager {
-  // Single-subject operations
-  checkConsent(subject: ConsentSubject, purpose: DataPurpose, requestor: string): Promise<ConsentDecision>;
-  recordConsent(subject: ConsentSubject, purpose: DataPurpose, decision: 'GRANT' | 'DENY', evidence?: string): Promise<void>;
-  revokeConsent(subject: ConsentSubject, purpose: DataPurpose, reason: string): Promise<RevocationResult>;
-  getConsentRecord(subject: ConsentSubject): Promise<ConsentRecord[]>;
-
-  // Batch operations (for list query pre-filtering)
-  checkConsentBatch(subjects: ConsentSubject[], purpose: DataPurpose, requestor: string): Promise<ConsentDecision[]>;
-}
-
-interface ConsentDecision {
-  allowed: boolean;
-  purpose: DataPurpose;
-  basis: 'explicit_consent' | 'legitimate_interest' | 'legal_obligation' | 'vital_interest';
-  restrictions?: FieldRestriction[];  // Fields that MUST be redacted even if consent is granted
+  // Part of the transaction, and rolled back with it
+  recordConsent(subject: ConsentSubject, purpose: DataPurpose, decision: 'GRANT' | 'DENY', evidence: string | undefined,
+                tenantId: string, txn: Transaction, recordedBy: string): Promise<void>;
 }
 
 // What data is used for, such as DIRECT_CARE or KYC. The packs name the purposes.
@@ -2300,20 +2275,18 @@ consentPurposes:           # what else consent can be recorded for
 3. A LinkType with such a person at exactly one end MUST have `aboutSubject`. `REQUIRED` and `OPTIONAL` make the object at the other end a record about them; `NONE` does not.
 4. The fields of a LinkType cannot refer to objects.
 
-> **Partly built.** `aboutSubject` is checked, but only a reference in a field makes a record one about a person so far.
-
 #### 7.3.1 Consent in the Query Pipeline
 
 > **Partly built.** A FHIR or CDM read of one record is refused (403) instead of giving a reduced record.
 
-For read operations, the consent check runs **after** the ReBAC permission check and **before** the response is assembled:
+For read operations, consent is a condition of the query beside the permission (Section 7.1.4):
 
-1. ReBAC check determines which objects the user can access.
-2. For each accessible object that represents a data subject (e.g., Patient), or that stores a reference to one in a field (e.g., `DischargeRecord.patient`), the consent manager checks whether the data subject has consented to the stated purpose. Objects of any other type have no data subject and are not subject to consent.
+1. Without permission, nothing is said about consent.
+2. An object is about a data subject if it is one (e.g., Patient), refers to one in a field (e.g., `DischargeRecord.patient`), or has a link to one whose type says so with `aboutSubject`. Everybody whom it is about has to consent, each for the purpose of their type. If a field or link that is required leads to nobody, the object is withheld. Objects of any other type have no data subject and are not subject to consent.
 3. If consent is denied, the object is either excluded from results (for list queries) or returned with all fields redacted except the identifier (if the client asked for it by that identifier), with `_consentRestricted: true`. This field is part of the generated schema (see Section 8.1.1).
 4. A link needs permission for the objects at both its ends, and the consent of a data subject at either, whichever end it is listed from: it says that both exist. Otherwise it is left out, and so is the object that a field leads to. Fields that follow links from a withheld object return nothing.
-   A history leaves out the versions of a record that were about somebody who refuses, and keeps the numbers of the others, by which they are found in the audit. So a gap tells that a version is withheld, but not whom it was about.
-5. An aggregate covers only objects whose subjects consent. Each matching object has to be checked, so an aggregate over more than 1,000 of a type that consent applies to is refused with `AGGREGATE_TOO_LARGE` rather than answered in part.
+   A history leaves out the versions of a record that were about somebody who refuses, checked with the people whom the version names and those to whom links lead now, and keeps the numbers of the others, by which they are found in the audit. So a gap tells that a version is withheld, but not whom it was about.
+5. Lists, totals, searches and aggregates cover only objects whose subjects consent, however many match.
 
 #### 7.3.2 Consent in the Action Pipeline
 
@@ -2321,32 +2294,19 @@ For write operations, the consent check is a dedicated step in the execution pip
 
 #### 7.3.3 Legitimate-Relationship Exemption (NHS Direct Care)
 
-A pack can name an **`exemption`** for a type of person: a permission of that type. Whoever has it on the subject needs no recorded decision for the purpose of the type. It is **off by default** and enabled per deployment (`CONSENT_DIRECT_CARE_EXEMPTION`). For now only one type can have an exemption that is enabled; with more the gateway does not start. The NHS pack names `viewer`, which is the direct-care exemption under Section 251 of the NHS Act 2006; the mechanism itself is purpose-agnostic. It MAY be overridden by subject-level opt-outs (e.g. the NHS National Data Opt-Out service).
+A pack can name an **`exemption`** for a type of person: a permission of that type. Whoever has it on the subject needs no recorded decision for the purpose of the type. It is **off by default** and enabled per deployment (`CONSENT_DIRECT_CARE_EXEMPTION`). A recorded refusal wins over it. For now only one type can have an exemption that is enabled; with more the gateway does not start. The NHS pack names `viewer`, which is the direct-care exemption under Section 251 of the NHS Act 2006; the mechanism itself is purpose-agnostic. It MAY be overridden by subject-level opt-outs (e.g. the NHS National Data Opt-Out service).
 
 #### 7.3.4 Consent Revocation
 
-> **Not built.** A `DENY` decision can be recorded, but nothing described here follows from it.
+> **Partly built.** Nothing is published when somebody refuses, and a subscription stays open, without showing anything more about them.
 
-When consent is revoked via `revokeConsent`, the system MUST ensure the revocation takes effect promptly and consistently:
+Consent is taken back by recording a `DENY`:
 
-```typescript
-interface RevocationResult {
-  subjectId: string;
-  purpose: DataPurpose;
-  revokedAt: DateTime;
-  activeSessions: number;    // Count of in-flight requests that may still use prior consent
-  subscriptionsTerminated: number;  // Active subscriptions closed due to revocation
-}
-```
-
-Revocation semantics:
-
-1. **Cache invalidation:** `revokeConsent` MUST immediately invalidate any cached consent decisions for the subject and purpose. The consent manager's internal cache (if any) and the Security Layer's request-scoped cache (Section 7.1.5) MUST both be purged.
-2. **In-flight requests:** Requests that have already passed the consent check but are still assembling a response are NOT retroactively aborted. Revocation takes effect on the next request boundary.
-3. **Active subscriptions:** Any WebSocket subscriptions delivering data about the revoked subject for the revoked purpose MUST be terminated with a `CONSENT_REVOKED` close reason. The subscriber receives a final message indicating the subscription was closed due to consent change.
-4. **Audit:** Revocation produces an audit record with `operation.type: 'consent_revoked'`, including the previous consent state, the revocation reason, and a count of affected subscriptions.
-5. **Event emission:** A `openfoundry.consent.revoked` event is published, enabling downstream consumers to react (e.g., purging cached query results).
-6. **Idempotency:** Revoking consent that was not previously granted is a no-op and returns a `RevocationResult` with `activeSessions: 0`.
+1. **From the next request on** it counts everywhere, as no decision is kept in a cache. What has passed its check before may still be answered.
+2. **Waiting for grants.** A refusal through the API is stored only once grants and decisions that the API is storing in the tenant at the time are done.
+3. **Active subscriptions.** Each event is checked when it is delivered. Subscriptions that deliver data about the subject SHOULD be terminated with a `CONSENT_REVOKED` close reason.
+4. **Audit:** a decision through the API is stored together with its audit record, or not at all. That of an action is stored with the action, whose audit record follows (Section 5.3).
+5. **Event emission:** An `openfoundry.consent.revoked` event SHOULD be published, enabling downstream consumers to react (e.g., purging cached query results).
 
 #### 7.3.5 What a Refusal Does Not Stop
 
@@ -2390,7 +2350,7 @@ Tenant model contract:
 
 1. Every request MUST carry a required `tenantId` resolved from auth context or API key scope.
 2. SPI reads/writes are tenant-scoped and MUST reject missing/invalid tenant context.
-3. Security tuples (OpenFGA) are isolated per tenant (separate store or strict tenant prefixing with isolation guarantees).
+3. A grant belongs to one tenant, and gives access to an object of that tenant only, also if another has an object with the same ID.
 4. Event topics/streams include tenant partition keys; consumers MUST subscribe within tenant scope only.
 5. Audit and lineage records include `tenantId` and are queryable only within tenant boundary.
 6. Federation is instance-to-instance and tenant-scoped; cross-tenant federation within the same instance is forbidden unless explicitly bridged by an admin-controlled export workflow.
@@ -2593,27 +2553,20 @@ GET /health
   "timestamp": "2026-02-06T14:30:00Z",
   "subsystems": {
     "storage":       { "status": "HEALTHY", "latencyMs": 2 },
-    "openfga":       { "status": "HEALTHY", "latencyMs": 3 },
-    "eventBus":      { "status": "HEALTHY", "latencyMs": 5 },
+    "eventBus":      { "status": "DEGRADED", "latencyMs": 450, "message": "Elevated latency" },
     "rules":         { "status": "HEALTHY", "latencyMs": 1 },
-    "consentStore":  { "status": "DEGRADED", "latencyMs": 450, "message": "Elevated latency" },
     "syncEngine":    { "status": "HEALTHY", "connectors": { "healthy": 1, "unhealthy": 0 } },
     "auditStore":    { "status": "HEALTHY", "latencyMs": 4 }
-  },
-  "circuitBreakers": {
-    "openfga": "CLOSED",
-    "consentStore": "HALF_OPEN"
   }
 }
 ```
 
 Health endpoint contract:
 
-1. **Aggregate status** is the worst status across all subsystems: `HEALTHY` if all are healthy, `DEGRADED` if any subsystem is degraded, `UNHEALTHY` if any critical subsystem (storage, openfga) is down.
+1. **Aggregate status** is the worst status across all subsystems: `HEALTHY` if all are healthy, `DEGRADED` if any subsystem is degraded, `UNHEALTHY` if any critical subsystem (storage) is down.
 2. The endpoint MUST respond within 5 seconds. Subsystem health checks that do not respond within 3 seconds are reported as `TIMEOUT`.
 3. The endpoint is unauthenticated (for load balancer probes) but returns only status information, never data. A separate authenticated `/health/detail` endpoint MAY expose additional diagnostics (connection pool stats, queue depths).
-4. Circuit breaker states (Section 7.1.6) are included for operational visibility.
-5. HTTP status codes: `200` for HEALTHY, `200` for DEGRADED (service is still accepting requests), `503` for UNHEALTHY.
+4. HTTP status codes: `200` for HEALTHY, `200` for DEGRADED (service is still accepting requests), `503` for UNHEALTHY.
 
 ### 8.3 FHIR R4 API
 
@@ -2752,14 +2705,14 @@ Codes of the platform:
 
 | Category | Codes |
 |---|---|
-| `validation` | `VALIDATION_ERROR`, `INVALID_FILTER`, `INVALID_ARGUMENT`, `INVALID_OPERATION`, `INVALID_PARAM`, `INVALID_RELATION`, `INVALID_LINK_TYPE`, `NO_CONSENT_SUBJECTS`, `INVALID_SUBJECT_TYPE`, `INVALID_PURPOSE`, `INVALID_DECISION`, `MISSING_REQUIRED_PARAM`, `MISSING_QUERY`, `UNKNOWN_ACTION`, `SCHEMA_VIOLATION`, `REFERENTIAL_INTEGRITY`, `AGGREGATE_TOO_LARGE`, `QUERY_TOO_COMPLEX` |
+| `validation` | `VALIDATION_ERROR`, `INVALID_FILTER`, `INVALID_ARGUMENT`, `INVALID_OPERATION`, `INVALID_PARAM`, `INVALID_RELATION`, `INVALID_LINK_TYPE`, `NO_CONSENT_SUBJECTS`, `INVALID_SUBJECT_TYPE`, `INVALID_PURPOSE`, `INVALID_DECISION`, `MISSING_REQUIRED_PARAM`, `MISSING_QUERY`, `UNKNOWN_ACTION`, `SCHEMA_VIOLATION`, `REFERENTIAL_INTEGRITY`, `QUERY_TOO_COMPLEX` |
 | `authorization` | `UNAUTHENTICATED`, `UNAUTHORIZED`, `FORBIDDEN`, `AUTHORIZATION_DENIED` |
-| `consent` | `CONSENT_DENIED`, `CONSENT_UNKNOWN` |
+| `consent` | `CONSENT_DENIED` |
 | `conflict` | `PRECONDITION_FAILED`, `PRECONDITION_EVAL_ERROR`, `EFFECT_EXECUTION_ERROR`, `CARDINALITY_VIOLATION`, `VERSION_CONFLICT`, `OPTIMISTIC_LOCK_FAILED` |
 | `rate_limit` | `RATE_LIMITED` |
 | `quota` | `QUOTA_EXCEEDED` |
 | `not_found` | `NOT_FOUND`, `OBJECT_NOT_FOUND`, `LINK_NOT_FOUND`, `TYPE_NOT_FOUND`, `OBJECT_SET_NOT_FOUND`, `MANIFEST_NOT_FOUND` |
-| `system` | `INTERNAL_ERROR`, `PROVIDER_ERROR`, `NOT_CONFIGURED`, `CONSENT_NOT_CONFIGURED`, `CONSENT_WRITE_FAILED`, `RELATIONSHIP_WRITE_FAILED` |
+| `system` | `INTERNAL_ERROR`, `PROVIDER_ERROR`, `NOT_CONFIGURED`, `CONSENT_WRITE_FAILED`, `RELATIONSHIP_WRITE_FAILED` |
 | `timeout` | `OPERATION_TIMEOUT` |
 
 None of them goes away or changes its category within a major version; new ones can come. A storage provider may add its own.
@@ -3201,12 +3154,12 @@ Cross-layer conformance tests validate API contracts and app-builder behaviour:
 
 > **Partly built.** Only the security suite runs in production mode. The other two use the development setup, which still checks tokens, hidden fields and consent, and evaluates rules.
 
-A development deployment (`NODE_ENV=development`; anything else is production) runs **allow-all stubs** for fast local iteration: the OpenFGA client and security layer permit everything, and an absent `Authorization` header yields a synthetic admin user. Functional tests that run in this mode therefore **do not** exercise authentication, ReBAC authorization, field redaction, or consent enforcement — those layers are inert.
+A development deployment (`NODE_ENV=development`; anything else is production) gives **everybody every permission** for fast local iteration, and an absent `Authorization` header yields a synthetic admin user. It needs PostgreSQL as production does. Functional tests that run in this mode therefore **do not** exercise authentication or ReBAC authorization. Consent counts in both modes.
 
-Conformance therefore REQUIRES a set of enforcement tests that run against `NODE_ENV=production` with real OIDC (token validation) and a real OpenFGA model loaded into a store. These verify the guarantees dev mode bypasses:
+Conformance therefore REQUIRES a set of enforcement tests that run against `NODE_ENV=production` with real OIDC (token validation) and the permission rules of the packs. These verify the guarantees dev mode bypasses:
 
 1. **Authentication** — requests with no token or an invalid token are rejected (`401`); a valid token is accepted.
-2. **Authorization filtering** — an authenticated principal sees only objects it has a `viewer` path to: list endpoints filter via `listObjects` and direct reads `check`, so an object the principal cannot view is absent from lists and returns `403` on direct read. A grant written through the governed relationships API flips a previously-denied read to allowed.
+2. **Authorization filtering** — an authenticated principal sees only objects it has a `viewer` path to: an object the principal cannot view is absent from lists and returns `403` on direct read. A grant written through the governed relationships API flips a previously-denied read to allowed.
 3. **Capability gating** — a deployment whose loaded packs declare neither `fhir` nor `cdm` returns `404` on `/fhir/*` and `/api/v1/cdm/*` and omits the `cdm*` GraphQL fields.
 4. **Open consent vocabulary** — the recordable consent purposes are deployment-configured (Section 7.3); a purpose outside the configured vocabulary is rejected, and a request omitting a purpose falls back to the configured default.
 
@@ -3228,7 +3181,7 @@ Open Foundry ships as a set of OCI-compliant container images.
 | `api-gateway` | GraphQL/REST/FHIR API | Horizontal (stateless) |
 | `action-executor` | Action validation and effect execution | Horizontal (stateless) |
 | `sync-engine` | Connector runtime, CDC pipeline | Horizontal (per-connector) |
-| `security-service` | OpenFGA integration, token validation, consent | Horizontal (stateless) |
+| `security-service` | Token validation, hidden fields, audit | Horizontal (stateless) |
 | `audit-writer` | Append-only audit log writer | Horizontal (stateless) |
 | `federation-gateway` | Cross-instance communication | Horizontal (stateless) |
 | `event-bus` | Kafka/RedPanda (or external) | Per vendor guidance |
@@ -3340,7 +3293,7 @@ Degraded mode requirements:
 | Encryption at rest | AES-256 |
 | Encryption in transit | TLS 1.3 |
 | Authentication | OIDC / SAML 2.0 / mTLS |
-| Authorisation | ReBAC via OpenFGA |
+| Authorisation | ReBAC, checked in the database that holds the objects |
 | Consent | Integrated into query and action pipelines when Domain Pack activates it |
 | API abuse protection | Rate limits, quotas, GraphQL complexity limits |
 | Browser hardening | Explicit CORS allowlists and CSP for hosted UI surfaces |
@@ -3502,9 +3455,8 @@ openfoundry/
 │   ├── security/                # Security Layer
 │   │   ├── src/
 │   │   │   ├── auth/            # OIDC/SAML integration
-│   │   │   ├── authz/           # OpenFGA integration, model generation
-│   │   │   ├── audit/           # Audit trail writer
-│   │   │   └── consent/         # Consent management (pipeline-integrated)
+│   │   │   ├── authz/           # Which fields somebody sees
+│   │   │   └── audit/           # Audit trail writer
 │   │   └── package.json
 │   ├── api/                     # Query & API Layer
 │   │   ├── src/

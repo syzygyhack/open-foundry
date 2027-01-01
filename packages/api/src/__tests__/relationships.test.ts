@@ -1,40 +1,36 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-  buildGrantAllowlist,
   generateRelationshipRoutes,
+  grantableOf,
   type GrantAllowlist,
 } from '../relationships/router.js';
+import { parseAccessRules } from '@openfoundry/odl';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import { logger } from '../logger.js';
 import { fakeTransactions } from './fake-transactions.js';
 import type { ApiDependencies, ResolverContext, AuthenticatedUserInfo } from '../graphql/types.js';
 import type { RestRoute } from '../rest/types.js';
 
-// ─── buildGrantAllowlist ───
-
-describe('buildGrantAllowlist', () => {
-  it('includes only directly-assignable [user] relations', () => {
-    const model: Parameters<typeof buildGrantAllowlist>[0] = {
-      type_definitions: [
-        {
-          type: 'patient',
-          metadata: {
-            relations: {
-              clinician: { directly_related_user_types: [{ type: 'user' }] },
-              nurse_in_charge: { directly_related_user_types: [{ type: 'user' }] },
-              admitted_to: { directly_related_user_types: [{ type: 'ward' }] }, // link, not user
-              viewer: { directly_related_user_types: [] }, // computed
-            },
-          },
-        },
-        { type: 'ward', metadata: { relations: { assigned: { directly_related_user_types: [{ type: 'user' }] } } } },
-        { type: 'bed', metadata: { relations: { bed_in_ward: { directly_related_user_types: [{ type: 'ward' }] } } } },
-      ],
-    };
-    const allow = buildGrantAllowlist(model);
-    expect([...(allow.get('patient') ?? [])].sort()).toEqual(['clinician', 'nurse_in_charge']);
-    expect([...(allow.get('ward') ?? [])]).toEqual(['assigned']);
-    expect(allow.has('bed')).toBe(false); // only [ward] relation → not grantable
+describe('what a user can be given', () => {
+  it('is what the rules define as [user], alone or among others', () => {
+    const rules = parseAccessRules(`model
+  schema 1.1
+type user
+type ward
+  relations
+    define assigned: [user]
+type bed
+  relations
+    define in_ward: [ward]
+    define viewer: assigned from in_ward
+type patient
+  relations
+    define clinician: [user]
+    define admitted_to: [ward]
+    define editor: [user] or clinician
+    define viewer: clinician or assigned from admitted_to
+`);
+    expect(grantableOf(rules)).toEqual(new Map([['ward', new Set(['assigned'])], ['patient', new Set(['clinician', 'editor'])]]));
   });
 });
 
@@ -45,8 +41,8 @@ function mockUser(roles: string[]): AuthenticatedUserInfo {
 }
 
 function mockDeps(granterRoles?: readonly string[]) {
-  const writeRelationship = vi.fn().mockResolvedValue(undefined);
-  const deleteRelationship = vi.fn().mockResolvedValue(undefined);
+  const add = vi.fn().mockResolvedValue(undefined);
+  const remove = vi.fn().mockResolvedValue(undefined);
   const auditWrite = vi.fn().mockResolvedValue(undefined);
   const query = vi.fn(async (_type: string, filter: { value: string }, _options: unknown, ctx: { tenantId: string }) => ({
     items: filter.value === 'p-1' && ctx.tenantId === 'default' ? [{ _id: 'p-1' }] : [],
@@ -54,11 +50,11 @@ function mockDeps(granterRoles?: readonly string[]) {
   const deps = {
     schema: { objectTypes: [{ name: 'Patient' }] },
     objectManager: { query },
-    authorizationService: { writeRelationship, deleteRelationship },
+    grants: { add, remove },
     ...fakeTransactions(auditWrite),
     ...(granterRoles ? { granterRoles } : {}),
   } as unknown as ApiDependencies;
-  return { deps, query, writeRelationship, deleteRelationship, auditWrite };
+  return { deps, query, add, remove, auditWrite };
 }
 
 function ctxFor(roles: string[]): ResolverContext {
@@ -74,6 +70,8 @@ const ALLOW: GrantAllowlist = new Map([
   ['ward', new Set(['assigned'])],
 ]);
 
+const given = (userId: string) => [{ tenantId: 'default', objectType: 'Patient', objectId: 'p-1', relation: 'clinician', userId }, 'caller-1', expect.anything()] as const;
+
 function grantRoute(routes: RestRoute[]) { return routes.find((r) => r.method === 'POST')!; }
 function revokeRoute(routes: RestRoute[]) { return routes.find((r) => r.method === 'DELETE')!; }
 
@@ -87,7 +85,7 @@ describe('relationship grant/revoke routes', () => {
   it('grants a directly-assignable relation for an authorized caller', async () => {
     const res = await grantRoute(routes).handler({ body } as never, ctxFor(['admin']));
     expect(res.status).toBe(200);
-    expect(d.writeRelationship).toHaveBeenCalledWith('user:alice', 'clinician', 'patient:p-1');
+    expect(d.add).toHaveBeenCalledWith(...given('alice'));
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
       operation: expect.objectContaining({ type: 'link', objectType: 'patient', objectId: 'p-1' }),
       detail: expect.objectContaining({ result: 'success' }),
@@ -95,7 +93,6 @@ describe('relationship grant/revoke routes', () => {
   });
 
   it('refuses an object of another tenant, or none, for grant and revoke alike', async () => {
-    // Tuples carry no tenant: an admin of one could give access to another's.
     const other = ctxFor(['admin']);
     other.requestContext.tenantId = 'other';
     const attempts = [
@@ -106,8 +103,8 @@ describe('relationship grant/revoke routes', () => {
       const res = await route.handler({ body: b } as never, ctx);
       expect(res.status).toBe(404);
     }
-    expect(d.writeRelationship).not.toHaveBeenCalled();
-    expect(d.deleteRelationship).not.toHaveBeenCalled();
+    expect(d.add).not.toHaveBeenCalled();
+    expect(d.remove).not.toHaveBeenCalled();
     expect(d.auditWrite).toHaveBeenCalledTimes(3);
     // What was typed can be anything, an address too.
     expect(d.auditWrite).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -122,12 +119,11 @@ describe('relationship grant/revoke routes', () => {
 
   it('gives the reason of a failed write neither to the caller nor to the audit', async () => {
     const log = vi.spyOn(logger, 'error');
-    d.writeRelationship.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.7:8080'));
+    d.add.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.7:8080'));
     const res = await grantRoute(routes).handler({ body } as never, ctxFor(['admin']));
     expect(res.status).toBe(500);
     expect(JSON.stringify(res.body)).not.toContain('10.0.0.7');
     expect(log).toHaveBeenCalledWith(expect.objectContaining({ err: expect.objectContaining({ message: expect.stringContaining('10.0.0.7') }) }), expect.any(String));
-    // It may have been written all the same.
     expect(d.auditWrite.mock.calls).toMatchObject([[{
       code: 'RELATIONSHIP_WRITE_FAILED', operation: { objectId: body.objectId }, detail: { result: 'error', relation: body.relation, subject: 'user:alice' },
     }]]);
@@ -150,13 +146,23 @@ describe('relationship grant/revoke routes', () => {
 
   it('normalises an already-qualified user string', async () => {
     await grantRoute(routes).handler({ body: { ...body, user: 'user:bob' } } as never, ctxFor(['admin']));
-    expect(d.writeRelationship).toHaveBeenCalledWith('user:bob', 'clinician', 'patient:p-1');
+    expect(d.add).toHaveBeenCalledWith(...given('bob'));
+  });
+
+  it.each(['', '   ', 'user:', 'user: ', '*', 'user:*', 'ward:w1', 'ward:w1#assigned', 'user:a#b'])('refuses %j, which is not one user', async (user) => {
+    for (const route of [grantRoute(routes), revokeRoute(routes)]) expect((await route.handler({ body: { ...body, user } } as never, ctxFor(['admin']))).status).toBe(400);
+    expect([d.add.mock.calls, d.remove.mock.calls]).toEqual([[], []]);
+  });
+
+  it('takes a colon within the ID of a user who is named as one', async () => {
+    await grantRoute(routes).handler({ body: { ...body, user: 'user:idp:7' } } as never, ctxFor(['admin']));
+    expect(d.add).toHaveBeenCalledWith(...given('idp:7'));
   });
 
   it('denies a caller without a granter role (403) and audits the denial', async () => {
     const res = await grantRoute(routes).handler({ body } as never, ctxFor(['clinician']));
     expect(res.status).toBe(403);
-    expect(d.writeRelationship).not.toHaveBeenCalled();
+    expect(d.add).not.toHaveBeenCalled();
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
       tenantId: 'default', code: 'FORBIDDEN', operation: { type: 'link', objectType: 'patient' }, detail: { result: 'denied', relation: body.relation },
     }));
@@ -167,7 +173,7 @@ describe('relationship grant/revoke routes', () => {
     // deployment opts in via deps.granterRoles.
     const res = await grantRoute(routes).handler({ body } as never, ctxFor(['nurse_in_charge']));
     expect(res.status).toBe(403);
-    expect(d.writeRelationship).not.toHaveBeenCalled();
+    expect(d.add).not.toHaveBeenCalled();
   });
 
   it('honours configured granterRoles (deps.granterRoles) for non-NHS/NHS deployments', async () => {
@@ -175,7 +181,7 @@ describe('relationship grant/revoke routes', () => {
     const configuredRoutes = generateRelationshipRoutes(configured.deps, ALLOW);
     const res = await grantRoute(configuredRoutes).handler({ body } as never, ctxFor(['nurse_in_charge']));
     expect(res.status).toBe(200);
-    expect(configured.writeRelationship).toHaveBeenCalledWith('user:alice', 'clinician', 'patient:p-1');
+    expect(configured.add).toHaveBeenCalledWith(...given('alice'));
   });
 
   it('rejects a non-grantable relation (400) without writing', async () => {
@@ -183,7 +189,7 @@ describe('relationship grant/revoke routes', () => {
       { body: { ...body, relation: 'can_admit' } } as never, ctxFor(['admin']),
     );
     expect(res.status).toBe(400);
-    expect(d.writeRelationship).not.toHaveBeenCalled();
+    expect(d.add).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown object type (400)', async () => {
@@ -200,10 +206,10 @@ describe('relationship grant/revoke routes', () => {
     expect(res.status).toBe(400);
   });
 
-  it('revokes via deleteRelationship + unlink audit', async () => {
+  it('revokes, with an unlink audit record', async () => {
     const res = await revokeRoute(routes).handler({ body } as never, ctxFor(['admin']));
     expect(res.status).toBe(200);
-    expect(d.deleteRelationship).toHaveBeenCalledWith('user:alice', 'clinician', 'patient:p-1');
+    expect(d.remove).toHaveBeenCalledWith(given('alice')[0], expect.anything());
     expect(d.auditWrite).toHaveBeenCalledWith(expect.objectContaining({
       operation: expect.objectContaining({ type: 'unlink' }),
     }));

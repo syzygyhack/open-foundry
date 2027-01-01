@@ -1,15 +1,7 @@
 /**
- * Consent-record API — v0.2.0 Epic A2.
- *
- * Governed surface to record a consent decision, replacing the documented
- * footgun where integrators INSERT GRANT rows directly into
- * `consent.consent_records`. Wraps `ConsentService.recordConsent` (a raw
- * `store.put` with no auth/audit) with a granter-role gate and an audit record
- * per write (and per denial).
- *
- * NOTE: this does not change the relationship exemption that a pack can name for its
- * data subjects: a first admission still needs a recorded decision, or a relation to
- * the patient that was there before.
+ * Records what somebody decided about their consent. Only for who holds a recorder role (`admin`, unless the
+ * deployment says otherwise). Every decision and every refusal to take one is audited, and a decision is not
+ * recorded if that cannot be stored.
  */
 
 import type { ConsentSubject, ERROR_CODES, Transaction } from '@openfoundry/spi';
@@ -17,7 +9,7 @@ import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import type { RestRoute, RestRequest, RestResponse } from '../rest/types.js';
 import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';
-import { auditFailure, isStored, together } from '../together.js';
+import { auditFailure, isStored } from '../together.js';
 
 /**
  * Generic default roles permitted to record consent. `admin` is the universal
@@ -97,10 +89,6 @@ export async function applyConsentRecord(
     return { ok: false, code: 'FORBIDDEN', category: 'authorization', message: `Not permitted to record consent (requires one of: ${recorderRoles.join(', ')}).` };
   }
 
-  if (!deps.consentService) {
-    return { ok: false, code: 'CONSENT_NOT_CONFIGURED', category: 'system', message: 'Consent service is not configured.' };
-  }
-
   // A decision for an ID that was mistyped would be lost, and nobody would know.
   const ctx = { tenantId, actorId: actor.id, ...(traceId ? { traceId } : {}) };
   if (!(await isStored(deps, deps.schema.objectTypes.find((o) => o.name === type)!, id, ctx))) {
@@ -110,7 +98,7 @@ export async function applyConsentRecord(
 
   const { consentService } = deps;
   try {
-    await together(deps, ctx, async (txn) => {
+    await deps.access.change({ tenantId, userId: actor.id }, [{ kind: 'decision', decision: decision === 'GRANT' ? 'granted' : 'refused' }], async (txn) => {
       await consentService.recordConsent(subject, purpose, decision, evidence, tenantId, txn, actor.id);
       await audit(true, undefined, 'success', txn);
     });

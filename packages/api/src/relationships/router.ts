@@ -1,33 +1,19 @@
 /**
- * Relationship (care-team) grant/revoke API — v0.2.0 Epic A1.
+ * Gives users a relation to an object, and takes it away: those that the permission rules define as `[user]`, such
+ * as patient.clinician or ward.assigned. What follows from a link or a field, such as patient.admitted_to, nobody
+ * gives: it is there as long as they are.
  *
- * Governed surface for the direct `[user]` ReBAC grants that the action pipeline
- * does NOT auto-mint. Link-derived tuples (e.g. AdmittedTo→admitted_to,
- * BedInWard→bed_in_ward) are already synced by the action executor
- * (syncLinkTuple); what has no in-platform write surface are the directly-
- * assignable user relations the FGA model declares — e.g. patient.clinician,
- * patient.nurse_in_charge, ward.assigned. Without them, can_admit/discharge/
- * transfer fail at the authorize stage and integrators must write tuples out of
- * band. This API closes that footgun.
- *
- * Hardened per review:
- * - allowlist: ONLY relations declared as directly-assignable to `user` in the
- *   merged FGA model may be granted (never computed relations like can_admit,
- *   never link-typed direct relations like admitted_to). Pack-agnostic.
- * - authorization: the caller must hold a granter role (generic default
- *   `admin`; configurable per deployment via deps.granterRoles, e.g. an NHS
- *   deployment adds nurse_in_charge). Unauthorized callers are denied (403) and
- *   the denial is audited.
- * - audit: every grant/revoke (and every denial) has an audit record, and is not
- *   made if that cannot be stored.
+ * Only for who holds a granter role (`admin`, unless the deployment says otherwise). Every change and every
+ * refusal is audited, and a change is not made if that cannot be stored.
  */
 
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import type { RestRoute, RestRequest, RestResponse } from '../rest/types.js';
+import type { AccessRules } from '@openfoundry/odl';
 import type { Transaction } from '@openfoundry/spi';
 import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';
-import { auditFailure, isStored, together } from '../together.js';
+import { auditFailure, isStored } from '../together.js';
 import { toSnakeCase } from '../utils.js';
 
 /** objectType (snake_case) → set of directly-grantable `[user]` relations. */
@@ -40,35 +26,12 @@ export type GrantAllowlist = Map<string, Set<string>>;
  */
 export const DEFAULT_GRANTER_ROLES = ['admin'] as const;
 
-// Minimal structural view of the OpenFGA model JSON (compatible with server.ts
-// FgaAuthorizationModel) — avoids a circular import.
-interface FgaModelLike {
-  type_definitions: Array<{
-    type: string;
-    metadata?: {
-      relations?: Record<string, { directly_related_user_types?: Array<{ type: string }> }>;
-    };
-  }>;
-}
-
-/**
- * Derive the grant allowlist from the merged FGA model: per type, the relations
- * whose directly_related_user_types include `user`. Excludes computed relations
- * (no metadata entry) and link-typed direct relations (e.g. admitted_to: [ward]).
- */
-export function buildGrantAllowlist(model: FgaModelLike): GrantAllowlist {
-  const allowlist: GrantAllowlist = new Map();
-  for (const td of model.type_definitions) {
-    const rels = td.metadata?.relations ?? {};
-    const grantable = new Set<string>();
-    for (const [rel, meta] of Object.entries(rels)) {
-      if ((meta.directly_related_user_types ?? []).some((t) => t.type === 'user')) {
-        grantable.add(rel);
-      }
-    }
-    if (grantable.size > 0) allowlist.set(td.type, grantable);
-  }
-  return allowlist;
+/** The relations of each type that a user can be given: those that the permission rules define as `[user]`, alone or among others. */
+export function grantableOf({ permissions }: AccessRules): GrantAllowlist {
+  const grantable = [...permissions].map(([type, relations]) => (
+    [type, new Set([...relations].filter(([name, paths]) => paths.some(({ hops, grants }) => hops.length === 0 && grants.includes(name))).map(([name]) => name))] as const
+  ));
+  return new Map(grantable.filter(([, relations]) => relations.size > 0));
 }
 
 interface GrantBody {
@@ -94,9 +57,10 @@ function parseBody(body: unknown): Required<GrantBody> | { error: string } {
   };
 }
 
-/** Normalise a bare id to an OpenFGA user string (`alice` → `user:alice`). */
-function fgaUser(user: string): string {
-  return user.includes(':') ? user : `user:${user}`;
+/** The ID of one user, which can be given with `user:` before it. Nothing if it is for nobody, for everybody, or for what is no user. */
+function userIdIn(text: string): string | undefined {
+  const id = text.startsWith('user:') ? text.slice('user:'.length).trim() : text;
+  return id === '' || id === '*' || id.includes('#') || (id === text && id.includes(':')) ? undefined : id;
 }
 
 function callerCanGrant(roles: string[], granterRoles: readonly string[]): boolean {
@@ -119,8 +83,7 @@ export interface RelationshipChangeResult {
  * Core grant/revoke logic shared by the REST routes and the GraphQL resolvers:
  * parse → validate allowlist → authorize (granter role) → check the object is in
  * the caller's tenant → write, together with the audit. Every grant/revoke and every denial is
- * audited. OpenFGA tuples carry no tenant, so nothing after this would stop a
- * granter in one tenant from changing access to another's objects.
+ * audited.
  */
 export async function applyRelationshipChange(
   deps: ApiDependencies,
@@ -134,6 +97,9 @@ export async function applyRelationshipChange(
   if ('error' in parsed) {
     return { ok: false, code: 'VALIDATION_ERROR', category: 'validation', message: parsed.error };
   }
+
+  const userId = userIdIn(parsed.user);
+  if (userId === undefined) return { ok: false, code: 'VALIDATION_ERROR', category: 'validation', message: '"user" has to be the ID of one user, with or without "user:" before it' };
 
   const granterRoles = deps.granterRoles ?? DEFAULT_GRANTER_ROLES;
 
@@ -151,7 +117,7 @@ export async function applyRelationshipChange(
     };
   }
 
-  const subject = fgaUser(parsed.user);
+  const subject = `user:${userId}`;
   const resource = `${objectTypeSnake}:${parsed.objectId}`;
   // Whom and what the caller names is only recorded once the object is found in their tenant.
   // Until then it is what somebody typed, which can be anything.
@@ -179,13 +145,11 @@ export async function applyRelationshipChange(
     return { ok: false, code: 'OBJECT_NOT_FOUND', category: 'not_found', message: `${objectType.name} ${parsed.objectId} not found` };
   }
 
-  const grant = { tenantId: actor.tenantId, objectType: objectType.name, objectId: parsed.objectId, relation: parsed.relation, userId: subject.replace(/^user:/, '') };
+  const grant = { tenantId: actor.tenantId, objectType: objectType.name, objectId: parsed.objectId, relation: parsed.relation, userId };
   try {
-    await together(deps, ctx, async (txn) => {
-      await (action === 'grant' ? deps.grants?.add(grant, actor.id, txn) : deps.grants?.remove(grant, txn));
+    await deps.access.change({ tenantId: actor.tenantId, userId: actor.id }, [{ kind: action }], async (txn) => {
+      await (action === 'grant' ? deps.grants.add(grant, actor.id, txn) : deps.grants.remove(grant, txn));
       await audit(true, undefined, 'success', txn);
-      // Last, so that nothing before it can fail once OpenFGA has it.
-      await (action === 'grant' ? deps.authorizationService.writeRelationship(subject, parsed.relation, resource) : deps.authorizationService.deleteRelationship(subject, parsed.relation, resource));
     });
     return {
       ok: true,
@@ -193,7 +157,6 @@ export async function applyRelationshipChange(
     };
   } catch (err) {
     logger.error({ err, traceId }, 'Relationship write failed');
-    // OpenFGA may have taken it before it failed, so that the record says what.
     await auditFailure(() => audit(true, 'RELATIONSHIP_WRITE_FAILED', 'error'));
     // The log has the reason; the caller gets a general one, as for consent.
     return { ok: false, code: 'RELATIONSHIP_WRITE_FAILED', category: 'system', message: 'Relationship write failed' };

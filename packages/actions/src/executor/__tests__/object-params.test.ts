@@ -7,7 +7,7 @@ import { parseOdl } from '@openfoundry/odl';
 import type { RequestContext } from '@openfoundry/spi';
 import { MemoryStorageProvider } from '@openfoundry/storage-memory';
 import { readManifest } from './read-manifest.js';
-import { executorWith } from './with-rules.js';
+import { allowAll, executorWith } from './with-rules.js';
 
 const schema = parseOdl(`
 extend schema @namespace(name: "test", version: "0.1.0")
@@ -30,7 +30,7 @@ describe('object parameters', () => {
   const run = (m: typeof CLOSE, params: Record<string, unknown>) =>
     executorWith({
       storage,
-      security: { checkPermission: async () => ({ allowed: true }) },
+      security: allowAll,
     }).execute(m, params, { id: 'u1', type: 'user', roles: [] }, { requestContext: ctx }, schema);
 
   beforeEach(async () => {

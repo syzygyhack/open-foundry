@@ -1,5 +1,5 @@
 /**
- * Whether this is development: nobody has to log in, and OpenFGA allows everything. Only if
+ * Whether this is development: nobody has to log in, and everybody has every permission. Only if
  * it is asked for by name, so that a setting that was forgotten opens nothing.
  */
 export function isDevelopment(mode = process.env['NODE_ENV']): boolean {

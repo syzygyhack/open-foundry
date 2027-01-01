@@ -15,6 +15,8 @@ import { generateRestRoutes } from '../rest/route-generator.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import { generateOpenApiSpec } from '../rest/openapi.js';
 import { toOntologySchema } from '../storage-schema.js';
+import { FieldPermissions } from '@openfoundry/security';
+import { fakeAccess } from './fake-access.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 
 const rctx = { tenantId: 't1', actorId: 'alice', traceId: 'trace-1' };
@@ -42,11 +44,8 @@ async function setup() {
     schema: parsed,
     dataSubjects: new Map(),
     objectManager,
-    authorizationService: {
-      listObjects: async () => ['*'],
-      getVisibleFields: () => undefined,
-      redactFields: (_u: string, _r: string[], _t: string, data: unknown) => ({ data, _redactedFields: [] }),
-    },
+    access: fakeAccess({ schema: parsed, storage }),
+    fields: new FieldPermissions(),
   } as unknown as ApiDependencies;
   const user: AuthenticatedUserInfo = { id: 'alice', name: 'A', email: 'a@x', roles: [], groups: [], tenantId: 't1' };
   const ctx: ResolverContext = { requestContext: rctx, user, deps };

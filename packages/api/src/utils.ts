@@ -5,8 +5,10 @@
 import type { FilterExpression, OntologyLink, RequestContext } from '@openfoundry/spi';
 import { SYSTEM_FILTER_FIELDS } from '@openfoundry/spi';
 import type { LinkManager } from '@openfoundry/engine';
-import { STORAGE_QUERY_MAX } from './consent-pagination.js';
 import type { FieldDefinition } from '@openfoundry/odl';
+
+/** The most rows that storage gives for one query of objects or links, whatever limit is asked for. */
+export const STORAGE_QUERY_MAX = 1000;
 
 /** Convert first character to lowercase. */
 export function lowerFirst(s: string): string {
@@ -115,7 +117,7 @@ export function aggregateSortSourceFields(
  */
 export function restrictedFieldNames(
   names: Iterable<string>,
-  visible: Set<string>,
+  visible: ReadonlySet<string>,
   primary: string | undefined,
 ): string[] {
   const out = new Set<string>();
@@ -136,7 +138,7 @@ export function restrictedFieldNames(
  * too, so a caller with restrictions sees what one without would). Possibly
  * empty: storage then searches no field and finds nothing.
  */
-export function visibleSearchFields(visible: Set<string>, fields: FieldDefinition[]): string[] {
+export function visibleSearchFields(visible: ReadonlySet<string>, fields: FieldDefinition[]): string[] {
   return fields
     .filter((f) => visible.has(f.name))
     .filter((f) => f.type.name === 'String' && !f.type.isList)
@@ -154,7 +156,7 @@ export function visibleSearchFields(visible: Set<string>, fields: FieldDefinitio
  */
 export function restrictedSearchFieldNames(
   names: Iterable<string>,
-  visible: Set<string>,
+  visible: ReadonlySet<string>,
   primary: string | undefined,
 ): string[] {
   const out = new Set<string>();
