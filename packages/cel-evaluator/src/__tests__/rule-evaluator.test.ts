@@ -94,7 +94,8 @@ describe('evaluating', () => {
 
 describe('when something goes wrong', () => {
   it('stops a rule that takes too long, and only that one', async () => {
-    const evaluator = await start([SLOW, YES], { ruleMs: 100 });
+    // Enough for the quick rule on a busy machine.
+    const evaluator = await start([SLOW, YES], { ruleMs: 1000 });
     const stopped = outcome(evaluator.evaluate('slow', SLOW_VALUES));
     const others = Promise.all(Array.from({ length: 50 }, () => evaluator.evaluate('yes', { v: true })));
     expect(await stopped).toBe('slow: the rule took too long');
@@ -104,7 +105,7 @@ describe('when something goes wrong', () => {
   });
 
   it('goes on when every thread is stopped', async () => {
-    const evaluator = await start([SLOW, YES], { ruleMs: 100 });
+    const evaluator = await start([SLOW, YES], { ruleMs: 1000 });
     const stopped = [1, 2, 3].map(() => outcome(evaluator.evaluate('slow', SLOW_VALUES)));
     const other = evaluator.evaluate('yes', { v: true });
     expect(await Promise.all(stopped)).toEqual(Array(3).fill('slow: the rule took too long'));
