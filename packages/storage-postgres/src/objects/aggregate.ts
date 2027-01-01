@@ -13,6 +13,7 @@ import type {
   AggregateGroup,
 } from '@openfoundry/spi';
 import { SchemaGuardError } from '@openfoundry/spi';
+import type { VisibleRows } from '../access/postgres-access.js';
 import { fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 import { filterToSql } from './filter-to-sql.js';
@@ -39,9 +40,10 @@ export async function aggregateObjects(
   schema = 'public',
   tx?: PgTransaction,
   decimals: ReadonlySet<string> = new Set(),
+  rows?: VisibleRows,
 ): Promise<AggregateResult> {
   const q = resolveQueryable(pool, tx);
-  const table = tableName(type, schema);
+  const table = `${tableName(type, schema)} "o"`;
 
   // Output names must be distinct: rows are returned keyed by them, and an
   // orderBy names one.
@@ -94,8 +96,8 @@ export async function aggregateObjects(
   });
 
   // --- WHERE clause ---
-  const baseParams: unknown[] = [ctx.tenantId];
-  const whereClauses = [`"_tenant_id" = $1`, `"_deleted_at" IS NULL`];
+  const baseParams: unknown[] = [ctx.tenantId, ...(rows ? [rows.user] : [])];
+  const whereClauses = [`"_tenant_id" = $1`, `"_deleted_at" IS NULL`, ...(rows ? [rows.condition] : [])];
 
   if (query.filter) {
     const filterFragment = filterToSql(query.filter, baseParams.length + 1);
@@ -119,23 +121,22 @@ export async function aggregateObjects(
   // <fn>_<field>), a key first, as on the memory provider. Anything else is
   // refused: it is not part of the result, and as a bare name PostgreSQL
   // would look it up among the table's columns.
-  let orderClause = '';
-  if (query.orderBy && query.orderBy.length > 0) {
-    const orderParts = query.orderBy.map((o) => {
-      const g = groupByFields.indexOf(o.field);
-      const a = query.fields.findIndex((f) => aggregateOutputName(f) === o.field);
-      if (g < 0 && a < 0) {
-        throw new SchemaGuardError(
-          'VALIDATION_ERROR',
-          `Aggregate orderBy "${o.field}" is neither a groupBy field nor an aggregate output`,
-        );
-      }
-      // Nulls last either way, as on the memory provider (PostgreSQL puts
-      // them first in a descending sort by default).
-      return `${g >= 0 ? `"g${g}"` : `"a${a}"`} ${o.direction === 'desc' ? 'DESC' : 'ASC'} NULLS LAST`;
-    });
-    orderClause = ` ORDER BY ${orderParts.join(', ')}`;
-  }
+  const orderParts = (query.orderBy ?? []).map((o) => {
+    const g = groupByFields.indexOf(o.field);
+    const a = query.fields.findIndex((f) => aggregateOutputName(f) === o.field);
+    if (g < 0 && a < 0) {
+      throw new SchemaGuardError(
+        'VALIDATION_ERROR',
+        `Aggregate orderBy "${o.field}" is neither a groupBy field nor an aggregate output`,
+      );
+    }
+    // Nulls last either way, as on the memory provider (PostgreSQL puts
+    // them first in a descending sort by default).
+    return `${g >= 0 ? `"g${g}"` : `"a${a}"`} ${o.direction === 'desc' ? 'DESC' : 'ASC'} NULLS LAST`;
+  });
+  // Groups that are equal in that order, or in none, would change places from page to page.
+  groupByFields.forEach((_, g) => orderParts.push(`"g${g}"`));
+  const orderClause = orderParts.length > 0 ? ` ORDER BY ${orderParts.join(', ')}` : '';
 
   // Total group count (before LIMIT/OFFSET).
   // When no GROUP BY is used, there is always exactly one aggregate group.

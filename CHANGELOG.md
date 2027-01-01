@@ -479,6 +479,7 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **Groups of an aggregate do not change places between pages.** Groups with the same value could be on two pages, and others on none.
 - **A pack whose long names of types and fields run into the same name for three indexes starts.** The gateway looked for a free name without end.
 - **A grant, a revocation or a decision about consent through the API is stored together with its audit record,** or not at all. If the audit failed, the change stood without a record, and the caller got
   an error.

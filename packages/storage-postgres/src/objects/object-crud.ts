@@ -17,6 +17,7 @@ import type {
   DateTime,
 } from '@openfoundry/spi';
 import { newId, OpenFoundryError } from '@openfoundry/spi';
+import type { VisibleRows } from '../access/postgres-access.js';
 import { columnValue, fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 
@@ -347,13 +348,14 @@ export async function queryObjects(
   options?: QueryOptions,
   schema = 'public',
   tx?: PgTransaction,
+  rows?: VisibleRows,
 ): Promise<ObjectPage> {
   const q = resolveQueryable(pool, tx);
-  const table = tableName(type, schema);
+  const table = `${tableName(type, schema)} "o"`;
 
-  // Base params: tenant isolation
-  const baseParams: unknown[] = [ctx.tenantId];
-  const whereClauses = [`"_tenant_id" = $1`];
+  // Base params: tenant isolation, and who asks if that matters
+  const baseParams: unknown[] = [ctx.tenantId, ...(rows ? [rows.user] : [])];
+  const whereClauses = [`"_tenant_id" = $1`, ...(rows ? [rows.condition] : [])];
 
   // Soft-delete exclusion (default: exclude)
   if (!options?.includeDeleted) {
@@ -375,13 +377,12 @@ export async function queryObjects(
   const totalCount = parseInt(String((countResult.rows[0] as Record<string, unknown>)['cnt']), 10);
 
   // Order by
-  let orderClause = '';
-  if (options?.orderBy && options.orderBy.length > 0) {
-    const orderParts = options.orderBy.map(
-      (o) => `${fieldCol(o.field)} ${o.direction === 'desc' ? 'DESC' : 'ASC'}`,
-    );
-    orderClause = ` ORDER BY ${orderParts.join(', ')}`;
-  }
+  const orderParts = (options?.orderBy ?? []).map(
+    (o) => `${fieldCol(o.field)} ${o.direction === 'desc' ? 'DESC' : 'ASC'}`,
+  );
+  // Which rows a caller may see can be found in two ways, which must not change what is on a page.
+  if (rows) orderParts.push('"_created_at"', '"_id"');
+  const orderClause = orderParts.length > 0 ? ` ORDER BY ${orderParts.join(', ')}` : '';
 
   // Pagination — PERF-01: enforce maximum limit to prevent DoS
   const MAX_QUERY_LIMIT = 1000;

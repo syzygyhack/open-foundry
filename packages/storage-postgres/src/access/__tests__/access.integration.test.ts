@@ -47,6 +47,8 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect(list, 'the list, each once').toEqual([...new Set(list)]);
     expect([...condition].sort(), 'the condition and the list').toEqual([...list].sort());
     expect(list.includes(id), 'the list and the check').toBe(check);
+    const fromGrants = (await db.query<{ _id: string }>(`SELECT "x"."_id" FROM ${facts.table(table)} "x" WHERE ${sql.condition(type, permission, 'x', 'grants')}`, values)).rows.map((row) => row._id);
+    expect(fromGrants.sort(), 'the condition from the grants and the list').toEqual([...list].sort());
     const pages = await readEveryWay(db, sqlFor(facts), { type, permission, tenant, user, ...(!withConsent && { permissionOnly: true }) });
     expect([...pages].sort(), 'the pages and the list').toEqual([...list].sort());
     // Of many at once. An ID that is asked for twice, or that nobody has, changes nothing.

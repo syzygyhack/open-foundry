@@ -44,6 +44,7 @@ import { createLogger } from '@openfoundry/observability';
 import { generateAuditDDL, generateConsentDDL } from './schema/index.js';
 import { pgIdent, snakeCase, pgIndexMethod, physicalName, assertDistinctPhysicalNames } from './schema/type-mapping.js';
 import { generateAccessDDL } from './access/index.js';
+import type { VisibleObjects, VisibleRows } from './access/postgres-access.js';
 import { moveOwnTables, ownTablesAreSettled, settleOldAudit, settleSavedSets, typesUnderV04 } from './schema/own-tables.js';
 import { columnTypes } from './column-value.js';
 import { columnOf, declarationOf, isOlder, noLongerAllowed, planChanges } from './schema/pack-changes.js';
@@ -256,8 +257,9 @@ export class PostgresStorageProvider implements StorageProvider {
       idleTimeoutMillis: 30_000,         // release idle connections after 30s
       statement_timeout: 30_000,         // kill queries running longer than 30s
       types: columnTypes,
-      // The only forms that the driver reads, whatever the database or the role is set to.
-      options: '-c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=1',
+      // The only forms that the driver reads, whatever the database or the role is set to. Compiling a
+      // permission check takes far longer than running it.
+      options: '-c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=1 -c jit=off',
     } satisfies PoolConfig);
     this._dataSchema = config.dataSchema ?? 'public';
     this._defaultIsolationLevel = config.defaultIsolationLevel ?? 'READ COMMITTED';
@@ -429,26 +431,49 @@ export class PostgresStorageProvider implements StorageProvider {
   }
 
   async queryObjects(ctx: RequestContext, type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage> {
+    return this._queryObjects(ctx, type, filter, options);
+  }
+
+  async aggregateObjects(ctx: RequestContext, type: string, query: AggregateQuery): Promise<AggregateResult> {
+    return this._aggregateObjects(ctx, type, query);
+  }
+
+  async searchObjects(ctx: RequestContext, type: string, query: SearchQuery): Promise<SearchResult> {
+    return this._searchObjects(ctx, type, query);
+  }
+
+  /** The same three, over nothing but the rows that `rowsOf` lets through for a type. `PostgresAccess` says which. */
+  visibleObjects(ctx: RequestContext, rowsOf: (type: string) => Promise<VisibleRows>): VisibleObjects {
+    // First whether there is such a type, for which the rules of permission know no answer.
+    const rows = (type: string): Promise<VisibleRows> => { this._guardObject(type); return rowsOf(type); };
+    return {
+      query: async (type, filter, options) => this._queryObjects(ctx, type, filter, options, await rows(type)),
+      search: async (type, query) => this._searchObjects(ctx, type, query, await rows(type)),
+      aggregate: async (type, query) => this._aggregateObjects(ctx, type, query, await rows(type)),
+    };
+  }
+
+  private async _queryObjects(ctx: RequestContext, type: string, filter: FilterExpression, options?: QueryOptions, rows?: VisibleRows): Promise<ObjectPage> {
     this._guardObject(type);
     this._guardFilter('object', type, filter);
     this._guardFields('object', type, (options?.orderBy ?? []).map((o) => o.field));
-    const page = await withRetry(() => pgQueryObjects(this._pool, ctx, type, filter, options, this._dataSchema));
+    const page = await withRetry(() => pgQueryObjects(this._pool, ctx, type, filter, options, this._dataSchema, undefined, rows));
     page.items.forEach((item) => this._only(item));
     return page;
   }
 
-  async aggregateObjects(ctx: RequestContext, type: string, query: AggregateQuery): Promise<AggregateResult> {
+  private async _aggregateObjects(ctx: RequestContext, type: string, query: AggregateQuery, rows?: VisibleRows): Promise<AggregateResult> {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
     assertAggregate(this._guardSchema(), type, query);
-    return withRetry(() => pgAggregateObjects(this._pool, ctx, type, query, this._dataSchema, undefined, decimalFields(this._guardSchema(), 'object', type)));
+    return withRetry(() => pgAggregateObjects(this._pool, ctx, type, query, this._dataSchema, undefined, decimalFields(this._guardSchema(), 'object', type), rows));
   }
 
-  async searchObjects(ctx: RequestContext, type: string, query: SearchQuery): Promise<SearchResult> {
+  private async _searchObjects(ctx: RequestContext, type: string, query: SearchQuery, rows?: VisibleRows): Promise<SearchResult> {
     this._guardObject(type);
     this._guardFilter('object', type, query.filter);
     const declared = this._guardSchema()?.objectTypes.find((t) => t.name === type)?.properties.map((p) => p.name);
-    const found = await withRetry(() => pgSearchObjects(this._pool, ctx, type, query, this._dataSchema, undefined, declared));
+    const found = await withRetry(() => pgSearchObjects(this._pool, ctx, type, query, this._dataSchema, undefined, declared, rows));
     found.hits.forEach(({ object }) => this._only(object));
     return found;
   }

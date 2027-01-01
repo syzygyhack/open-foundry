@@ -66,8 +66,11 @@ export interface AccessQueries {
   check(type: string, permission: string): string;
   /** `SELECT "_id"` of every object that the user may reach. */
   list(type: string, permission: string): string;
-  /** A condition on a row of the type's own table, under this alias (lower case). */
-  condition(type: string, permission: string, alias: string): string;
+  /**
+   * A condition on a row of the type's own table, under this alias (lower case). From the
+   * grants, all that they lead to is found first, which is fast for somebody who sees few.
+   */
+  condition(type: string, permission: string, alias: string, from?: ReadFrom): string;
   /**
    * The oldest rows, each with its exact place in the order as "_place": microseconds
    * since 1970, which a Date would cut to milliseconds. Then: how many; if `after`, the
@@ -447,9 +450,11 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     /** The objects behind the grants, each once for every way to reach it. */
     const granted = (type: string, permission: string): string => `(${reached(type, permission)}) "_r"("id") JOIN ${objects(type)} ON "o"."_id" = "_r"."id"`;
     return {
-      condition: (type, permission, alias) => {
+      condition: (type, permission, alias, from = 'objects') => {
         if (!/^[a-z][a-z0-9_]{0,62}$/.test(alias)) throw new Error(`Not an alias: ${alias}`);
-        return `(${visible(type, permission, `"${alias}"`).join(' AND ')})`;
+        const row = `"${alias}"`;
+        if (from === 'objects') return `(${visible(type, permission, row).join(' AND ')})`;
+        return `(${[`${row}."_id" = ANY (ARRAY(${reached(type, permission)}))`, ...object(row, type), ...allows(type, permission, row)].join(' AND ')})`;
       },
       check: (type, permission) => `SELECT EXISTS (${read('1', objects(type), [`"o"."_id" = $${rest}`, ...visible(type, permission, '"o"')])}) AS allowed`,
       list: (type, permission) => read('DISTINCT "o"."_id"', granted(type, permission), [...object('"o"', type), ...allows(type, permission, '"o"')]),
@@ -491,6 +496,8 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
 }
 
 export { countVisible, readPage } from './lists.js';
+export { PostgresAccess } from './postgres-access.js';
+export type { Caller, Standing } from './postgres-access.js';
 export type { AccessDatabase, Place, VisiblePage, VisibleQuestion } from './lists.js';
 export { withAccessLock } from './lock.js';
 export type { AccessChange, AccessLockMode, AccessTransactionOptions } from './lock.js';

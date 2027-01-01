@@ -91,12 +91,14 @@ describe.skipIf(!PG_TEST_URL)('the import of access from v0.4', () => {
     await object('Patient', 'p1');
     await run([
       tuple('user:u assigned ward:twice'), tuple('user:u clinician patient:nobody'), tuple('user:u owner patient:p1'), tuple('user:u viewer gone:1'),
-      tuple('user:* clinician patient:p1'), tuple('ward:w#assigned clinician patient:p1'), tuple('ward:w clinician patient:p1'), tuple('user:u clinician patient:p1', { conditional: true }),
+      tuple('user:* clinician patient:p1'), tuple('user: clinician patient:p1'), { user: 'user:  ', relation: 'clinician', object: 'patient:p1' }, tuple('ward:w#assigned clinician patient:p1'), tuple('ward:w clinician patient:p1'), tuple('user:u clinician patient:p1', { conditional: true }),
     ]);
     expect(await grants()).toEqual([]);
     expect(await report()).toEqual([
       'grant set aside | gone | 1 | viewer | user:u | there is no such object type',
       'grant set aside | patient | nobody | clinician | user:u | there is no such object',
+      'grant set aside | patient | p1 | clinician | user:   | it is not for one user',
+      'grant set aside | patient | p1 | clinician | user: | it is not for one user',
       'grant set aside | patient | p1 | clinician | user:* | it is not for one user',
       'grant set aside | patient | p1 | clinician | user:u | it has a condition',
       'grant set aside | patient | p1 | clinician | ward:w | it is not for one user',

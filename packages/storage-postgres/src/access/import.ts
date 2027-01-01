@@ -130,7 +130,7 @@ async function importGrants(q: PoolClient, options: AccessImportOptions, tuples:
     SELECT t.*, types.name, p.tenant_id, CASE
       WHEN types.name IS NULL THEN 'there is no such object type'
       WHEN NOT EXISTS (SELECT 1 FROM rules r WHERE r.object_type = t.object_type AND r.relation = t.relation) THEN 'the permission rules have no such grant'
-      WHEN t.user_type <> 'user' OR t.user_id = '*' OR t.user_id LIKE '%#%' THEN 'it is not for one user'
+      WHEN t.user_type <> 'user' OR btrim(t.user_id) IN ('', '*') OR t.user_id LIKE '%#%' THEN 'it is not for one user'
       WHEN t.conditional THEN 'it has a condition'
       WHEN p.tenants IS NULL THEN 'there is no such object'
       WHEN p.tenants > 1 THEN 'more than one tenant has an object with this ID' END AS reason

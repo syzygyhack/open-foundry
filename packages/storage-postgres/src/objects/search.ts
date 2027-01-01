@@ -14,6 +14,7 @@ import type {
   OntologyObject,
 } from '@openfoundry/spi';
 import { OpenFoundryError } from '@openfoundry/spi';
+import type { VisibleRows } from '../access/postgres-access.js';
 import { fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, pgIdentName, fieldCol, fieldColName, physicalName } from '../schema/type-mapping.js';
 import { filterToSql } from './filter-to-sql.js';
@@ -145,15 +146,16 @@ export async function searchObjects(
   schema = 'public',
   tx?: PgTransaction,
   given?: readonly string[],
+  visible?: VisibleRows,
 ): Promise<SearchResult> {
   const declared = given ?? [];
   // The column of a field that no pack declares any more is still there. It is not searched.
   const searchable = (column: string): boolean => column !== '_written_by' && (given === undefined || column.startsWith('_') || given.some((name) => physicalName(snakeCase(name)) === column));
   const q = resolveQueryable(pool, tx);
-  const table = tableName(type, schema);
+  const table = `${tableName(type, schema)} "o"`;
 
-  const params: unknown[] = [ctx.tenantId];
-  const whereClauses = [`"_tenant_id" = $1`, `"_deleted_at" IS NULL`];
+  const params: unknown[] = [ctx.tenantId, ...(visible ? [visible.user] : [])];
+  const whereClauses = [`"_tenant_id" = $1`, `"_deleted_at" IS NULL`, ...(visible ? [visible.condition] : [])];
 
   // Guard against empty search queries (ILIKE '%%' matches all rows)
   if (!query.query || query.query.trim().length === 0) {
@@ -298,7 +300,7 @@ export async function searchObjects(
   const sql = `SELECT *, (${scoreExpr}) AS _search_score, COUNT(*) OVER() AS _total_count
     FROM ${table}
     WHERE ${whereClause}
-    ORDER BY _search_score DESC${paginationClause}`;
+    ORDER BY _search_score DESC${visible ? ', "_created_at", "_id"' : ''}${paginationClause}`;
 
   const result = await q.query(sql, params);
   const rows = result.rows as Record<string, unknown>[];

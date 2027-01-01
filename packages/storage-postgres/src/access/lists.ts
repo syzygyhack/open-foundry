@@ -22,7 +22,7 @@ export interface VisibleQuestion {
 }
 
 /** Up to here, finding and sorting everything that was granted takes a few tens of milliseconds. */
-const SMALL = 12_000;
+export const SMALL = 12_000;
 /**
  * How many objects to look at, one after another, for a page. Enough for someone who
  * sees more than SMALL of a million, if theirs are spread evenly over time.
