@@ -9,6 +9,7 @@ dependencies:
   openfoundry.core: ">=1.0.0"
 
 # Monitoring rests on a legal duty, not on consent: a refusal must not hide an alert.
+# So nobody is named here, and each type says itself that its reads are audited.
 dataSubjects: {}
 
 schema:

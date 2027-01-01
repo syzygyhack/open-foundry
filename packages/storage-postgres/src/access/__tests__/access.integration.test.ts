@@ -7,6 +7,7 @@
  */
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AuditedPerson } from '@openfoundry/spi';
 import type { AccessSql } from '../index.js';
 import { Facts, readEveryWay } from './fixture.js';
 import { CARE, KYC, accessSql, consent, schema } from './hospital.js';
@@ -53,10 +54,17 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect([...pages].sort(), 'the pages and the list').toEqual([...list].sort());
     // Of many at once. An ID that is asked for twice, or that nobody has, changes nothing.
     const many = [id, id, 'nobody', ...rows.map((row) => row._id).filter((other) => other !== id).slice(1)];
-    const standing = (await db.query<{ _id: string; consented: boolean }>(sqlFor(facts).standing(type, permission), [...values, many])).rows;
+    const standing = (await db.query<{ _id: string; consented: boolean; about: AuditedPerson[] }>(sqlFor(facts).standing(type, permission), [...values, many])).rows;
     expect(standing.filter((row) => !withConsent || row.consented).map((row) => row._id).sort(), 'the standing and the list').toEqual(list.filter((one) => many.includes(one)).sort());
     const consenting = (await db.query<{ _id: string }>(sqlFor(facts).consenting(type), [...values, many])).rows.map((row) => row._id);
     expect(standing.map((row) => [row._id, row.consented]), 'the standing and the consent alone').toEqual(standing.map((row) => [row._id, consenting.includes(row._id)]));
+    // For the audit. Nobody is let in without a ground for everybody, and nobody is refused although there is one for all who are known.
+    const people = (await db.query<{ _id: string; about: AuditedPerson[] }>(`SELECT "x"."_id", ${sqlFor(facts).people(type, permission, 'x')} AS "about" FROM ${facts.table(table)} "x" WHERE $1::text IS NOT NULL AND $2::text IS NOT NULL`, values)).rows;
+    for (const { _id, consented, about } of standing) {
+      const missing = about.length === 0 && consent.subjects[type as keyof typeof consent.subjects]?.some((s) => s.kind !== 'self' && s.required);
+      expect(about.every(({ ground }) => ground !== undefined) && !missing, `the ground for ${_id}: ${JSON.stringify(about)}`).toBe(consented);
+      expect(people.find((row) => row._id === _id)?.about, 'the column and the standing').toEqual(about);
+    }
     return check;
   }
 
@@ -416,6 +424,27 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     if (expected && !_what.includes('granted')) expect(await ask(setup, question, true)).toBe(false);
   });
 
+  it('says for the audit who it is about, and what let the user in', async () => {
+    const sql = accessSql(facts, { consent: { ...consent, emergencies: ['patient'] } });
+    const about = async (type: string, id: string) => (await db.query<{ about: AuditedPerson[] }>(sql.consenting(type), ['t1', 'ann', [id]])).rows[0]?.about;
+    for (const id of ['yes', 'no', 'carer']) await facts.object('Patient', id);
+    await facts.decide('Patient', 'yes', CARE, 'granted');
+    await facts.decide('Patient', 'no', CARE, 'refused');
+    await facts.grant('Patient', 'carer', 'carer', 'ann');
+    await facts.emergency('Patient', 'no', CARE);
+    await facts.emergency('Patient', 'no', CARE);
+    const { rows: [newest] } = await db.query<{ id: string }>(`SELECT id FROM "${facts.accessName}".emergency ORDER BY opened_at DESC, id DESC LIMIT 1`);
+    // Consent goes first: nobody needed the emergency access.
+    await facts.emergency('Patient', 'yes', CARE);
+    const person = (id: string, ground: object) => ({ type: 'Patient', id, purpose: CARE, ...ground });
+    expect(await about('patient', 'yes')).toEqual([person('yes', { ground: 'consent' })]);
+    expect(await about('patient', 'carer')).toEqual([person('carer', { ground: 'exemption' })]);
+    expect(await about('patient', 'no')).toEqual([person('no', { ground: 'emergency', emergencyAccess: newest!.id })]);
+    await facts.object('Report', 'r');
+    for (const id of ['yes', 'no', 'carer']) await facts.link(consent.subjects.report!.flatMap((s) => (s.kind === 'link' ? [s.link] : []))[0]!, 'r', id);
+    expect((await about('report', 'r'))!.map(({ id, ground }) => `${id} ${ground}`).sort()).toEqual(['carer exemption', 'no emergency', 'yes consent']);
+  });
+
   it('asks a patient and a customer with one ID apart', async () => {
     const same = (patient: string, other: string): Setup => async (f) => {
       await f.object('Patient', 'x');
@@ -438,7 +467,7 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     await facts.object('Patient', 'elsewhere', { tenant: 't2' });
     for (const id of ['never', 'elsewhere']) await facts.decide('Patient', id, CARE, 'granted');
     const { rows } = await db.query(accessSql(facts).consenting('patient'), ['t1', 'ann', ['gone', 'no', 'never', 'elsewhere']]);
-    expect(rows).toEqual([{ _id: 'gone' }]);
+    expect(rows).toEqual([{ _id: 'gone', about: [{ type: 'Patient', id: 'gone', purpose: CARE, ground: 'consent' }] }]);
   });
 
   it('gives of many objects those that were asked for, whether or not there is permission for them', async () => {

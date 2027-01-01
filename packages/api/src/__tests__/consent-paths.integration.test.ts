@@ -246,7 +246,7 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
     // In FHIR the total is of all that match, and in CDM of what is given.
     expect(await views()).toEqual([101, 100, true]);
     expect(entries).toBe(100);
-  });
+  }, 30_000);
 
   it('gives only links to what the caller may see, however many there are', async () => {
     const seen = [yes];

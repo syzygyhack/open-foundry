@@ -4,7 +4,7 @@
 # transaction and customer are FK references set at creation.
 # Alerts are assigned to Cases via the AlertCase link type.
 
-type Alert @objectType {
+type Alert @objectType(auditReads: true) {
   id: ID! @primary
   alertNumber: String! @unique @indexed @immutable
   severity: AlertSeverity!

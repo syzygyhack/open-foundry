@@ -17,6 +17,7 @@
  * (auth, authz, consent) as the GraphQL layer.
  */
 
+import { getTraceId } from '@openfoundry/observability';
 import { newId, isDay } from '@openfoundry/spi';
 import type { OntologyObject, FilterExpression, FieldPredicate } from '@openfoundry/spi';
 import { toClientError } from '../client-error.js';
@@ -26,7 +27,7 @@ import type {
   FhirBundle,
   FhirOperationOutcome,
 } from './types.js';
-import { mapPatientToFhir, mapEncounterToFhir } from './mappers.js';
+import { ADMISSION_FIELDS, mapPatientToFhir, mapEncounterToFhir, PATIENT_FIELDS } from './mappers.js';
 import { logger } from '../logger.js';
 import type { Reads } from '../reads/index.js';
 import { readsFor } from '../reads/index.js';
@@ -108,7 +109,7 @@ export function createFhirRouter(config: FhirRouterConfig) {
 
 /** What the caller may read. Permission, consent and hidden fields are decided there. */
 const readsOf = (deps: ApiDependencies, { user }: FhirRequest): Reads => readsFor(deps, {
-  user, requestContext: { tenantId: user.tenantId, actorId: user.id, traceId: newId() },
+  user, requestContext: { tenantId: user.tenantId, actorId: user.id, traceId: getTraceId() ?? newId() },
 });
 
 /** Answers with resources, of which there are `total`. */
@@ -134,7 +135,7 @@ async function handlePatientRead(
   id: string,
 ): Promise<FhirResponse> {
   try {
-    const found = await readsOf(deps, req).get('Patient', id);
+    const found = await readsOf(deps, req).get('Patient', id, PATIENT_FIELDS);
     switch (found.is) {
       case 'denied': return operationOutcome(403, 'forbidden', `Access denied to Patient ${id}`);
       case 'missing': return operationOutcome(404, 'not-found', `Patient/${id} not found`);
@@ -159,7 +160,7 @@ async function handlePatientSearch(
     if (req.query['birthdate'] && !isDay(req.query['birthdate'])) {
       return operationOutcome(400, 'invalid', '"birthdate" takes a day such as 1990-05-15');
     }
-    const page = await readsOf(deps, req).list('Patient', { filter, offset: 0, limit: 100 });
+    const page = await readsOf(deps, req).list('Patient', { filter, offset: 0, limit: 100, given: PATIENT_FIELDS });
     return bundleOf('Patient', page.items.map(({ object }) => mapPatientToFhir(object)), page.total, baseUrl);
   } catch (err) {
     return failed(err, 'Patient search');
@@ -187,7 +188,7 @@ async function handleEncounterSearch(
 
     // The packs have no type for an encounter: an admission is a link from the
     // patient to the ward. One that has ended is a finished encounter.
-    const found = await readsOf(deps, req).allLinks('Patient', patientId, 'AdmittedTo', 'outbound');
+    const found = await readsOf(deps, req).allLinks('Patient', patientId, 'AdmittedTo', 'outbound', ADMISSION_FIELDS);
     if (found.is === 'denied') return operationOutcome(403, 'forbidden', `Access denied to Patient ${patientId}`);
 
     // Convert links to OntologyObject-shaped records for the mapper.

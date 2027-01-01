@@ -175,7 +175,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     consentService: { recordConsent: async () => undefined } as unknown as ApiDependencies['consentService'],
     dataSubjects: new Map(),
     consentPurposes: ['DIRECT_CARE'],
-    auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
+    auditWriter: { write: async () => undefined, writeAll: async () => undefined } as unknown as ApiDependencies['auditWriter'],
     storage: {} as unknown as ApiDependencies['storage'],
   };
 }
@@ -688,7 +688,7 @@ describe('GraphQL API', () => {
       const patient = createPatientObject('p-1');
       (deps.objectManager.get as ReturnType<typeof vi.fn>).mockResolvedValue(patient);
 
-      vi.mocked(deps.access.standing).mockResolvedValue(new Map([['p-1', 'withheld']]));
+      vi.mocked(deps.access.standing).mockResolvedValue(new Map([['p-1', { is: 'withheld' as const, about: [] }]]));
 
       const { resolvers } = generateResolvers(parsed, deps);
       const ctx = createResolverContext(deps);

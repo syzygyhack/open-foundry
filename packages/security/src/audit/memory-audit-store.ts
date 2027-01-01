@@ -23,6 +23,10 @@ export class MemoryAuditStore implements AuditStore {
     }
   }
 
+  async appendAll(records: readonly AuditRecord[]): Promise<void> {
+    for (const record of records) await this.append(record);
+  }
+
   async query(filter: AuditQueryFilter): Promise<AuditRecord[]> {
     return this.records.filter((r) => this.matches(r, filter));
   }

@@ -547,7 +547,7 @@ After changing a pack, rebuild: `docker compose up -d --build api-gateway`.
 ## Reading the Audit
 
 The table `audit.audit_records` has one record for each action that was done or denied, each change
-of a grant, and each consent that was recorded. It is there to be read with SQL. Reads, seeds and
+of a grant, each consent that was recorded, and each read of a type that is audited. It is there to be read with SQL. Seeds and
 actions stopped by a precondition are not in it.
 
 | Column | Holds |
@@ -555,13 +555,14 @@ actions stopped by a precondition are not in it.
 | `id`, `timestamp`, `trace_id` | The record, when it was written, and the request, as in the logs |
 | `tenant_id` | The tenant. Null in an old record whose tenant is not certain |
 | `actor_type`, `actor_id`, `actor_roles`, `actor_ip` | Who |
-| `op_type` | `action`; `link` and `unlink` for a grant and its end; `update` for a consent; `create` and `update` for emergency access that is opened and ended |
+| `op_type` | `action`; `link` and `unlink` for a grant and its end; `update` for a consent; `create` and `update` for emergency access that is opened and ended; `read` and `query` for reads |
 | `op_action_type`, `op_action_id` | The action, and the ID of this one. The versions of objects that it wrote have that ID in `_written_by` |
-| `op_object_type`, `op_object_id` | What a grant or a refusal is about. For a consent, `consent` and the person; for emergency access, `emergency_access` and the person |
+| `op_object_type`, `op_object_id` | What a grant or a refusal is about. For a consent, `consent` and the person; for emergency access, `emergency_access` and the person. For a read the type, and the object if it was named and is there |
 | `pack`, `pack_version` | Whose action it was |
 | `changes` | What an action wrote: `[{ "type", "id", "change", "before", "after", "fields" }]`. `change` is `created`, `updated` or `deleted`, `before` and `after` are versions, and `fields` the names of the fields that it wrote. A link also has its ends, `from` and `to` |
+| `objects` | What a read gave out. See below |
 | `code` | Why it was refused or failed, such as `CONSENT_DENIED` |
-| `detail` | `result`: `success`, `denied` or `error`. For a grant `subject` and `relation`; for a consent `subjectType`, `purpose` and `decision`. Consents that an action recorded are in `consent`. For emergency access `subjectType`, `purpose`, and its ID in `emergencyAccess`, by which `access.emergency` has the reason |
+| `detail` | `result`: `success`, `denied` or `error`. For a grant `subject` and `relation`; for a consent `subjectType`, `purpose` and `decision`. Consents that an action recorded are in `consent`. For emergency access `subjectType`, `purpose`, and its ID in `emergencyAccess`, by which `access.emergency` has the reason. For a read see below |
 
 No record holds a value, evidence, or the text of an error. What a field held is in the history of the
 object, by the version. An ID that somebody typed is only recorded if it was found in their tenant, or if they were allowed to
@@ -576,6 +577,37 @@ SELECT timestamp, actor_id, op_action_type, changes FROM audit.audit_records
  ORDER BY timestamp;
 SELECT * FROM public.patient_history WHERE _tenant_id = 'default' AND _id = '<id>' AND _version = 2;
 ```
+
+### Who Saw What
+
+Reads are audited of each type that is about somebody whose consent counts, and of types that say `auditReads: true`, as all of the AML pack do. A type with `auditReads: false` is left out. A link is audited if the type at one of its ends is.
+The record is stored before the answer goes out. **If it cannot be stored, the read fails.**
+
+- `op_type` is `read` for an object, its history, its links, a field that leads to others, or an event that a subscriber was given. It is `query` for a list, a search, an aggregate or an export. `kind` in `detail` says which.
+- `detail` also has `fields`, the names of the fields that the answer had of each object, and `field`, the one that was followed. Fields that are hidden from the user are not there.
+- `objects` is `[{ "type", "id", "version", "about": [{ "type", "id", "purpose", "ground", "emergencyAccess" }] }]`. `about` has everybody whom the object is about, and `ground` is what let the user in:
+  `consent`, `exemption`, or `emergency` with the ID of the access. Links have `from` and `to`. Somebody who was only shown as withheld has `"withheld": true`.
+- A refusal has a `code`. Without permission (`FORBIDDEN`) it does not say which ID was asked for, as that is what somebody typed.
+
+**A number names nobody.** The record of an aggregate, or of a total without its list, has the type and the fields, and not whom it counted. Only if it is grouped by people or records, and the answer says so, are those named. Who was asked for in a filter or a search is not recorded either, as that would be a value.
+
+Who saw anything about a patient, when, and why they could:
+
+```sql
+SELECT r.timestamp, r.actor_id, r.actor_roles, r.detail ->> 'kind' AS kind, r.detail -> 'fields' AS fields, r.code, o ->> 'type' AS type, o ->> 'id' AS id, o ? 'withheld' AS withheld,
+       (SELECT a ->> 'ground' FROM jsonb_array_elements(o -> 'about') a WHERE a @> '{"type": "Patient", "id": "<id>"}' LIMIT 1) AS ground
+  FROM audit.audit_records r, jsonb_array_elements(r.objects) o
+ WHERE r.tenant_id = 'default'
+   AND (r.objects @> '[{"about": [{"type": "Patient", "id": "<id>"}]}]' OR r.objects @> '[{"type": "Patient", "id": "<id>"}]'
+     OR r.objects @> '[{"from": {"type": "Patient", "id": "<id>"}}]' OR r.objects @> '[{"to": {"type": "Patient", "id": "<id>"}}]')
+   AND (o -> 'about' @> '[{"type": "Patient", "id": "<id>"}]' OR o @> '{"type": "Patient", "id": "<id>"}'
+     OR o @> '{"from": {"type": "Patient", "id": "<id>"}}' OR o @> '{"to": {"type": "Patient", "id": "<id>"}}')
+ ORDER BY r.timestamp;
+```
+
+It finds customers of the AML pack as well, with `Customer` for `Patient`. They have no `about` and no `ground`, as nobody asks for their consent, and their accounts and alerts are found by the IDs of those. An object without a `version` was only named: nobody saw its fields.
+
+**This table grows with use.** The record of a page of 20 patients takes about 2 KB. Nothing takes old records away: watch the size of the disk.
 
 **Records of v0.4** stay as they were, with the values that they hold in `before` and `after` of `detail`, and the text of a
 refusal in `denialReason`. The first start of v0.5 fills in the tenant of actions

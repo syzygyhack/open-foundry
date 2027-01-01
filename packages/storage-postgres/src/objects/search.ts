@@ -297,7 +297,7 @@ export async function searchObjects(
     paginationClause += ` OFFSET $${params.length}`;
   }
 
-  const sql = `SELECT *, (${scoreExpr}) AS _search_score, COUNT(*) OVER() AS _total_count
+  const sql = `SELECT *, (${scoreExpr}) AS _search_score, COUNT(*) OVER() AS _total_count${visible ? `, ${visible.people} AS "_about"` : ''}
     FROM ${table}
     WHERE ${whereClause}
     ORDER BY _search_score DESC${visible ? ', "_created_at", "_id"' : ''}${paginationClause}`;
@@ -322,9 +322,9 @@ export async function searchObjects(
   const offset = query.offset ?? 0;
   const limit = query.limit ?? totalCount;
 
-  const hits: SearchHit[] = rows.map((row) => {
+  const hits: SearchHit[] = rows.map(({ _about, ...row }) => {
     const score = Number(row['_search_score']);
-    const obj = rowToObject(row);
+    const obj = { ...rowToObject(row), ...(visible && { _about }) };
     return { object: obj, score };
   });
 

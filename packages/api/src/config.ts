@@ -98,8 +98,8 @@ export function createSecurityLayer(access: Access, needs: CompiledPacks['access
       }
       return { allowed: true };
     },
-    allowing: (actor, type, ids, { tenantId }) => access.allowing({ tenantId, userId: actor.id }, type, ids),
-    consentingByLink: (actor, type, ids, { tenantId }) => access.consenting({ tenantId, userId: actor.id }, type, ids, 'links'),
+    allowing: async (actor, type, ids, { tenantId }) => new Set((await access.allowing({ tenantId, userId: actor.id }, type, ids)).keys()),
+    consentingByLink: async (actor, type, ids, { tenantId }) => new Set((await access.consenting({ tenantId, userId: actor.id }, type, ids, 'links')).keys()),
     // `none` and what is missing never get here as a permission: the executor sees to both.
     async checkObject(actor, permission, type, id, { tenantId }) {
       return { allowed: await mayAll({ tenantId, userId: actor.id }, permission, type, [id]) };

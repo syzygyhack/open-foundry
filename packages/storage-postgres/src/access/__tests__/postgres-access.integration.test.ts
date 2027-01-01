@@ -11,7 +11,7 @@ import { PostgresStorageProvider } from '../../postgres-storage-provider.js';
 import { PostgresGrantStore } from '../grants.js';
 import { createAccessSql } from '../index.js';
 import { SMALL } from '../lists.js';
-import type { Caller } from '../postgres-access.js';
+import type { Caller, VisibleObject } from '../postgres-access.js';
 import { PostgresAccess } from '../postgres-access.js';
 import { CARE, consent, rules, schema, sources } from './hospital.js';
 
@@ -78,15 +78,18 @@ describe.skipIf(!PG_TEST_URL)('PostgresAccess', () => {
 
   it('says of each object whether the caller may have it, or whether somebody withholds it', async () => {
     const answer = await access.standing(ann, 'viewer', 'Patient', ['p1', 'p1', 'p2', `p${PATIENTS}`, 'nobody']);
-    expect([...answer].sort()).toEqual([['p1', 'withheld'], [`p${PATIENTS}`, 'allowed']]);
+    expect([...answer].map(([id, { is }]) => [id, is]).sort()).toEqual([['p1', 'withheld'], [`p${PATIENTS}`, 'allowed']]);
+    expect(answer.get(`p${PATIENTS}`)!.about).toEqual([{ type: 'Patient', id: `p${PATIENTS}`, purpose: CARE, ground: 'consent' }]);
+    expect(answer.get('p1')!.about).toEqual([{ type: 'Patient', id: 'p1', purpose: CARE }]);
     expect((await access.standing(ann, 'viewer', 'Patient', [])).size).toBe(0);
-    expect((await access.standing({ ...ann, tenantId: 't2' }, 'viewer', 'Patient', ['p1', 'p7']))).toEqual(new Map([['p7', 'withheld']]));
+    expect((await access.standing({ ...ann, tenantId: 't2' }, 'viewer', 'Patient', ['p1', 'p7']))).toEqual(new Map([['p7', { is: 'withheld', about: [{ type: 'Patient', id: 'p7', purpose: CARE }] }]]));
   });
 
   it('says who consents, whether or not the caller has a permission', async () => {
     const ids = ['p1', `p${PATIENTS - 2}`, 'nobody'];
-    expect(await access.consenting(ann, 'Patient', ids)).toEqual(new Set([`p${PATIENTS - 2}`]));
-    expect(await access.allowing(ann, 'Patient', ids)).toEqual(new Set([`p${PATIENTS - 2}`]));
+    const one = new Map([[`p${PATIENTS - 2}`, [{ type: 'Patient', id: `p${PATIENTS - 2}`, purpose: CARE, ground: 'consent' }]]]);
+    expect(await access.consenting(ann, 'Patient', ids)).toEqual(one);
+    expect(await access.allowing(ann, 'Patient', ids)).toEqual(one);
     expect((await access.allowing(ann, 'Patient', [])).size).toBe(0);
   });
 
@@ -94,6 +97,9 @@ describe.skipIf(!PG_TEST_URL)('PostgresAccess', () => {
     const { items, totalCount, hasNextPage } = await access.visible(all).query('Patient', every, { limit: 3, offset: 0 });
     expect(items.map((o) => o._id)).toEqual(consenting.slice(0, 3));
     expect([totalCount, hasNextPage]).toEqual([5, true]);
+    // With what let the caller in, from the same query.
+    const found = [...items, ...(await access.visible(all).named('Patient', [consenting[0]!])), ...(await access.visible(all).search('Patient', { query: 'p', limit: 1 })).hits.map(({ object }) => object)] as VisibleObject[];
+    expect(found.map((o) => o._about)).toEqual(found.map((o) => [{ type: 'Patient', id: o._id, purpose: CARE, ground: 'consent' }]));
     const rest = await access.visible(all).query('Patient', every, { limit: 3, offset: 3 });
     expect([rest.items.map((o) => o._id), rest.totalCount, rest.hasNextPage]).toEqual([consenting.slice(3), 5, false]);
   });

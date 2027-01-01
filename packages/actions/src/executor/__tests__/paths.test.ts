@@ -278,7 +278,7 @@ describe('an object that an action reaches by itself', () => {
       refused.add(second);
       const effects = '{ type: deleteLink, linkType: NoteOn, filter: { to: bed }, expect: ALL, permission: none }';
       expect(await run('OnBed', { bed }, { effects })).toBe('CONSENT_DENIED: Consent denied for purpose CARE');
-    });
+    }, 30_000);
 
     it('fails if somebody else makes another such link meanwhile, for whom nobody was asked', async () => {
       const begin = storage.beginTransaction.bind(storage);

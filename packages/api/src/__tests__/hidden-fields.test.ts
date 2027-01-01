@@ -68,7 +68,7 @@ async function setup(permissions: typeof fieldPermissions, given?: MemoryStorage
   const deps = {
     schema, storage, objectManager, linkManager: new LinkManager({ storage, schema, eventEmitter }),
     objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
-    access, fields: new FieldPermissions(permissions), dataSubjects, manifestRegistry: new Map(),
+    access, fields: new FieldPermissions(permissions), dataSubjects, manifestRegistry: new Map(), auditWriter: { writeAll: async () => undefined },
   } as unknown as ApiDependencies;
 
   const routes = generateRestRoutes(schema, deps);

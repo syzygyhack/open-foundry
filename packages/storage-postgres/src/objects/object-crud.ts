@@ -392,12 +392,10 @@ export async function queryObjects(
   const limitParam = `$${allParams.length + 1}`;
   const offsetParam = `$${allParams.length + 2}`;
 
-  const dataSql = `SELECT * FROM ${table} WHERE ${whereClause}${orderClause} LIMIT ${limitParam} OFFSET ${offsetParam}`;
+  const dataSql = `SELECT *${rows ? `, ${rows.people} AS "_about"` : ''} FROM ${table} WHERE ${whereClause}${orderClause} LIMIT ${limitParam} OFFSET ${offsetParam}`;
   const dataResult = await q.query(dataSql, paginationParams);
 
-  const items = (dataResult.rows as Record<string, unknown>[]).map(
-    (row) => rowToObject(row),
-  );
+  const items = (dataResult.rows as Record<string, unknown>[]).map(({ _about, ...row }) => ({ ...rowToObject(row), ...(rows && { _about }) }));
 
   return {
     items,

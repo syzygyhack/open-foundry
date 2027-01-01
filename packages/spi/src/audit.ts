@@ -16,6 +16,8 @@ export interface AuditRecord {
   pack?: { name: string; version: string };
   /** What an action has written, one entry for each object and link. */
   changes?: AuditChange[];
+  /** What a read gave out, one entry for each object and link. */
+  objects?: AuditedObject[];
   /** Why it was refused or failed, as the caller got it. */
   code?: string;
   detail: AuditDetail;
@@ -34,6 +36,31 @@ export interface AuditChange {
   /** The ends of a link. */
   from?: { type: string; id: string };
   to?: { type: string; id: string };
+}
+
+/** Something that a read gave out. */
+export interface AuditedObject {
+  type: string;
+  id: string;
+  /** Missing where there was nothing of it but the ID: if it is withheld, has no links where somebody asked for them, is a group of an aggregate, or what an event is about. */
+  version?: number;
+  /** Shown as withheld, as somebody whom it is about does not consent. */
+  withheld?: true;
+  /** The ends of a link. */
+  from?: { type: string; id: string };
+  to?: { type: string; id: string };
+  /** Everybody whom it is about, of the types whose consent counts. */
+  about?: AuditedPerson[];
+}
+
+export interface AuditedPerson {
+  type: string;
+  id: string;
+  purpose?: string;
+  /** What let the reader in: a recorded consent, the exemption of the deployment, or emergency access. Missing if this person withholds it. */
+  ground?: 'consent' | 'exemption' | 'emergency';
+  /** Which one, if that is the ground. */
+  emergencyAccess?: string;
 }
 
 export interface AuditActor {
@@ -63,6 +90,14 @@ export interface AuditDetail {
   subjectType?: string;
   purpose?: string;
   decision?: string;
+  /** Of a read: what was asked for. */
+  kind?: 'object' | 'history' | 'links' | 'field' | 'list' | 'search' | 'aggregate' | 'export' | 'event';
+  /** Names of the fields that the answer has of each object, as far as the reader may see them. */
+  fields?: string[];
+  /** The field whose links were followed. */
+  field?: string;
+  /** The ID of the event that a subscriber was given. */
+  event?: string;
   /** The ID of an emergency access that was opened or ended. */
   emergencyAccess?: string;
   /** Consents that an action recorded. */

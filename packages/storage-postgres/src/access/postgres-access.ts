@@ -4,7 +4,7 @@
  * Every question names its caller: a tenant and a user. Types are named as in the schema.
  */
 
-import type { AggregateQuery, AggregateResult, FilterExpression, ObjectPage, OntologyObject, QueryOptions, SearchQuery, SearchResult, Transaction } from '@openfoundry/spi';
+import type { AggregateQuery, AggregateResult, AuditedPerson, FilterExpression, ObjectPage, OntologyObject, QueryOptions, SearchQuery, SearchResult, Transaction } from '@openfoundry/spi';
 import { accessTypeName } from '@openfoundry/odl';
 import type { PostgresStorageProvider } from '../postgres-storage-provider.js';
 import { withRetry } from '../retry.js';
@@ -19,21 +19,29 @@ export interface Caller {
   userId: string;
 }
 
-/** `withheld`: there is permission, but somebody whom the object is about does not consent. */
-export type Standing = 'allowed' | 'withheld';
+export interface Standing {
+  /** `withheld`: there is permission, but somebody whom the object is about does not consent. */
+  is: 'allowed' | 'withheld';
+  /** Everybody whom it is about. */
+  about: AuditedPerson[];
+}
 
-/** Storage that holds only what one caller may see: totals and sums are of that, and pages are full. */
+/** An object that a caller may see, with everybody whom it is about, and what let the caller in: found by the query that read it. */
+export type VisibleObject = OntologyObject & { _about?: AuditedPerson[] };
+
+/** Storage that holds only what one caller may see: totals and sums are of that, and pages are full. The objects are `VisibleObject`s. */
 export interface VisibleObjects {
   query(type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage>;
   search(type: string, query: SearchQuery): Promise<SearchResult>;
   aggregate(type: string, query: AggregateQuery): Promise<AggregateResult>;
   /** Those of these objects that the caller may see, in no order. At most as many as storage gives for one query. */
-  named(type: string, ids: readonly string[]): Promise<OntologyObject[]>;
+  named(type: string, ids: readonly string[]): Promise<VisibleObject[]>;
 }
 
-/** Which rows of a table, called "o", a query may use. In the condition, $1 is the tenant and $2 the user. */
+/** Which rows of a table, called "o", a query may use, and whom a row is about. In both, $1 is the tenant and $2 the user. */
 export interface VisibleRows {
   condition: string;
+  people: string;
   user: string;
 }
 
@@ -42,6 +50,8 @@ function known({ tenantId, userId }: Caller): Caller {
   if (!tenantId?.trim() || !userId?.trim()) throw new Error('Access: the caller has no tenant or no user');
   return { tenantId, userId };
 }
+
+const aboutOf = (rows: { _id: string; about: AuditedPerson[] }[]): Map<string, AuditedPerson[]> => new Map(rows.map(({ _id, about }) => [_id, about]));
 
 export class PostgresAccess {
   /** `few`: up to how many objects a user may reach for a list to begin at their grants. */
@@ -54,8 +64,8 @@ export class PostgresAccess {
 
   /** Of these objects, those for which the caller has the permission. The others are not in the answer, whatever the reason. */
   async standing(caller: Caller, permission: string, type: string, ids: readonly string[]): Promise<Map<string, Standing>> {
-    const rows = await this.ask<{ _id: string; consented: boolean }>(this.sql.standing(accessTypeName(type), permission), caller, ids);
-    return new Map(rows.map(({ _id, consented }) => [_id, consented ? 'allowed' : 'withheld']));
+    const rows = await this.ask<{ _id: string; consented: boolean; about: AuditedPerson[] }>(this.sql.standing(accessTypeName(type), permission), caller, ids);
+    return new Map(rows.map(({ _id, consented, about }) => [_id, { is: consented ? 'allowed' : 'withheld', about }]));
   }
 
   /** Whether the caller has the permission on the object, whoever consents, asked within a transaction of `change`. */
@@ -66,14 +76,14 @@ export class PostgresAccess {
     return rows[0]!.allowed;
   }
 
-  /** Of these objects, deleted or not, those for which everybody whom they are about, or whom their links name, consents. It says nothing about permission. */
-  async consenting(caller: Caller, type: string, ids: readonly string[], through: 'everything' | 'links' = 'everything'): Promise<Set<string>> {
-    return new Set((await this.ask<{ _id: string }>(this.sql.consenting(accessTypeName(type), through), caller, ids)).map(({ _id }) => _id));
+  /** Of these objects, deleted or not, those for which everybody whom they are about, or whom their links name, consents. It says nothing about permission. With each, who that is. */
+  async consenting(caller: Caller, type: string, ids: readonly string[], through: 'everything' | 'links' = 'everything'): Promise<Map<string, AuditedPerson[]>> {
+    return aboutOf(await this.ask(this.sql.consenting(accessTypeName(type), through), caller, ids));
   }
 
-  /** Of these people, deleted or not, those who consent themselves, whoever else their own record is about. */
-  async allowing(caller: Caller, type: string, ids: readonly string[]): Promise<Set<string>> {
-    return new Set((await this.ask<{ _id: string }>(this.sql.allowing(accessTypeName(type)), caller, ids)).map(({ _id }) => _id));
+  /** Of these people, deleted or not, those who consent themselves, whoever else their own record is about. With each, what lets the caller in. */
+  async allowing(caller: Caller, type: string, ids: readonly string[]): Promise<Map<string, AuditedPerson[]>> {
+    return aboutOf(await this.ask(this.sql.allowing(accessTypeName(type)), caller, ids));
   }
 
   /**
@@ -90,7 +100,7 @@ export class PostgresAccess {
   visible(caller: Caller): VisibleObjects {
     const { tenantId, userId } = known(caller);
     const ctx = { tenantId, actorId: userId };
-    const rows = (type: string, from: ReadFrom): VisibleRows => ({ condition: this.sql.withConsent.condition(type, 'viewer', 'o', from), user: userId });
+    const rows = (type: string, from: ReadFrom): VisibleRows => ({ condition: this.sql.withConsent.condition(type, 'viewer', 'o', from), people: this.sql.people(type, 'viewer', 'o'), user: userId });
     const all = this.storage.visibleObjects(ctx, async (typeName) => {
       const type = accessTypeName(typeName);
       const { rows: [reached] } = await withRetry(() => this.storage.pool.query<{ size: number }>(this.sql.size(type, 'viewer'), [tenantId, userId, this.options.few + 1]));

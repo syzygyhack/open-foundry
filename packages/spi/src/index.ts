@@ -67,6 +67,8 @@ export type {
   AuditRecord,
   AuditActor,
   AuditChange,
+  AuditedObject,
+  AuditedPerson,
   AuditOperation,
   AuditDetail,
   AuditStore,

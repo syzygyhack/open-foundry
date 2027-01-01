@@ -5,6 +5,7 @@
  * from the ODL ParsedSchema.
  */
 
+import { getTraceId } from '@openfoundry/observability';
 import crypto from 'node:crypto';
 import { ApolloServer } from '@apollo/server';
 import { makeExecutableSchema } from '@graphql-tools/schema';
@@ -95,7 +96,7 @@ export function buildResolverContext(
     requestContext: {
       tenantId: user.tenantId,
       actorId: user.id,
-      traceId: crypto.randomUUID(),
+      traceId: getTraceId() ?? crypto.randomUUID(),
     },
     user,
     deps,

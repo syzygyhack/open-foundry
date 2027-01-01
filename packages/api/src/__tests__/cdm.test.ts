@@ -198,6 +198,7 @@ function makeDeps(over: {
     dataSubjects: new Map(),
     access: accessThrough(objectManager as unknown as ApiDependencies['objectManager']),
     fields: new FieldPermissions(),
+    auditWriter: { writeAll: async () => undefined },
     objectManager,
     linkManager: { getLinks: vi.fn(async () => ({ items: [] })) },
   } as unknown as ApiDependencies;

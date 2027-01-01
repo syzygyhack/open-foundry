@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EngineEventEmitter, InMemoryEventBus, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager } from '@openfoundry/engine';
 import { accessTypeName, generateGraphQLSchema, pluralNames } from '@openfoundry/odl';
 import type { LinkType, ObjectType } from '@openfoundry/odl';
+import type { AuditRecord } from '@openfoundry/spi';
 import { compilePacks, findPacks } from '@openfoundry/packs';
 import { FieldPermissions } from '@openfoundry/security';
 import { PostgresAccess, PostgresStorageProvider } from '@openfoundry/storage-postgres';
@@ -155,12 +156,19 @@ async function world(hidden: string, reason: Reason, alone = false) {
     }
   }
 
+  const records: AuditRecord[] = [];
+  /** All that the audit has to name if it is in an answer: what is about a patient, and the links of such objects. */
+  const audited = new Set([...types].filter(([, name]) => isAbout(name)).map(([object]) => object));
+  for (const { name } of schema.linkTypes.filter((l) => isAbout(l.from) || isAbout(l.to))) {
+    for (const row of (await storage.pool.query<{ _id: string }>(`SELECT "_id" FROM "${dataSchema}"."${accessTypeName(name)}" WHERE "_tenant_id" = $1`, [mine.tenantId])).rows) audited.add(row._id);
+  }
   const eventEmitter = new EngineEventEmitter(new InMemoryEventBus());
   const objectManager = new ObjectManager({ storage, schema, eventEmitter } as never);
   const objectSetManager = new ObjectSetManager(new InMemoryObjectSetStore());
   const deps = {
     schema, storage, objectManager, objectSetManager, linkManager: new LinkManager({ storage, schema, eventEmitter } as never),
     access, fields: new FieldPermissions(fieldPermissions), dataSubjects, manifestRegistry: new Map(),
+    auditWriter: { writeAll: async (reads: AuditRecord[]) => { records.push(...reads); } },
   } as unknown as ApiDependencies;
   const set = await objectSetManager.create({
     name: 's', objectType: hidden, isPublic: true, createdBy: 'u', tenantId: mine.tenantId, aggregation: { fields: [{ field: '*', fn: 'count', alias: 'n' }] },
@@ -172,7 +180,7 @@ async function world(hidden: string, reason: Reason, alone = false) {
   /** With labels in place of IDs and of the time of this run, which differ from one world to the next. Dates in the objects stay. */
   const text = (answer: unknown): string => [...names].reduce((s, [from, label]) => s.replaceAll(from, label), JSON.stringify(answer))
     .replaceAll(mine.tenantId, 'tenant').replace(/20\d\d-\d\d-\d\dT[\d:.]+Z/g, 'time').replace(/"traceId":"[^"]*"/g, '"traceId":""');
-  return { id, kept, set: set.id, deps, user, context, text };
+  return { id, kept, set: set.id, deps, user, context, text, records, audited };
 }
 type World = Awaited<ReturnType<typeof world>>;
 interface Ask {
@@ -337,6 +345,26 @@ function withoutTold(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, withoutTold(Array.isArray(v) && tells.includes(key) ? v.filter((one) => !isBlank(one)) : v)]));
 }
 
+/** Asks, and adds to `wrong` what the audit has too little or too much of. */
+async function asked(w: World, name: string, ask: Ask, wrong: string[]): Promise<string> {
+  w.records.length = 0;
+  const answer = await ask(w);
+  const said = JSON.stringify(answer);
+  const objects = w.records.flatMap((r) => r.objects ?? []);
+  const named = new Set(objects.flatMap(({ id, from, to, about = [] }) => [id, from?.id, to?.id, ...about.map((person) => person.id)]));
+  // The answer repeats the ID that was asked for, and the audit does not.
+  const denied = w.records.some((r) => r.code === 'FORBIDDEN');
+  for (const id of w.audited) if (said.includes(id) && !named.has(id) && !denied) wrong.push(`${name}: the answer has ${w.text(id)}, and no record does`);
+  for (const { type, id, version, withheld, about = [] } of objects) {
+    if (typeNamed(type) && version !== undefined && !said.includes(id)) wrong.push(`${name}: a record has ${w.text(id)}, and the answer does not`);
+    if (!withheld && about.some(({ ground }) => ground !== 'consent')) wrong.push(`${name}: ${w.text(id)} was given without a ground`);
+    if (withheld && about.every(({ ground }) => ground)) wrong.push(`${name}: ${w.text(id)} was withheld, and everybody consents`);
+  }
+  // Values are never in the audit. Each text that there is has this word, and each date is of the nineties.
+  if (/mark |199\d-\d\d/.test(JSON.stringify(w.records))) wrong.push(`${name}: a record has a value`);
+  return w.text(answer);
+}
+
 const reasonsFor = (name: string): Reason[] => ['no permission', 'another tenant', ...(isAbout(name) ? ['refusal' as const] : [])];
 
 describe.skipIf(!PG_TEST_URL).each(schema.objectTypes.map((t) => t.name))('%s', (hidden) => {
@@ -344,9 +372,11 @@ describe.skipIf(!PG_TEST_URL).each(schema.objectTypes.map((t) => t.name))('%s', 
   it.each(reasonsFor(hidden).flatMap((reason) => [[reason, 'one of several', false], [reason, 'the only one', true]] as const))('that is withheld does not show anywhere: %s, %s', async (reason, _, alone) => {
     const [without, withheld, shown] = [await world(hidden, 'absent', alone), await world(hidden, reason, alone), await world(hidden, 'shown', alone)];
     const differ: string[] = [];
+    const wrong: string[] = [];
     let told = 0;
     for (const [name, ask] of asks) {
-      const [expected, answer, open] = [without.text(await ask(without)), withheld.text(await ask(withheld)), shown.text(await ask(shown))];
+      const [expected, answer, open] = [await asked(without, name, ask, wrong), await asked(withheld, name, ask, wrong), await asked(shown, name, ask, wrong)];
+      if (ask.shows && isAbout(hidden) && shown.records.length === 0) wrong.push(`${name}: no record`);
       if (ask.shows) {
         // To somebody who may see it. Or nothing would be proven.
         expect(open, name).not.toBe(expected);
@@ -363,6 +393,7 @@ describe.skipIf(!PG_TEST_URL).each(schema.objectTypes.map((t) => t.name))('%s', 
       differ.push(`${name}\n    without it: ${expected.slice(Math.max(0, at - 90), at + 130)}\n    withheld:   ${answer.slice(Math.max(0, at - 90), at + 230)}`);
     }
     expect(differ).toEqual([]);
+    expect([...new Set(wrong)]).toEqual([]);
     // Only a list of patients says so, that of a ward.
     expect(told > 0).toBe(reason === 'refusal' && hidden === PATIENT);
     expect(asks.filter(([, ask]) => ask.shows).length).toBeGreaterThan(12);

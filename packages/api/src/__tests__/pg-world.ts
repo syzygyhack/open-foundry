@@ -55,6 +55,8 @@ export async function pgWorld(
         // A copy, so that a test that watches it does not watch it for the others.
         access: Object.assign(Object.create(access) as PostgresAccess, {}),
         fields: new FieldPermissions(fieldPermissions),
+        // What is recorded is looked at in `read-audit.integration.test.ts` and in the matrix.
+        auditWriter: { write: async () => undefined, writeAll: async () => undefined },
         objectManager: new ObjectManager({ storage, schema, eventEmitter }),
         linkManager: new LinkManager({ storage, schema, eventEmitter }),
         objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),

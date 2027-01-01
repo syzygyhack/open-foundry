@@ -7,7 +7,7 @@ import { vi } from 'vitest';
 import { subjectsOf } from '@openfoundry/engine';
 import type { DataSubjects, ObjectManager } from '@openfoundry/engine';
 import type { ParsedSchema } from '@openfoundry/odl';
-import type { ConsentSubject, FilterExpression, OntologyObject, StorageProvider } from '@openfoundry/spi';
+import type { AuditedPerson, ConsentSubject, FilterExpression, OntologyObject, StorageProvider } from '@openfoundry/spi';
 import type { Caller, Standing } from '@openfoundry/storage-postgres';
 import type { FieldPermissions } from '@openfoundry/security';
 import type { Access } from '../access.js';
@@ -39,16 +39,18 @@ export function fakeAccess({ schema, storage, dataSubjects = new Map() }: World,
     const answers = await Promise.all(items.map(holds));
     return items.filter((_, n) => answers[n]);
   };
+  /** Whom a person is, with the ground that there is here. */
+  const people = (object: OntologyObject): AuditedPerson[] => (subjectsOf(schema, dataSubjects, object) ?? []).map((person) => ({ ...person, purpose: dataSubjects.get(person.type)!.purpose, ground: 'consent' }));
   const standing: Access['standing'] = async (caller, permission, type, ids) => {
     const permitted = await those(await all(caller, type, named(ids)), (o) => may(type, o._id, permission, caller));
-    return new Map(await Promise.all(permitted.map(async (o) => [o._id, await isOpen(caller, o) ? 'allowed' : 'withheld'] as [string, Standing])));
+    return new Map(await Promise.all(permitted.map(async (o) => [o._id, { is: await isOpen(caller, o) ? 'allowed' : 'withheld', about: people(o) }] as [string, Standing])));
   };
   return {
     everyoneMay,
     standing,
-    consenting: async (caller, type, ids, through) => new Set(through === 'links' ? ids
-      : (await those(await all(caller, type, named(ids), { includeDeleted: true }), (o) => isOpen(caller, o))).map((o) => o._id)),
-    allowing: async (caller, type, ids) => new Set(await those(ids, (id) => consents({ type, id }, caller))),
+    consenting: async (caller, type, ids, through) => new Map(through === 'links' ? ids.map((id) => [id, []])
+      : (await those(await all(caller, type, named(ids), { includeDeleted: true }), (o) => isOpen(caller, o))).map((o) => [o._id, people(o)])),
+    allowing: async (caller, type, ids) => new Map((await those(ids, (id) => consents({ type, id }, caller))).map((id) => [id, [{ type, id, ground: 'consent' as const }]])),
     permits: async (caller, permission, type, id) => (await standing(caller, permission, type, [id])).has(id),
     change: async ({ tenantId, userId }, _changes, work) => {
       const txn = await storage.beginTransaction({ tenantId, actorId: userId });
@@ -64,7 +66,7 @@ export function fakeAccess({ schema, storage, dataSubjects = new Map() }: World,
     visible: (caller) => {
       const ctx = { tenantId: caller.tenantId, actorId: caller.userId };
       const open = async (type: string, filter: FilterExpression, more?: object): Promise<OntologyObject[]> => (
-        those(await all(caller, type, filter, more), async (o) => await may(type, o._id, 'viewer', caller) && isOpen(caller, o))
+        (await those(await all(caller, type, filter, more), async (o) => await may(type, o._id, 'viewer', caller) && isOpen(caller, o))).map((o) => ({ ...o, _about: people(o) }))
       );
       return {
         query: async (type, filter, { offset = 0, limit = 100, orderBy } = {}) => {
@@ -86,10 +88,10 @@ export function fakeAccess({ schema, storage, dataSubjects = new Map() }: World,
 
 /** For a test that says itself what storage answers: lists, searches and sums are what it says, and everything in them may be seen. */
 export function accessThrough(objects: Pick<ObjectManager, 'get' | 'query' | 'search' | 'aggregate'>, may: (type: string, id: string) => boolean = () => true): Access {
-  const all = async (_caller: Caller, _type: string, ids: readonly string[]): Promise<Set<string>> => new Set(ids);
+  const all = async (_caller: Caller, _type: string, ids: readonly string[]): Promise<Map<string, AuditedPerson[]>> => new Map(ids.map((id) => [id, []]));
   const access: Access = {
     everyoneMay: false,
-    standing: vi.fn<Access['standing']>(async (_caller, _permission, type, ids) => new Map(ids.filter((id) => may(type, id)).map((id) => [id, 'allowed']))),
+    standing: vi.fn<Access['standing']>(async (_caller, _permission, type, ids) => new Map(ids.filter((id) => may(type, id)).map((id) => [id, { is: 'allowed', about: [] }]))),
     consenting: all,
     allowing: all,
     permits: async (_caller, _permission, type, id) => may(type, id),
@@ -99,7 +101,7 @@ export function accessThrough(objects: Pick<ObjectManager, 'get' | 'query' | 'se
       return {
         named: async (type, ids) => {
           const stands = await access.standing({ tenantId, userId }, 'viewer', type, ids);
-          const found = await Promise.all(ids.filter((id) => stands.get(id) === 'allowed').map((id) => objects.get(type, id, ctx)));
+          const found = await Promise.all(ids.filter((id) => stands.get(id)?.is === 'allowed').map((id) => objects.get(type, id, ctx)));
           return found.filter((o) => Boolean(o)) as OntologyObject[];
         },
         query: (type, filter, options) => objects.query(type, filter, options, ctx),

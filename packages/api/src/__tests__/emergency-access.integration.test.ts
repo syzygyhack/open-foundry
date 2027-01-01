@@ -60,7 +60,7 @@ describe.skipIf(!PG_TEST_URL)('emergency access', () => {
   const seen = async (type: string, id: string, user = 'u') => (await readsFor(t.deps, as(user)).get(type, id)).is;
   const all = async (user = 'u') => (await readsFor(t.deps, as(user)).list('Patient', { offset: 0, limit: 10 }));
   const rows = async (sql: string) => (await t.storage.pool.query<Record<string, unknown>>(sql, [t.ctx.tenantId])).rows;
-  const audited = () => rows(`SELECT op_type, op_object_type, op_object_id, code, detail FROM audit.audit_records WHERE tenant_id = $1 ORDER BY timestamp, id`);
+  const audited = () => rows(`SELECT op_type, op_object_type, op_object_id, code, detail FROM audit.audit_records WHERE tenant_id = $1 AND op_object_type = 'emergency_access' ORDER BY timestamp, id`);
   const expire = () => rows(`UPDATE access.emergency SET expires_at = now() - interval '1 second' WHERE tenant_id = $1`);
 
   it('lifts the refusal of one person for one user, wherever it counts', async () => {

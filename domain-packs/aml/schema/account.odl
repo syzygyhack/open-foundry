@@ -4,7 +4,7 @@
 # Uses FK reference to Customer (not @link) since the relationship
 # is set at account creation and not actively managed by actions.
 
-type Account @objectType {
+type Account @objectType(auditReads: true) {
   id: ID! @primary
   accountNumber: String! @unique @indexed @immutable @sensitive
   type: AccountType!

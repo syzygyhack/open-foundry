@@ -130,8 +130,8 @@ GraphQL playground at `http://localhost:4000/graphql`, REST at
 - **Relationship-based authorization.** Rules in the OpenFGA language,
   checked in the database by the query that reads, and for every object passed to an action; field-level redaction driven by per-role field policies.
 - **History, audit and provenance.** Version history and temporal queries on
-  every object; an audit record for every completed action and every
-  authorization or consent refusal.
+  every object; an audit record for every completed action, every
+  authorization or consent refusal, and every read of a person's data.
 - **Swap the storage.** Everything persists through a storage SPI; PostgreSQL
   for production, in-memory for tests, both pass the same
   conformance suite in CI (any divergence still open would be declared in
@@ -211,8 +211,8 @@ Two things worth knowing before you rely on the defaults:
   the caller's access to each linked object. A link itself (with an admission
   date, for example) is visible to whoever may see both its ends, unless a data
   subject at one of them refuses consent.
-- **Audit covers governed actions**, plus relationship grants and consent
-  records. It names fields and versions, not values, and the database refuses
+- **Audit covers governed actions**, plus relationship grants, consent
+  records, and reads of what is about a person. A read that cannot be recorded fails. It names fields and versions, not values, and the database refuses
   to change a record. Bootstrap seeds run outside that pipeline and are not audited. A grant or a decision about
   consent through the API is stored together with its record, or not at all. The
   record of an action is written just after it commits, so if the audit store is down at that moment

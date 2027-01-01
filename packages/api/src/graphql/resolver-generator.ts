@@ -20,11 +20,13 @@ import type { ParsedSchema, ObjectType, ActionType, FieldDefinition, LinkType, L
 import { newId, OpenFoundryError } from '@openfoundry/spi';
 import type { OntologyLink, FieldPredicate, FilterExpression, AggregateQuery, AggregateField, ErrorCategory, PlatformError } from '@openfoundry/spi';
 import type { ActionActor, ActionContext } from '@openfoundry/actions';
+import type { GraphQLResolveInfo } from 'graphql';
 import { PubSub } from 'graphql-subscriptions';
 import type { ApiDependencies, ResolverContext, PaginationArgs } from './types.js';
 import { resolvePagination, buildConnection, decodeCursor } from './pagination.js';
 import { lowerCased, readsFor, toJson } from '../reads/index.js';
 import { createOpenFoundryError, wrapError } from './errors.js';
+import { selected } from './selection.js';
 import {
   createIdFilteredSubscription,
   createFilteredSubscription,
@@ -165,11 +167,11 @@ function generateLinkFieldResolvers(
     const linkType = schema.linkTypes.find((lt) => lt.name === link.type);
     const targetType = schema.objectTypes.find((ot) => ot.name === target);
 
-    typeResolvers[field.name] = async (parent: Record<string, unknown>, _args: unknown, ctx: ResolverContext) => {
+    typeResolvers[field.name] = async (parent: Record<string, unknown>, _args: unknown, ctx: ResolverContext, info?: GraphQLResolveInfo) => {
       try {
         const id = parent[primaryName] as string | undefined;
         if (!id) return isList ? [] : null;
-        const found = await readsFor(deps, ctx).follow(obj, id, field, link);
+        const found = await readsFor(deps, ctx).follow(obj, id, field, link, selected(info));
         const nodes = found.of === 'links' ? found.links.map((l) => linkToGraphQL(l, linkType!))
           : found.objects.map((object) => toJson(targetType!, object));
         return isList ? nodes : (nodes[0] ?? null);
@@ -259,9 +261,9 @@ function generateQueryResolvers(
   deps: ApiDependencies,
 ): void {
   // Single object query: foo(id: ID!): Foo
-  resolvers['Query']![lowerFirst(obj.name)] = async (_parent: unknown, { id }: { id: string }, ctx: ResolverContext) => {
+  resolvers['Query']![lowerFirst(obj.name)] = async (_parent: unknown, { id }: { id: string }, ctx: ResolverContext, info?: GraphQLResolveInfo) => {
     try {
-      const found = await readsFor(deps, ctx).get(obj.name, id);
+      const found = await readsFor(deps, ctx).get(obj.name, id, selected(info));
       if (found.is === 'denied') {
         throw new OpenFoundryError({ code: 'FORBIDDEN', category: 'authorization', message: `Access denied to ${obj.name} ${id}` });
       }
@@ -276,10 +278,11 @@ function generateQueryResolvers(
     _parent: unknown,
     args: { filter?: Record<string, unknown>; orderBy?: Record<string, string> } & PaginationArgs,
     ctx: ResolverContext,
+    info?: GraphQLResolveInfo,
   ) => {
     try {
       const { offset, limit } = resolvePagination(args);
-      const page = await readsFor(deps, ctx).list(obj.name, { filter: convertFilter(args.filter), orderBy: convertOrderBy(args.orderBy), offset, limit });
+      const page = await readsFor(deps, ctx).list(obj.name, { filter: convertFilter(args.filter), orderBy: convertOrderBy(args.orderBy), offset, limit, given: selected(info, 'edges', 'node') });
       return buildConnection(page.items.map((item) => toJson(obj, item)), page.total, offset, page.more);
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
@@ -299,9 +302,11 @@ function generateAggregateResolver(
     _parent: unknown,
     args: { filter?: Record<string, unknown>; groupBy?: string[]; fields: AggregateField[] },
     ctx: ResolverContext,
+    info?: GraphQLResolveInfo,
   ) => {
     try {
-      return await readsFor(deps, ctx).aggregate(obj.name, { fields: lowerCased(args.fields), groupBy: args.groupBy, filter: convertFilter(args.filter) });
+      const given = selected(info, 'groups');
+      return await readsFor(deps, ctx).aggregate(obj.name, { fields: lowerCased(args.fields), groupBy: args.groupBy, filter: convertFilter(args.filter) }, given === 'all' || given.includes('keys'));
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
     }
@@ -320,6 +325,7 @@ function generateSearchResolver(
     _parent: unknown,
     args: { query: string; fields?: string[]; filter?: Record<string, unknown>; first?: number; after?: string },
     ctx: ResolverContext,
+    info?: GraphQLResolveInfo,
   ) => {
     try {
       if (!args.query || args.query.trim().length === 0) {
@@ -328,6 +334,7 @@ function generateSearchResolver(
       // 'after' is an opaque cursor encoding an offset. A negative `first` would reach storage as a negative LIMIT.
       const page = await readsFor(deps, ctx).search(obj.name, {
         query: args.query, fields: args.fields, filter: convertFilter(args.filter), offset: args.after ? decodeCursor(args.after) + 1 : 0, limit: Math.max(0, args.first ?? 20),
+        given: selected(info, 'hits', 'node'),
       });
       return { hits: page.items.map((item) => ({ node: toJson(obj, item), score: item.score })), totalCount: page.total, hasNextPage: page.more };
     } catch (err) {
@@ -618,7 +625,7 @@ function generateCdmResolvers(resolvers: ResolverMap, deps: ApiDependencies): vo
     if (!OBJECT_SOURCE_TYPES.includes(args.sourceType)) {
       notExposed(args.sourceType, ctx.requestContext.traceId);
     }
-    const res = await handleObjectRead(deps, ctx.user, args.sourceType, args.id);
+    const res = await handleObjectRead(deps, ctx, args.sourceType, args.id);
     if (res.status !== 200) refuse(res.body, ctx.requestContext.traceId);
     return res.body;
   };
@@ -632,7 +639,7 @@ function generateCdmResolvers(resolvers: ResolverMap, deps: ApiDependencies): vo
     if (!OBJECT_SOURCE_TYPES.includes(args.sourceType)) {
       notExposed(args.sourceType, ctx.requestContext.traceId);
     }
-    const res = await handleObjectList(deps, ctx.user, args.sourceType);
+    const res = await handleObjectList(deps, ctx, args.sourceType);
     if (res.status !== 200) refuse(res.body, ctx.requestContext.traceId);
     return res.body;
   };
@@ -647,7 +654,7 @@ function generateCdmResolvers(resolvers: ResolverMap, deps: ApiDependencies): vo
     const res = await handleEncounterSearch(
       deps,
       { method: 'GET', path: 'Encounter', query: { patient: args.patient }, user: ctx.user },
-      ctx.user,
+      ctx,
     );
     if (res.status !== 200) refuse(res.body, ctx.requestContext.traceId);
     return res.body;

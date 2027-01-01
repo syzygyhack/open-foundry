@@ -31,7 +31,7 @@ function keysOf(file: string): string[] {
 const of = (file: string, keys: string): string[] => keys.trim().split(/\s+/).map((key) => `${file}: ${key}`);
 
 const WORKS = [
-  '@objectType', '@objectType(plural)',
+  '@objectType', '@objectType(plural)', '@objectType(auditReads)',
   '@linkType', '@linkType(from)', '@linkType(to)', '@linkType(cardinality)', '@linkType(aboutSubject)',
   '@actionType', '@actionType(roles)', '@param', '@param(permission)', '@param(despiteRefusal)',
   '@constraint', '@constraint(expr)', '@default', '@default(value)', '@readonly', '@sensitive',
@@ -66,7 +66,7 @@ describe('the words of a pack', () => {
 
   it('that wait are these', () => {
     expect(Object.keys(WAITING).sort()).toEqual([
-      '@computed', '@indexed, beside @searchable', '@objectType(auditReads)', 'action: webhook.object',
+      '@computed', '@indexed, beside @searchable', 'action: webhook.object',
     ].sort());
   });
 });

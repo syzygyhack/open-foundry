@@ -23,9 +23,9 @@ function layer(access: CompiledPacks['access'], grants: string[]) {
     expect(caller).toEqual({ tenantId: 't1', userId: 'u1' });
     const asked = ids.map((id) => [id, `${permission} ${type}:${id}`] as const);
     checked.push(...asked.map(([, text]) => text));
-    return new Map(asked.filter(([, text]) => grants.includes(text)).map(([id]) => [id, 'allowed']));
+    return new Map(asked.filter(([, text]) => grants.includes(text)).map(([id]) => [id, { is: 'allowed', about: [] }]));
   };
-  const all = async (_caller: unknown, _type: string, ids: readonly string[]): Promise<Set<string>> => new Set(ids);
+  const all = async (_caller: unknown, _type: string, ids: readonly string[]): Promise<Map<string, []>> => new Map(ids.map((id) => [id, []]));
   return { checked, security: createSecurityLayer({ standing, consenting: all, allowing: all } as unknown as Access, access) };
 }
 

@@ -202,3 +202,9 @@ meaning.types.CreateOrder.fields.unitCost.type: "Float!", and ours "Decimal!"
 pack.nhs-acute.events.nhs.acute.patient.discharged.destination removed
 meaning.actions.DischargePatient.sideEffects.0.config.data.destination: "params.destination", and ours nothing
 meaning.dataSubjects.Patient.emergencyAccess: nothing, and ours "editor"
+meaning.types.Customer.objectType.auditReads: nothing, and ours true
+meaning.types.Account.objectType.auditReads: nothing, and ours true
+meaning.types.Transaction.objectType.auditReads: nothing, and ours true
+meaning.types.Alert.objectType.auditReads: nothing, and ours true
+meaning.types.Case.objectType.auditReads: nothing, and ours true
+meaning.types.SuspiciousActivityReport.objectType.auditReads: nothing, and ours true

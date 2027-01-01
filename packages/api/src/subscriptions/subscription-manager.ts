@@ -6,12 +6,16 @@
  * authentication on WebSocket connections.
  */
 
+import type { GraphQLResolveInfo } from 'graphql';
 import type { PubSub } from 'graphql-subscriptions';
 import type { CloudEvent } from '@openfoundry/spi';
 import type { ObjectEventData, LinkEventData } from '@openfoundry/engine';
 import type { EventBus } from '@openfoundry/engine';
 import { subjectsOf } from '../access.js';
+import { selected } from '../graphql/selection.js';
 import { forgetReads } from '../reads/index.js';
+import type { Given } from '../reads/index.js';
+import { everybody, isAudited, recorderFor } from '../reads/record.js';
 import { wrapError } from '../graphql/errors.js';
 import type { AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { lowerFirst } from '../utils.js';
@@ -226,6 +230,7 @@ export class SubscriptionManager {
         this.pubsub.publish(mapped.topic, {
           [mapped.topic]: mapped.changeEvent,
           [TENANT]: event.tenantid,
+          [EVENT]: event.id,
         }).catch((err: unknown) => {
           logger.warn({ topic: mapped.topic, err: err instanceof Error ? err.message : String(err) }, 'PubSub publish failed');
         });
@@ -248,7 +253,7 @@ export class SubscriptionManager {
             timestamp: event.time,
           };
           // Use a generic topic based on the objectId
-          this.pubsub.publish(link.topic, { [link.topic]: changeEvent, [TENANT]: event.tenantid }).catch((err: unknown) => {
+          this.pubsub.publish(link.topic, { [link.topic]: changeEvent, [TENANT]: event.tenantid, [EVENT]: event.id }).catch((err: unknown) => {
             logger.warn({ topic: link.topic, err: err instanceof Error ? err.message : String(err) }, 'PubSub link event publish failed');
           });
         }
@@ -261,12 +266,15 @@ export class SubscriptionManager {
 
 /** Beside the event, and so in no answer: the tenant whose object it is about. */
 export const TENANT = 'openfoundry.tenant';
+/** And the ID of the event, for the audit. */
+export const EVENT = 'openfoundry.event';
 
 /**
  * Whether this subscriber may hear of the event: it is of their own tenant, as another can have an object with the
  * same ID, they may see the object, and everybody whom it is about consents. Asked anew for each event.
+ * If reads of the type are audited, the record is stored before the event is given.
  */
-async function mayHear(payload: unknown, event: ChangeEvent, ctx: ResolverContext | undefined): Promise<boolean> {
+async function mayHear(payload: unknown, topic: string, event: ChangeEvent, given: Given, ctx: ResolverContext | undefined): Promise<boolean> {
   // Without somebody to ask about, nobody hears anything.
   if (!ctx?.deps?.access || !ctx.user?.id || !ctx.requestContext?.tenantId) return false;
   // What was asked for the event before is no answer for this one.
@@ -274,7 +282,15 @@ async function mayHear(payload: unknown, event: ChangeEvent, ctx: ResolverContex
   const { tenantId } = ctx.requestContext;
   if ((payload as Record<string, unknown>)[TENANT] !== tenantId) return false;
   const { id, _type: type } = event.object;
-  return (await ctx.deps.access.standing({ tenantId, userId: ctx.user.id }, 'viewer', type, [id])).get(id) === 'allowed';
+  const { deps } = ctx;
+  const stands = (await deps.access.standing({ tenantId, userId: ctx.user.id }, 'viewer', type, [id])).get(id);
+  if (stands?.is !== 'allowed') return false;
+  const definition = deps.schema.objectTypes.find((t) => t.name === type);
+  if (definition && isAudited(deps, definition)) {
+    const fields = given === 'all' || given.includes('previousValues') ? Object.keys(eventFor(payload, topic, ctx)?.previousValues ?? {}) : [];
+    await recorderFor(deps, ctx)({ kind: 'event', type, id, event: String((payload as Record<string, unknown>)[EVENT]), fields, objects: [{ type, id, ...everybody(stands.about) }] });
+  }
+  return true;
 }
 
 /** The event as a subscriber who may hear of it sees it: without the changes of fields that are hidden from them. */
@@ -294,7 +310,7 @@ function eventFor(payload: unknown, topic: string, ctx: ResolverContext | undefi
 }
 
 interface Subscription<Args> {
-  subscribe: (_parent: unknown, args: Args, ctx: ResolverContext) => AsyncIterator<unknown>;
+  subscribe: (_parent: unknown, args: Args, ctx: ResolverContext, info?: GraphQLResolveInfo) => AsyncIterator<unknown>;
   resolve: (payload: unknown, args?: unknown, ctx?: ResolverContext) => unknown;
 }
 
@@ -303,9 +319,9 @@ function subscription<Args>(pubsub: PubSub, topic: string, wanted: (event: Chang
   return {
     // The payload has the name of the topic, and the field of the subscription can have another (`patientsChanged`).
     resolve: (payload, _args, ctx) => eventFor(payload, topic, ctx),
-    subscribe: (_parent, args, ctx) => filterAsyncIteratorAsync(pubsub.asyncIterableIterator(topic), async (payload: unknown) => {
+    subscribe: (_parent, args, ctx, info) => filterAsyncIteratorAsync(pubsub.asyncIterableIterator(topic), async (payload: unknown) => {
       const event = (payload as Record<string, unknown>)[topic] as ChangeEvent | undefined;
-      return event !== undefined && wanted(event, args) && await mayHear(payload, event, ctx);
+      return event !== undefined && wanted(event, args) && await mayHear(payload, topic, event, selected(info), ctx);
     }),
   };
 }
@@ -375,7 +391,9 @@ function filterAsyncIteratorAsync<T>(
                 },
                 // Fail closed, without the cause: it can name internal hosts.
                 (err) => {
-                  logger.error({ err: err instanceof Error ? err.message : String(err) }, 'Subscription event could not be authorized');
+                  logger.error({ err: err instanceof Error ? err.message : String(err) }, 'Subscription event could not be given');
+                  // It is over for the subscriber. Nobody would take the events that still come in.
+                  void iterator.return?.();
                   reject(wrapError(err));
                 },
               );

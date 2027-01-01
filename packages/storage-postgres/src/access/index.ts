@@ -98,18 +98,23 @@ export interface AccessSql {
    */
   readonly permissionOnly: AccessQueries;
   /**
-   * `SELECT "_id", "consented"`: those of these objects that the user has the permission
-   * for, and whether everyone whom they are about allows it. Parameters: tenant, user, IDs.
+   * For the audit, a column of the same query: everybody whom the row is about, as `AuditedPerson`s. Who withholds it has no
+   * `ground`. `permission` is the one that the query asks for. Parameters: tenant, user.
+   */
+  people(type: string, permission: string, alias: string): string;
+  /**
+   * `SELECT "_id", "consented", "about"`: those of these objects that the user has the permission
+   * for, whether everyone whom they are about allows it, and who that is. Parameters: tenant, user, IDs.
    */
   standing(type: string, permission: string): string;
   /**
-   * `SELECT "_id"`: those of these objects, deleted or not, for which everyone allows it.
+   * `SELECT "_id", "about"`: those of these objects, deleted or not, for which everyone allows it.
    * It says nothing about permission. `links`: only of those whom links name, for an older
    * version, which names others in its fields. Parameters: tenant, user, IDs.
    */
   consenting(type: string, through?: 'everything' | 'links'): string;
   /**
-   * `SELECT "_id"`: those of these people, deleted or not, who allow it themselves, whoever
+   * `SELECT "_id", "about"`: those of these people, deleted or not, who allow it themselves, whoever
    * else their own record may be about. Parameters: tenant, user, IDs.
    */
   allowing(type: string): string;
@@ -349,17 +354,22 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     ? read('"_o"."_id"', `${table(typeName(type))} "_o"`, [permits(type, permission, '"_o"')])
     : pathsOf(type, permission).map((path) => `(${reachedFromGrants(type, path, rough)})`).join(' UNION ALL ');
 
+  /** Whether the user may go without a decision of the person in this row, if they made none. */
+  const exemptFrom = (type: string, row: string, held?: string): string => {
+    const relation = exemptions.get(type)!;
+    return [
+      `NOT EXISTS (${read('1', `${accessSchema}."opt_outs" "_x"`, optOut('"_x"', type, `${row}."_id"`))} OFFSET 0)`,
+      ...(relation === held ? [] : [permits(type, relation, row)]),
+    ].join(' AND ');
+  };
+
   /**
    * Whether the person in this row allows it. Never NULL. `held`: a
    * permission that the user is already known to have on them.
    */
   const personAllows = (type: string, row: string, held?: string): string => {
     const decided = `(${read('"_c"."decision"', `${accessSchema}."consent" "_c"`, decision('"_c"', type, `${row}."_id"`))})`;
-    const relation = exemptions.get(type);
-    const exempt = relation === undefined ? 'FALSE' : [
-      `NOT EXISTS (${read('1', `${accessSchema}."opt_outs" "_x"`, optOut('"_x"', type, `${row}."_id"`))} OFFSET 0)`,
-      ...(relation === held ? [] : [permits(type, relation, row)]),
-    ].join(' AND ');
+    const exempt = exemptions.has(type) ? exemptFrom(type, row, held) : 'FALSE';
     const allows = `CASE COALESCE(${decided}, 'none') WHEN 'granted' THEN TRUE WHEN 'none' THEN (${exempt}) ELSE FALSE END`;
     if (!emergencies.has(type)) return allows;
     // First whether the user has any, which is asked once for a query: hardly anybody has.
@@ -373,6 +383,38 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
    */
   const namedPersonAllows = (type: string, id: string): string =>
     `EXISTS (${read('1', `${table(typeName(type))} "_who"`, [`"_who"."_id" = ${id}`, ...stored('"_who"', type), personAllows(type, '"_who"')])} OFFSET 0)`;
+
+  // ── For the audit: whom a row is about, and what lets the user in. It decides nothing. ──
+
+  /** The person in this row, with the ground for which `personAllows` holds, or without one if it does not. */
+  const personIn = (type: string, row: string, held?: string): string => {
+    const decided = `COALESCE((${read('"_c"."decision"', `${accessSchema}."consent" "_c"`, decision('"_c"', type, `${row}."_id"`))}), 'none')`;
+    const granted = `WHEN ${decided} = 'granted' THEN '{"ground": "consent"}'::jsonb`;
+    const exemption = exemptions.has(type) ? ` WHEN ${decided} = 'none' AND ${exemptFrom(type, row, held)} THEN '{"ground": "exemption"}'::jsonb` : '';
+    // Somebody can have opened it twice.
+    const newest = `${read(`jsonb_build_object('ground', 'emergency', 'emergencyAccess', "_e"."id")`, `${accessSchema}."emergency" "_e"`, [...emergency('"_e"', type), `"_e"."subject_id" = ${row}."_id"`])} ORDER BY "_e"."opened_at" DESC, "_e"."id" DESC LIMIT 1`;
+    const otherwise = emergencies.has(type) ? `COALESCE((${newest}), '{}'::jsonb)` : `'{}'::jsonb`;
+    return `(jsonb_build_object('type', ${literal(typeName(type))}, 'id', ${row}."_id", 'purpose', ${escapeLiteral(purposes.get(type)!)}) || CASE ${granted}${exemption} ELSE ${otherwise} END)`;
+  };
+  /** Somebody who was never here has no ground. */
+  const namedPerson = (type: string, id: string): string => `COALESCE((${read(personIn(type, '"_who"'), `${table(typeName(type))} "_who"`, [`"_who"."_id" = ${id}`, ...stored('"_who"', type)])}), ${unknownPerson(type, id)})`;
+  const unknownPerson = (type: string, id: string): string => `jsonb_build_object('type', ${literal(typeName(type))}, 'id', ${id})`;
+  const peopleOf = (type: string, row: string, held?: string, through: 'everything' | 'links' = 'everything'): string => {
+    const parts = subjectsOf.get(type)!.filter(({ kind }) => through === 'everything' || kind === 'link').map((subject) => {
+      if (subject.kind === 'self') return `jsonb_build_array(${personIn(type, row, held)})`;
+      const person = personType(type, subject);
+      if (subject.kind === 'reference') {
+        const id = `${row}.${pgIdent(snakeCase(subject.field))}`;
+        return `CASE WHEN ${id} IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(${namedPerson(person, id)}) END`;
+      }
+      const [near, far] = subject.objectIs === 'from' ? ['from', 'to'] : ['to', 'from'];
+      const id = `"_about"."_${far}_id"`;
+      return `COALESCE((${read(`jsonb_agg(CASE WHEN ${soundLink(type, subject, person)} THEN ${namedPerson(person, id)} ELSE ${unknownPerson(person, id)} END)`, `${table(subject.link)} "_about"`, [
+        `"_about"."_tenant_id" = ${TENANT}`, `"_about"."_deleted_at" IS NULL`, `"_about"."_${near}_id" = ${row}."_id"`,
+      ])}), '[]'::jsonb)`;
+    });
+    return parts.length === 0 ? `'[]'::jsonb` : `(${parts.join(' || ')})`;
+  };
 
   /** Whether everyone whom this row is about allows it, given that the user has the permission `held` on it. */
   const everyoneAllows = (type: string, row: string, held?: string, through: 'everything' | 'links' = 'everything'): string => {
@@ -396,18 +438,21 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
           `"_about"."_deleted_at" IS NULL`,
           `"_about"."_${near}_id" = ${row}."_id"`,
         ].join(' AND ')}${more} OFFSET 0)`;
-        // A link that does not store the types it should counts as someone who does not allow it.
-        const sound = [
-          `"_about"."_type" = ${literal(subject.link)}`,
-          `"_about"."_${near}_type" = ${literal(typeName(type))}`,
-          `"_about"."_${far}_type" = ${literal(typeName(person))}`,
-          namedPersonAllows(person, `"_about"."_${far}_id"`),
-        ];
-        conditions.push(`NOT ${about(` AND NOT (${sound.join(' AND ')})`)}`);
+        conditions.push(`NOT ${about(` AND NOT (${soundLink(type, subject, person)} AND ${namedPersonAllows(person, `"_about"."_${far}_id"`)})`)}`);
         if (subject.required) conditions.push(about(''));
       }
     }
     return `(${conditions.join(' AND ') || 'TRUE'})`;
+  };
+
+  /** A link that does not store the types it should counts as someone who does not allow it. */
+  const soundLink = (type: string, { link: name, objectIs }: Extract<SubjectSource, { kind: 'link' }>, person: string): string => {
+    const [near, far] = objectIs === 'from' ? ['from', 'to'] : ['to', 'from'];
+    return [
+      `"_about"."_type" = ${literal(name)}`,
+      `"_about"."_${near}_type" = ${literal(typeName(type))}`,
+      `"_about"."_${far}_type" = ${literal(typeName(person))}`,
+    ].join(' AND ');
   };
 
   /** The type, as the rules call it, of the person at the other end. */
@@ -519,12 +564,13 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
   return {
     withConsent: queries((type, permission, row) => [everyoneAllows(type, row, permission)]),
     permissionOnly: queries(() => []),
-    standing: (type, permission) => read(`"o"."_id", ${everyoneAllows(type, '"o"', permission)} AS "consented"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, permits(type, permission, '"o"')]),
+    people: (type, permission, alias) => peopleOf(type, `"${alias}"`, permission),
+    standing: (type, permission) => read(`"o"."_id", ${everyoneAllows(type, '"o"', permission)} AS "consented", ${peopleOf(type, '"o"', permission)} AS "about"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, permits(type, permission, '"o"')]),
     allowing: (type) => {
       if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
-      return read('"o"."_id"', `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), personAllows(type, '"o"')]);
+      return read(`"o"."_id", jsonb_build_array(${personIn(type, '"o"')}) AS "about"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), personAllows(type, '"o"')]);
     },
-    consenting: (type, through) => read('"o"."_id"', `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), everyoneAllows(type, '"o"', undefined, through)]),
+    consenting: (type, through) => read(`"o"."_id", ${peopleOf(type, '"o"', undefined, through)} AS "about"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), everyoneAllows(type, '"o"', undefined, through)]),
     size: (type, permission) => `SELECT count(*)::int AS "size" FROM (SELECT 1 FROM (${reached(type, permission, true)}) "_r" LIMIT $3) "_n"`,
     everyoneMay,
     lockFor: (changes) => accessLockFor(changes, { schema, sources: given, consent }),
@@ -533,7 +579,7 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
 
 export { countVisible, readPage } from './lists.js';
 export { PostgresAccess } from './postgres-access.js';
-export type { Caller, Standing } from './postgres-access.js';
+export type { Caller, Standing, VisibleObject } from './postgres-access.js';
 export type { AccessDatabase, Place, VisiblePage, VisibleQuestion } from './lists.js';
 export { withAccessLock } from './lock.js';
 export type { AccessChange, AccessLockMode, AccessTransactionOptions } from './lock.js';

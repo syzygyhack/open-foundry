@@ -172,7 +172,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     consentService: { recordConsent: async () => undefined } as unknown as ApiDependencies['consentService'],
     dataSubjects: new Map(),
     consentPurposes: [],
-    auditWriter: { write: async () => undefined } as unknown as ApiDependencies['auditWriter'],
+    auditWriter: { write: async () => undefined, writeAll: async () => undefined } as unknown as ApiDependencies['auditWriter'],
     storage: {} as unknown as ApiDependencies['storage'],
   };
 }
@@ -565,7 +565,7 @@ describe('ID-filtered subscriptions', () => {
   it.each([['a withheld object', 'tenant-1', 'withheld'], ['another tenant', 'tenant-2', 'allowed'], ['no tenant', undefined, 'allowed']] as const)('filters out an event of %s', async (_what, tenant, standing) => {
     const pubsub = new PubSub();
     const context = createMockContext(createMockDeps(parsed));
-    vi.mocked(context.deps.access.standing).mockResolvedValue(new Map([['p-1', standing]]));
+    vi.mocked(context.deps.access.standing).mockResolvedValue(new Map([['p-1', { is: standing, about: [] }]]));
     const iterator = createIdFilteredSubscription(pubsub, 'patientChanged').subscribe(null, { id: 'p-1' }, context);
     const next = iterator.next();
     await pubsub.publish('patientChanged', { [TENANT]: tenant, patientChanged: { changeType: 'UPDATED', object: { id: 'p-1', _type: 'Patient' }, previousValues: null, causedBy: null, timestamp: '' } });
@@ -598,7 +598,7 @@ describe('ID-filtered subscriptions', () => {
     await new Promise(resolve => setTimeout(resolve, 10));
 
     // Now allow access by changing mock, and publish again
-    vi.mocked(denyCtx.deps.access.standing).mockResolvedValue(new Map([['p-1', 'allowed']]));
+    vi.mocked(denyCtx.deps.access.standing).mockResolvedValue(new Map([['p-1', { is: 'allowed' as const, about: [] }]]));
 
     await pubsub.publish('patientChanged', {
       [TENANT]: 'tenant-1',

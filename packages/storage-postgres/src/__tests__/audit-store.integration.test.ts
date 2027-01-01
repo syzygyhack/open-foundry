@@ -89,6 +89,18 @@ describeWithPg('PostgresAuditStore (integration)', () => {
     expect(results[0]!.operation.objectId).toBe(`w-${run}`);
   });
 
+  it('appends many at once, or none, and finds who read anything about a person', async () => {
+    const about = (id: string) => ({ objects: [{ type: 'Note', id: 'n', version: 2, about: [{ type: 'Patient', id, purpose: 'CARE', ground: 'consent' as const }] }] });
+    const [one, two] = [makeRecord({ id: `${run}-a`, actor: { type: 'user', id: `${run}-many`, roles: [] }, ...about(`${run}-p`) }), makeRecord({ id: `${run}-b`, actor: { type: 'user', id: `${run}-many`, roles: [] }, ...about(`${run}-q`) })];
+    await store.appendAll([one, two]);
+    expect((await store.query({ actorId: `${run}-many` })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([one, two]);
+    await expect(store.appendAll([makeRecord({ id: `${run}-c` }), one])).rejects.toThrow();
+    const found = (sql: string) => pool.query<{ id: string }>(`SELECT id FROM audit.audit_records WHERE ${sql}`, [`${run}-c`]);
+    expect((await found('id = $1')).rows).toEqual([]);
+    expect((await pool.query(`SELECT id FROM audit.audit_records WHERE objects @> $1`, [JSON.stringify([{ about: [{ type: 'Patient', id: `${run}-p` }] }])])).rows).toEqual([{ id: `${run}-a` }]);
+    await store.appendAll([]);
+  });
+
   it('queries by traceId', async () => {
     const traceId = `trace-audit-${Date.now()}`;
     const record = makeRecord({ traceId });

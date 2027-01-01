@@ -8,7 +8,7 @@
  */
 
 /** Not in v0.4. They may be null, as nobody can tell what an old record should have. */
-export const NEW_AUDIT_COLUMNS = ['"tenant_id" TEXT', '"pack" TEXT', '"pack_version" TEXT', '"changes" JSONB', '"code" TEXT'] as const;
+export const NEW_AUDIT_COLUMNS = ['"tenant_id" TEXT', '"pack" TEXT', '"pack_version" TEXT', '"changes" JSONB', '"code" TEXT', '"objects" JSONB'] as const;
 
 /**
  * Generate DDL for the audit schema and tables.
@@ -23,7 +23,7 @@ export function generateAuditDDL(): string[] {
   // Maps to: AuditRecord { id, timestamp, traceId, actor, operation, detail }
   // Actor is flattened: actor_type, actor_id, actor_roles, actor_ip
   // Operation is flattened: op_type, op_object_type, op_object_id, op_action_type, op_action_id
-  // The last five columns are not in the tables of v0.4: see `settleOldAudit`.
+  // The last six columns are not in the tables of v0.4: see `settleOldAudit`.
   statements.push(`CREATE TABLE IF NOT EXISTS "audit"."audit_records" (
   "id" TEXT NOT NULL PRIMARY KEY,
   "timestamp" TIMESTAMPTZ NOT NULL,
@@ -59,6 +59,12 @@ ${NEW_AUDIT_COLUMNS.map((column) => `  ${column}`).join(',\n')}
   // Index for object-specific audit trail
   statements.push(
     `CREATE INDEX IF NOT EXISTS "idx_audit_records_object" ON "audit"."audit_records" ("op_object_type", "op_object_id");`
+  );
+
+  // Who saw anything about a person: `objects @> '[{"about": [{"type": ..., "id": ...}]}]'`. Without a list of pending
+  // entries, as whoever fills it up would wait with their read until all of it is in the index.
+  statements.push(
+    `CREATE INDEX IF NOT EXISTS "idx_audit_records_objects" ON "audit"."audit_records" USING gin ("objects" jsonb_path_ops) WITH (fastupdate = off) WHERE "objects" IS NOT NULL;`
   );
 
   // Against faults and slips. Somebody who owns the table can still take the triggers away.

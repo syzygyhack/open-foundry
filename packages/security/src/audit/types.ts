@@ -48,6 +48,9 @@ export interface AuditStore {
   /** Append an audit record to the store, within `txn` if the store can take part in it. */
   append(record: AuditRecord, txn?: Transaction): Promise<void>;
 
+  /** Append all of these records, or none. */
+  appendAll(records: readonly AuditRecord[]): Promise<void>;
+
   /** Query audit records matching the given filter. */
   query(filter: AuditQueryFilter): Promise<AuditRecord[]>;
 }

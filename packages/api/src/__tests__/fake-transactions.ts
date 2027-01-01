@@ -13,6 +13,6 @@ export function fakeTransactions(write: (record: unknown) => Promise<unknown>): 
         return result;
       },
     },
-    auditWriter: { write: async (record: unknown, txn?: unknown) => (txn ? pending.get(txn)!.push(record) : write(record)) } as unknown as ApiDependencies['auditWriter'],
+    auditWriter: { writeAll: async (records: unknown[]) => { for (const record of records) await write(record); }, write: async (record: unknown, txn?: unknown) => (txn ? pending.get(txn)!.push(record) : write(record)) } as unknown as ApiDependencies['auditWriter'],
   };
 }

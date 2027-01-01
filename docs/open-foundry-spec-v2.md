@@ -318,7 +318,7 @@ type Diagnosis @objectType {
 
 ### 2.3 Directives Reference
 
-> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. Checked and kept, but without effect: `auditReads` of `@objectType`, and what Section 7.3.5 lists. `@sensitive` makes field permissions a must (Section 7.1.3); it does not affect logs. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
+> **Partly built.** Not built, and refused in a pack: `@function`, `@deprecated`, `@terminology`, `cache` and `ttl` of `@computed`, `weight` and `analyzer` of `@searchable`. `@computed` fields can only count links (`countLinks`), and are not filled in yet. `@sensitive` makes field permissions a must (Section 7.1.3); it does not affect logs. A directive or argument that is not known is refused, and so is one where it would do nothing, such as `@constraint` on a parameter of an action.
 
 | Directive | Applies To | Description |
 |-----------|-----------|-------------|
@@ -2129,7 +2129,7 @@ Permissions, grants and consent are in the same database as the objects. If it c
 
 ### 7.2 Audit Trail
 
-> **Partly built.** Actions, relationship changes, consent records and emergency access are audited. Reads, queries and some refused actions are not. The record of an action is written after it has been committed. Retention cannot be configured.
+> **Partly built.** Actions, relationship changes, consent records, emergency access and reads are audited. Some refused actions are not. The record of an action is written after it has been committed. Retention cannot be configured.
 
 Every operation produces an immutable audit record.
 
@@ -2163,6 +2163,21 @@ interface AuditRecord {
     from?: { type: string; id: string };     // The ends of a link
     to?: { type: string; id: string };
   }[];
+  objects?: {                                // What a read gave out, one entry for each object and link
+    type: string;
+    id: string;
+    version?: number;                        // Not of one that was only named
+    withheld?: true;                         // Only shown as withheld
+    from?: { type: string; id: string };     // The ends of a link
+    to?: { type: string; id: string };
+    about?: {                                // Everybody whom it is about
+      type: string;
+      id: string;
+      purpose?: string;
+      ground?: 'consent' | 'exemption' | 'emergency';  // What let the reader in. Missing if this person withholds it
+      emergencyAccess?: string;
+    }[];
+  }[];
   code?: string;                             // Why it was refused or failed
   detail: {
     result?: 'success' | 'denied' | 'error';
@@ -2173,6 +2188,10 @@ interface AuditRecord {
     purpose?: string;
     decision?: string;
     emergencyAccess?: string;                // The ID of one that was opened (`create`) or ended (`update`)
+    kind?: 'object' | 'history' | 'links' | 'field' | 'list' | 'search' | 'aggregate' | 'export' | 'event';  // Of a read
+    fields?: string[];                       // Names of the fields that the answer has of each object
+    field?: string;                          // The field that was followed
+    event?: string;                          // The ID of the event that a subscriber was given
     consent?: { subjectType: string; subject: string; purpose: string; decision: string }[];  // That an action recorded
   };
 }
@@ -2183,6 +2202,15 @@ An audit record MUST NOT hold the values of fields, evidence of consent, or text
 Audit records are stored in an append-only log, separate from the ontology store. The database refuses to modify or delete them. The one exception is that the values in a record of v0.4 can be taken out. Retention is configurable per deployment.
 
 A grant, a revocation, a decision about consent, or emergency access that is opened or ended through the API is stored in one transaction with its audit record. If the record cannot be stored, nothing has changed. The record of an action, which can also hold decisions, is written just after it commits.
+
+**Reads.** A read by a user is audited if the type says `auditReads: true`, or says nothing and is about a data subject. A read of links is audited if the type at either end is.
+
+1. The record MUST be stored before the answer is given, by every interface, and before a subscriber is given an event. If it cannot be stored, the read fails with an error of the category `system`.
+2. It names each object and link that the answer has, by type, ID and version, everybody whom it is about, and the ground on which consent let the reader in, as it was found by the query that read it.
+3. It has the names of the fields that the answer has, without those that are hidden from the reader. It MUST NOT have values, filters, or the text of a search.
+4. What a read refuses is audited with a `code`. Without permission, the ID that was asked for is not recorded.
+5. An aggregate, and a total without its list, are recorded with the type and fields, and not with the objects that were counted. Groups that are audited objects are named.
+6. The definition of a saved set is no data about anybody, and reading it is not audited. Running the set is.
 
 Audit records MUST include the OpenTelemetry `traceId` so that they can be correlated with distributed traces for debugging.
 

@@ -25,6 +25,10 @@ import {
   NHS_ENCOUNTER_PROFILE,
 } from './types.js';
 
+/** What `mapPatientToFhir` takes from a patient, and `mapEncounterToFhir` from an admission. */
+export const PATIENT_FIELDS = ['id', 'nhsNumber', 'name', 'family', 'given', 'dateOfBirth'];
+export const ADMISSION_FIELDS = ['id', 'admissionDate'];
+
 /**
  * Map an ontology Patient object to a FHIR Patient resource.
  */

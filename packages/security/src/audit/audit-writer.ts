@@ -60,24 +60,31 @@ export class AuditWriter {
    *   store shares its database.
    */
   async write(input: AuditWriteInput, txn?: Transaction): Promise<AuditRecord> {
-    return withSpan(tracer, "audit.write", {}, async () => {
-      const record: AuditRecord = {
-        id: newId(),
-        timestamp: new Date().toISOString(),
-        traceId: input.traceId ?? getTraceId() ?? "no-trace",
-        tenantId: input.tenantId,
-        actor: input.actor,
-        operation: input.operation,
-        ...(input.pack && { pack: input.pack }),
-        ...(input.changes && { changes: input.changes }),
-        ...(input.code !== undefined && { code: input.code }),
-        detail: input.detail,
-      };
-
-      await this.store.append(record, txn);
-      return record;
-    });
+    const record = recordOf(input);
+    await withSpan(tracer, "audit.write", {}, () => this.store.append(record, txn));
+    return record;
   }
+
+  /** Writes all of them, in one statement, or none. */
+  async writeAll(inputs: readonly AuditWriteInput[]): Promise<void> {
+    await withSpan(tracer, "audit.write", {}, () => this.store.appendAll(inputs.map(recordOf)));
+  }
+}
+
+function recordOf(input: AuditWriteInput): AuditRecord {
+  return {
+    id: newId(),
+    timestamp: new Date().toISOString(),
+    traceId: input.traceId ?? getTraceId() ?? "no-trace",
+    tenantId: input.tenantId,
+    actor: input.actor,
+    operation: input.operation,
+    ...(input.pack && { pack: input.pack }),
+    ...(input.changes && { changes: input.changes }),
+    ...(input.objects && { objects: input.objects }),
+    ...(input.code !== undefined && { code: input.code }),
+    detail: input.detail,
+  };
 }
 
 /** Input for writing an audit record (id, timestamp, traceId auto-populated). */
@@ -89,6 +96,7 @@ export interface AuditWriteInput {
   detail: AuditDetail;
   pack?: AuditRecord["pack"];
   changes?: AuditRecord["changes"];
+  objects?: AuditRecord["objects"];
   code?: string;
   /** Override traceId instead of resolving from OTel context. */
   traceId?: string;

@@ -111,7 +111,7 @@ beforeAll(async () => {
   const objectManager = new ObjectManager({ storage, schema, eventEmitter });
   const linkManager = new LinkManager({ storage, schema, eventEmitter });
   deps = {
-    schema, storage, auditWriter: { write: async () => undefined }, objectManager, linkManager, objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
+    schema, storage, auditWriter: { write: async () => undefined, writeAll: async () => undefined }, objectManager, linkManager, objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
     dataSubjects: new Map([['Nurse', { purpose: 'CARE', emergencyAccess: 'viewer' }]]), consentPurposes: ['CARE'],
     access: fakeAccess({ schema, storage, dataSubjects: new Map([['Nurse', { purpose: 'CARE' }]]) }),
     // Says that `beds` is hidden, and gives it.

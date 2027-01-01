@@ -476,7 +476,7 @@ You can say where a refusal must not stand in the way:
 | `@link(..., showWithheld: true)` | A list that says that somebody is withheld, with their ID and no other value, instead of leaving them out. The link has to allow several. Think of what the list itself tells: one of the patients of a ward says little, one of the patients of a specialist may say what they have |
 | `emergencyAccess: editor` under `dataSubjects` | The permission of the type with which a user can open emergency access: for an hour, the refusal of one person does not count for them. They have to give a reason. That it was opened is in the audit, and the reason is kept with it in `access.emergency`. Without this key there is no emergency access |
 
-**Not built yet,** but checked already: `@objectType(auditReads: true)`, whether reads are audited, if it should not depend on whether the type is about somebody.
+**Who read what is audited** for types that are about somebody whose consent counts. For others, such as the customers of a bank, say `@objectType(auditReads: true)`; with `false` no reads of the type are. What is recorded is in [Reading the Audit](../deploy/README.md#reading-the-audit).
 
 ## Changing a Pack
 

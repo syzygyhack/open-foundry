@@ -4,7 +4,7 @@
 # cases and may file SARs if suspicious activity is confirmed.
 # alertCount is computed from the AlertCase link.
 
-type Case @objectType {
+type Case @objectType(auditReads: true) {
   id: ID! @primary
   caseNumber: String! @unique @indexed @immutable
   status: CaseStatus!

@@ -4,7 +4,7 @@
 # generate alerts for compliance review.
 # sourceAccount and destinationAccount are FK references to Account.
 
-type Transaction @objectType {
+type Transaction @objectType(auditReads: true) {
   id: ID! @primary
   referenceId: String! @unique @indexed @immutable
   type: TransactionType!

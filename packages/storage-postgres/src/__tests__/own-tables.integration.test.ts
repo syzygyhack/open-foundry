@@ -105,6 +105,10 @@ describe.skipIf(!PG_TEST_URL)('the tables of the platform itself', () => {
     await provider.pool.query('DROP TABLE access.emergency');
     await provider.applySchema(ctx, schema);
     expect((await provider.pool.query('SELECT 1 FROM access.emergency')).rows).toEqual([]);
+    // And so is a column with its index, in a table that refuses to change records.
+    await provider.pool.query('ALTER TABLE audit.audit_records DROP COLUMN objects');
+    await provider.applySchema(ctx, schema);
+    expect((await provider.pool.query(`SELECT 1 FROM pg_indexes WHERE indexname = 'idx_audit_records_objects'`)).rows).toHaveLength(1);
     await provider.pool.query('DROP TABLE public._declared_types, public._domain_packs, public.ward, public.ward_history');
   }, 30_000);
 

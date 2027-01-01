@@ -14,16 +14,16 @@
  *   GET /api/v1/cdm/Encounter?patient={id}    → admission projection (link-kind, via AdmittedTo)
  */
 
+import { getTraceId } from '@openfoundry/observability';
 import { newId, ERROR_CODES } from '@openfoundry/spi';
 import { STORAGE_QUERY_MAX } from '../utils.js';
-import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
+import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { logger } from '../logger.js';
 import { createRestErrorResponse } from '../rest/errors.js';
-import type { Reads } from '../reads/index.js';
 import { readsFor } from '../reads/index.js';
 import { NHS_ACUTE_CDM_PROFILE } from './profile.js';
 import { projectToCdm, findMappingBySourceType } from './mappers.js';
-import type { CdmRecord } from './types.js';
+import type { CdmRecord, CdmResourceMapping } from './types.js';
 
 export interface CdmRequest {
   method: string;
@@ -127,7 +127,7 @@ export function createCdmRouter(config: CdmRouterConfig) {
 
     // Encounter is link-kind (derived from AdmittedTo), addressed by ?patient.
     if (head === 'Encounter') {
-      return handleEncounterSearch(deps, req, req.user);
+      return handleEncounterSearch(deps, req, callerOf(req.user));
     }
 
     // Object-kind resources.
@@ -141,28 +141,30 @@ export function createCdmRouter(config: CdmRouterConfig) {
       if (!EXPORT_FORMATS.includes(requested as ExportFormat)) {
         return error(400, `Unsupported export format '${requested}'. Use one of: ${EXPORT_FORMATS.join(', ')}.`);
       }
-      return handleObjectExport(deps, req.user, head, requested as ExportFormat);
+      return handleObjectExport(deps, callerOf(req.user), head, requested as ExportFormat);
     }
 
     return id
-      ? handleObjectRead(deps, req.user, head, id)
-      : handleObjectList(deps, req.user, head);
+      ? handleObjectRead(deps, callerOf(req.user), head, id)
+      : handleObjectList(deps, callerOf(req.user), head);
   };
 }
 
-/** What the caller may read. Permission, consent and hidden fields are decided there. */
-const readsOf = (deps: ApiDependencies, user: AuthenticatedUserInfo): Reads => readsFor(deps, {
-  user, requestContext: { tenantId: user.tenantId, actorId: user.id, traceId: newId() },
-});
+/** Who asks, in which request. Those of GraphQL have theirs. */
+type Caller = Pick<ResolverContext, 'user' | 'requestContext'>;
+const callerOf = (user: AuthenticatedUserInfo): Caller => ({ user, requestContext: { tenantId: user.tenantId, actorId: user.id, traceId: getTraceId() ?? newId() } });
+
+/** The fields that a projection takes from the source. */
+const fieldsOf = ({ fields }: CdmResourceMapping): string[] => fields.map(({ sourceField }) => sourceField);
 
 export async function handleObjectRead(
   deps: ApiDependencies,
-  user: AuthenticatedUserInfo,
+  caller: Caller,
   sourceType: string,
   id: string,
 ): Promise<CdmResponse> {
   try {
-    const found = await readsOf(deps, user).get(sourceType, id);
+    const found = await readsFor(deps, caller).get(sourceType, id, fieldsOf(findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!));
     if (found.is === 'denied') return error(403, `Access denied to ${sourceType} ${id}`);
     if (found.is === 'missing') return error(404, `${sourceType}/${id} not found`);
     if (found.is === 'withheld') return error(403, 'Consent denied for this record.', 'CONSENT_DENIED');
@@ -194,23 +196,24 @@ interface CollectedRecords {
  */
 async function collectObjectRecords(
   deps: ApiDependencies,
-  user: AuthenticatedUserInfo,
+  caller: Caller,
   sourceType: string,
   limit: number,
+  isExport = false,
 ): Promise<CollectedRecords> {
   const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!;
-  const page = await readsOf(deps, user).list(sourceType, { offset: 0, limit });
+  const page = await readsFor(deps, caller).list(sourceType, { offset: 0, limit, given: fieldsOf(mapping), isExport });
   return { records: page.items.map(({ object }) => projectToCdm(object, mapping, NHS_ACUTE_CDM_PROFILE)), capped: page.more };
 }
 
 export async function handleObjectList(
   deps: ApiDependencies,
-  user: AuthenticatedUserInfo,
+  caller: Caller,
   sourceType: string,
 ): Promise<CdmResponse> {
   try {
     const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!;
-    const { records, capped } = await collectObjectRecords(deps, user, sourceType, QUERY_LIMIT);
+    const { records, capped } = await collectObjectRecords(deps, caller, sourceType, QUERY_LIMIT);
     return {
       status: 200,
       headers: jsonHeaders(),
@@ -229,13 +232,13 @@ export async function handleObjectList(
  */
 export async function handleObjectExport(
   deps: ApiDependencies,
-  user: AuthenticatedUserInfo,
+  caller: Caller,
   sourceType: string,
   format: ExportFormat,
 ): Promise<CdmResponse> {
   try {
     const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!;
-    const { records, capped } = await collectObjectRecords(deps, user, sourceType, EXPORT_LIMIT);
+    const { records, capped } = await collectObjectRecords(deps, caller, sourceType, EXPORT_LIMIT, true);
     const filenameBase = `${mapping.cdmResource}-${sourceType}`;
 
     // The export is capped at EXPORT_LIMIT rows. If the underlying query hit the
@@ -313,7 +316,7 @@ function toCsv(cdmFields: string[], records: CdmRecord[]): string {
 export async function handleEncounterSearch(
   deps: ApiDependencies,
   req: CdmRequest,
-  user: AuthenticatedUserInfo,
+  caller: Caller,
 ): Promise<CdmResponse> {
   try {
     const patientParam = req.query['patient'];
@@ -324,7 +327,8 @@ export async function handleEncounterSearch(
     if (!patientId) return error(400, 'Invalid patient reference.');
 
     // One that has ended too: it is mapped to status=finished.
-    const found = await readsOf(deps, user).allLinks('Patient', patientId, 'AdmittedTo', 'outbound');
+    const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, 'AdmittedTo')!;
+    const found = await readsFor(deps, caller).allLinks('Patient', patientId, 'AdmittedTo', 'outbound', fieldsOf(mapping));
     if (found.is === 'denied') return error(403, `Access denied to Patient ${patientId}`);
 
     // Flatten links to object shape for the profile-driven projection
@@ -341,7 +345,6 @@ export async function handleEncounterSearch(
       status: link._deletedAt ? 'DISCHARGED' : 'ACTIVE',
     })) as unknown as Record<string, unknown>[];
 
-    const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, 'AdmittedTo')!;
     const records: CdmRecord[] = encounterObjects.map(r => projectToCdm(r, mapping, NHS_ACUTE_CDM_PROFILE));
 
     return {

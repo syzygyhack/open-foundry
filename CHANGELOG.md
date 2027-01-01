@@ -27,6 +27,7 @@ are called out under **Breaking changes**.
 - **A grant is for one user.** `user:*`, `user:` without an ID, and a user such as `ward:w1#assigned` are a `VALIDATION_ERROR`.
 - **The table `consent.opt_outs` is gone.** What was in it is in `access.opt_outs`, with the type of the person in `subject_type`.
 - **Three error codes that nothing gives any more are gone:** `AGGREGATE_TOO_LARGE`, `CONSENT_UNKNOWN` and `CONSENT_NOT_CONFIGURED`.
+- **A read about a person fails if it cannot be audited,** as when the disk of the database is full. The audit now grows with each read: about 2 KB for a page of 20 patients. Nothing takes old records away.
 - **New audit records hold no values.** `audit.audit_records` has the columns `tenant_id`, `pack`, `pack_version`, `changes` and `code`: `changes` has the versions before and
   after, and the names of the fields that were written. The history has the values. `before`, `after` and `denialReason` are no longer in `detail`, nor are
   evidence of consent and texts of errors, which are in the log. Old records stay as they are; those of actions that changed something get their tenant. "Reading the Audit" in `deploy/README.md` has all columns.
@@ -363,6 +364,9 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **The audit has who read what.** Each read of something about a person whose consent counts is recorded before the answer goes out, over GraphQL, REST, FHIR, CDM and subscriptions: which objects in which version, whom they are
+  about, the names of the fields, and what let the reader in (consent, the exemption, or which emergency access). No values, filters or search texts. A type can say so itself with `@objectType(auditReads: true)`, as all of the AML
+  pack do. The column `objects` is new. See [Reading the Audit](deploy/README.md#reading-the-audit).
 - **Emergency access to somebody who refused.** `openEmergencyAccess` in GraphQL, or `POST /api/v1/emergency-access`, with a reason: for an hour the refusal of one person does not count for the user who opened it.
   They need the permission that the pack names with `emergencyAccess` under `dataSubjects`; in the NHS pack it is `editor`, which whoever is assigned to the ward has. It gives no permission by itself, and is in the audit.
   `endEmergencyAccess` or `DELETE /api/v1/emergency-access/{id}` ends it earlier. The names are taken: no pack can have a type `EmergencyAccess`.

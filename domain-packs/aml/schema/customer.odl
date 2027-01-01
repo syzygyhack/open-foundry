@@ -3,7 +3,7 @@
 # KYC-checked entity (individual or organization).
 # Risk level drives monitoring thresholds and alert escalation.
 
-type Customer @objectType {
+type Customer @objectType(auditReads: true) {
   id: ID! @primary
   externalId: String! @unique @indexed @immutable
   name: String! @sensitive @searchable

@@ -3,7 +3,7 @@
 # Regulatory filing submitted to FinCEN or equivalent authority.
 # caseRef is a FK reference to the originating Case.
 
-type SuspiciousActivityReport @objectType {
+type SuspiciousActivityReport @objectType(auditReads: true) {
   id: ID! @primary
   sarNumber: String! @unique @indexed @immutable
   status: SarStatus!
