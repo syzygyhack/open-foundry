@@ -6,7 +6,7 @@
  */
 import pg from 'pg';
 import { countVisible, readPage } from '../dist/access/index.js';
-import { access, CARE, connection, expected, TENANT, USERS } from './hospital.mjs';
+import { access, connection, expected, TENANT, USERS } from './hospital.mjs';
 
 const [name, workMem = '4MB', runs = '200', only] = process.argv.slice(2);
 const RUNS = +runs;
@@ -48,8 +48,8 @@ const total = +(await db.query(`SELECT count(*) FROM "${name}"."patient"`)).rows
 console.log(`${name}: ${total} patients, work_mem ${workMem}. Median / 95th percentile in ms, over ${RUNS} runs.`);
 for (const { user: called, type, permission, pick = () => called } of cases.filter(({ user }) => !only || user === only)) {
   const table = `"${name}"."${type}"`;
-  const values = (n) => [TENANT, pick(n), CARE];
-  const question = (n) => ({ type, permission, tenant: TENANT, user: pick(n), purpose: CARE });
+  const values = (n) => [TENANT, pick(n)];
+  const question = (n) => ({ type, permission, tenant: TENANT, user: pick(n) });
 
   // How many the user really sees, against plain SQL. For someone else each time, before anything is timed.
   const look = async (n) => (await db.query(

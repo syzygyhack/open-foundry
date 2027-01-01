@@ -37,11 +37,13 @@ export type SubjectSource =
 export interface ConsentRules {
   /** Whom a record is about, for every type in the rules. `[]` is nobody. */
   subjects: Readonly<Record<string, readonly SubjectSource[]>>;
+  /** For what the consent of people of each type is asked. */
+  purposes: Readonly<Record<string, string>>;
   /**
-   * For this purpose, someone with this relation to a person needs no recorded
-   * decision. A refusal or an opt-out still counts. Relations by type of person.
+   * Someone with this relation to a person needs no recorded decision. A refusal
+   * or an opt-out still counts. Relations by type of person.
    */
-  exemption?: { purpose: string; relations: Readonly<Record<string, string>> };
+  exemptions?: Readonly<Record<string, string>>;
 }
 
 export interface AccessSqlOptions {
@@ -50,6 +52,8 @@ export interface AccessSqlOptions {
   /** By `type.relation`, for example `patient.admitted_to`. */
   sources: Readonly<Record<string, ObjectRelationSource>>;
   consent?: ConsentRules;
+  /** For development only: everybody has every permission in their tenant. Consent still counts. */
+  everyoneMay?: boolean;
   dataSchema?: string;
   accessSchema?: string;
 }
@@ -79,8 +83,8 @@ export interface AccessQueries {
 
 export interface AccessSql {
   /**
-   * What the user has the permission for, and everyone whom the record is about allows
-   * for the purpose. Parameters: tenant, user, purpose, and what each query adds to them.
+   * What the user has the permission for, and everyone whom the record is about allows.
+   * Parameters: tenant, user, and what each query adds to them.
    */
   readonly withConsent: AccessQueries;
   /**
@@ -88,6 +92,21 @@ export interface AccessSql {
    * that a record is withheld, for example. Parameters: tenant, user, and what each query adds.
    */
   readonly permissionOnly: AccessQueries;
+  /**
+   * `SELECT "_id", "consented"`: those of these objects that the user has the permission
+   * for, and whether everyone whom they are about allows it. Parameters: tenant, user, IDs.
+   */
+  standing(type: string, permission: string): string;
+  /**
+   * `SELECT "_id"`: those of these objects, deleted or not, for which everyone allows it.
+   * It says nothing about permission. Parameters: tenant, user, IDs.
+   */
+  consenting(type: string): string;
+  /**
+   * `SELECT "_id"`: those of these people, deleted or not, who allow it themselves, whoever
+   * else their own record may be about. Parameters: tenant, user, IDs.
+   */
+  allowing(type: string): string;
   /**
    * `SELECT "size"`: about how many objects the user can reach, to choose where to
    * start. It may count one twice, and does not look whether things are deleted.
@@ -100,7 +119,8 @@ export interface AccessSql {
 
 const TENANT = '$1';
 const USER = '$2';
-const PURPOSE = '$3';
+/** PostgreSQL refuses a parameter that is used nowhere. */
+const WITH_USER = `${USER}::text IS NOT NULL`;
 
 export function generateAccessDDL(accessSchema = 'access'): string[] {
   const schema = pgIdent(accessSchema);
@@ -143,6 +163,8 @@ export function generateAccessDDL(accessSchema = 'access'): string[] {
 export function createAccessSql(options: AccessSqlOptions): AccessSql {
   // A copy, so that the queries and the lock keep to the same rules whatever becomes of the original.
   const { rules, schema, consent, sources: given } = structuredClone(options);
+  // A setting can come from JavaScript, where "false" counts as true.
+  const everyoneMay = options.everyoneMay === true;
   const sources = new Map(Object.entries(given));
   const dataSchema = pgIdent(options.dataSchema ?? 'public');
   const accessSchema = pgIdent(options.accessSchema ?? 'access');
@@ -156,7 +178,8 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
   }
   const linkTypes = new Map(schema.linkTypes.map((type) => [type.name, type]));
   const subjectsOf = new Map(Object.entries(consent?.subjects ?? {}));
-  const exemptions = new Map(Object.entries(consent?.exemption?.relations ?? {}));
+  const purposes = new Map(Object.entries(consent?.purposes ?? {}));
+  const exemptions = new Map(Object.entries(consent?.exemptions ?? {}));
   const isPerson = (type: string): boolean => subjectsOf.get(type)?.some(({ kind }) => kind === 'self') ?? false;
 
   const typeName = (type: string): string => {
@@ -208,7 +231,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     `${alias}."tenant_id" = ${TENANT}`,
     `${alias}."subject_type" = ${literal(typeName(type))}`,
     `${alias}."subject_id" = ${id}`,
-    `${alias}."purpose" = ${PURPOSE}`,
+    `${alias}."purpose" = ${escapeLiteral(purposes.get(type)!)}`,
   ];
 
   const optOut = (alias: string, type: string, id: string): string[] => [
@@ -279,7 +302,9 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
   };
 
   const permits = (type: string, permission: string, row: string): string => {
-    const reachable = pathsOf(type, permission).map((path) => {
+    const paths = pathsOf(type, permission);
+    if (everyoneMay) return `(${[...object(row, type), WITH_USER].join(' AND ')})`;
+    const reachable = paths.map((path) => {
       // Asked once for a query and not for each row: most users hold only some of the roles in a rule.
       const holdsAny = `(SELECT EXISTS (${read('1', `${grantsTable} "_g"`, grant('"_g"', path.hops.at(-1)?.to ?? type, path.grants))}))`;
       return `(${holdsAny} AND ${leadsToGrant(type, path, row)})`;
@@ -287,18 +312,18 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     return `(${object(row, type).join(' AND ')} AND (${reachable.join(' OR ')}))`;
   };
 
-  const reached = (type: string, permission: string, rough = false): string =>
-    pathsOf(type, permission).map((path) => `(${reachedFromGrants(type, path, rough)})`).join(' UNION ALL ');
+  const reached = (type: string, permission: string, rough = false): string => everyoneMay
+    ? read('"_o"."_id"', `${table(typeName(type))} "_o"`, [permits(type, permission, '"_o"')])
+    : pathsOf(type, permission).map((path) => `(${reachedFromGrants(type, path, rough)})`).join(' UNION ALL ');
 
   /**
-   * Whether the person in this row allows it. Never NULL, for any purpose. `held`: a
+   * Whether the person in this row allows it. Never NULL. `held`: a
    * permission that the user is already known to have on them.
    */
   const personAllows = (type: string, row: string, held?: string): string => {
     const decided = `(${read('"_c"."decision"', `${accessSchema}."consent" "_c"`, decision('"_c"', type, `${row}."_id"`))})`;
     const relation = exemptions.get(type);
     const exempt = relation === undefined ? 'FALSE' : [
-      `COALESCE(${PURPOSE} = ${escapeLiteral(consent!.exemption!.purpose)}, FALSE)`,
       `NOT EXISTS (${read('1', `${accessSchema}."opt_outs" "_x"`, optOut('"_x"', type, `${row}."_id"`))} OFFSET 0)`,
       ...(relation === held ? [] : [permits(type, relation, row)]),
     ].join(' AND ');
@@ -317,8 +342,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     typeName(type);
     const subjects = subjectsOf.get(type);
     if (!subjects) throw new Error(`Consent: it is not said whom "${type}" is about`);
-    // Also when it is about nobody, so that the parameters are the same for every type.
-    const conditions = [`${PURPOSE}::text IS NOT NULL`];
+    const conditions: string[] = [];
     for (const subject of subjects) {
       if (subject.kind === 'self') {
         conditions.push(personAllows(type, row, held));
@@ -345,7 +369,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
         if (subject.required) conditions.push(about(''));
       }
     }
-    return `(${conditions.join(' AND ')})`;
+    return `(${conditions.join(' AND ') || 'TRUE'})`;
   };
 
   /** The type, as the rules call it, of the person at the other end. */
@@ -398,12 +422,13 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
 
   if (unused.size > 0) throw new Error(`Permission rules: no object relation is called "${[...unused].join('", "')}"`);
 
-  if (consent?.exemption?.purpose === '') throw new Error('Consent: the exemption names no purpose');
   for (const [type, relation] of exemptions) {
     pathsOf(type, relation);
     if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
   }
+  for (const type of purposes.keys()) if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
   for (const [type, subjects] of subjectsOf) {
+    if (isPerson(type) && !purposes.get(type)) throw new Error(`Consent: it is not said for what the consent of "${type}" is asked`);
     for (const subject of subjects) {
       if (subject.kind !== 'self' && !(isSource(subject) && typeof subject.required === 'boolean')) {
         throw new Error(`Consent: not a person whom "${type}" is about: ${JSON.stringify(subject)}`);
@@ -413,8 +438,10 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
   }
   if (consent) for (const type of rules.permissions.keys()) everyoneAllows(type, '"_o"');
 
-  /** `rest`: the first parameter that a query adds. `allows`: what must hold besides the permission. */
-  const queries = (rest: number, allows: (type: string, permission: string, row: string) => string[]): AccessQueries => {
+  /** `allows`: what must hold besides the permission. */
+  const queries = (allows: (type: string, permission: string, row: string) => string[]): AccessQueries => {
+    /** The first parameter that a query adds. */
+    const rest = 3;
     const visible = (type: string, permission: string, row: string): string[] => [permits(type, permission, row), ...allows(type, permission, row)];
     const objects = (type: string): string => `${table(typeName(type))} "o"`;
     /** The objects behind the grants, each once for every way to reach it. */
@@ -450,8 +477,14 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
   };
 
   return {
-    withConsent: queries(4, (type, permission, row) => [everyoneAllows(type, row, permission)]),
-    permissionOnly: queries(3, () => []),
+    withConsent: queries((type, permission, row) => [everyoneAllows(type, row, permission)]),
+    permissionOnly: queries(() => []),
+    standing: (type, permission) => read(`"o"."_id", ${everyoneAllows(type, '"o"', permission)} AS "consented"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, permits(type, permission, '"o"')]),
+    allowing: (type) => {
+      if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
+      return read('"o"."_id"', `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), personAllows(type, '"o"')]);
+    },
+    consenting: (type) => read('"o"."_id"', `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), everyoneAllows(type, '"o"')]),
     size: (type, permission) => `SELECT count(*)::int AS "size" FROM (SELECT 1 FROM (${reached(type, permission, true)}) "_r" LIMIT $3) "_n"`,
     lockFor: (changes) => accessLockFor(changes, { schema, sources: given, consent }),
   };

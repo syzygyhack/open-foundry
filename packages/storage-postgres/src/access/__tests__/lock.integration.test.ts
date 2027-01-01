@@ -55,7 +55,7 @@ describe('which lock a change needs', () => {
 
   it('is exclusive when a link says for both of its ends whom they are about', () => {
     const relatives = readSchema('type Patient @objectType { id: ID! @primary name: String } type RelatedTo @linkType(from: "Patient", to: "Patient", cardinality: MANY_TO_MANY) { id: ID! @primary }');
-    const both = { subjects: { patient: [{ kind: 'self' as const }, ...(['from', 'to'] as const).map((objectIs) => ({ kind: 'link' as const, link: 'RelatedTo', objectIs, required: false }))] } };
+    const both = { subjects: { patient: [{ kind: 'self' as const }, ...(['from', 'to'] as const).map((objectIs) => ({ kind: 'link' as const, link: 'RelatedTo', objectIs, required: false }))] }, purposes: { patient: CARE } };
     const sql = createAccessSql({ schema: relatives, sources: {}, consent: both, rules: parseAccessRules('type user\ntype patient\n  relations\n    define viewer: [user]') });
     const mode = (newEnd?: 'from' | 'to' | 'both') => sql.lockFor([{ kind: 'createLink', link: 'RelatedTo', ...(newEnd ? { newEnd } : {}) }]);
     expect([mode(), mode('from'), mode('to'), mode('both')]).toEqual(['exclusive', 'exclusive', 'exclusive', 'shared']);
@@ -191,7 +191,7 @@ describe.skipIf(!PG_TEST_URL)('the access lock', () => {
   /** Check, then write, in one transaction. Says whether it was allowed. */
   const act = (who: string, { type, id }: Pick<Removal, 'type' | 'id'>, { started, before }: Steps = {}, mode: AccessLockMode = lockFor({ kind: 'createObject' })): Promise<boolean> =>
     start(withAccessLock(pool, { tenant: 't1', mode }, async (client) => {
-      const { rows } = await client.query<{ allowed: boolean }>(accessSql(facts).withConsent.check(type, 'viewer'), ['t1', 'ann', CARE, id]);
+      const { rows } = await client.query<{ allowed: boolean }>(accessSql(facts).withConsent.check(type, 'viewer'), ['t1', 'ann', id]);
       if (rows[0]!.allowed) await client.query(`INSERT INTO "${facts.name}"."written" ("who", "about") VALUES ($1, $2)`, [who, id]);
       started?.();
       await before;
@@ -370,7 +370,7 @@ describe.skipIf(!PG_TEST_URL)('the access lock', () => {
       for (let n = who; !stop; n += 7) {
         const id = PATIENTS[n % PATIENTS.length]!;
         const ok = await withAccessLock(pool, { tenant: 't1', mode: lockFor({ kind: 'createObject' }) }, async (client) => {
-          const { rows } = await client.query<{ allowed: boolean }>(sql, ['t1', 'ann', CARE, id]);
+          const { rows } = await client.query<{ allowed: boolean }>(sql, ['t1', 'ann', id]);
           await client.query('SELECT pg_sleep(random() * 0.004)');
           if (rows[0]!.allowed) await client.query(`INSERT INTO ${written} ("who", "about") VALUES ($1, $2)`, [who, id]);
           return rows[0]!.allowed;

@@ -72,12 +72,12 @@ describe.skipIf(!PG_TEST_URL)('lists of what a user may see', () => {
     await db?.end();
   });
 
-  const question = (user: string, purpose?: string): VisibleQuestion => ({ type: 'patient', permission: 'viewer', tenant: 't1', user, ...(purpose ? { purpose } : { permissionOnly: true }) });
+  const question = (user: string, withConsent = false): VisibleQuestion => ({ type: 'patient', permission: 'viewer', tenant: 't1', user, ...(!withConsent && { permissionOnly: true }) });
   const position = (n: number) => ({ at: String((Date.UTC(2026, 0, 1) + n * 1000) * 1000), id: `p${n}` });
   /** Worked out from the numbers alone. */
-  const expected = (user: string, purpose: string | undefined, after: number, limit: number): string[] => {
+  const expected = (user: string, withConsent: boolean, after: number, limit: number): string[] => {
     const ids: string[] = [];
-    for (let n = after + 1; n <= ALL && ids.length < limit; n++) if (WARDS[user]?.(n) && n !== 3 && !(purpose && n === 10)) ids.push(`p${n}`);
+    for (let n = after + 1; n <= ALL && ids.length < limit; n++) if (WARDS[user]?.(n) && n !== 3 && !(withConsent && n === 10)) ids.push(`p${n}`);
     return ids;
   };
 
@@ -94,25 +94,25 @@ describe.skipIf(!PG_TEST_URL)('lists of what a user may see', () => {
     ['gap', 100, ['objects', 'all objects']],
     ['early', 13_000, ['objects', 'grants']],
   ])('%s, after number %i, by way of %j', async (user, after, way) => {
-    for (const purpose of [undefined, CARE]) {
+    for (const withConsent of [false, true]) {
       ways = [];
-      const { rows, next } = await readPage<{ _id: string }>(watched, sql, question(user, purpose), 50, after ? position(after) : undefined);
-      expect(rows.map((row) => row._id)).toEqual(expected(user, purpose, after, 50));
-      expect(next?.id).toBe(expected(user, purpose, after, 51).length > 50 ? rows[49]!._id : undefined);
+      const { rows, next } = await readPage<{ _id: string }>(watched, sql, question(user, withConsent), 50, after ? position(after) : undefined);
+      expect(rows.map((row) => row._id)).toEqual(expected(user, withConsent, after, 50));
+      expect(next?.id).toBe(expected(user, withConsent, after, 51).length > 50 ? rows[49]!._id : undefined);
       expect(ways).toEqual(way);
     }
   });
 
-  it.each<[string, number, number, string?]>([
+  it.each<[string, number, number, boolean?]>([
     ['few', 10_000, 5],
     ['nobody', 10_000, 0],
     ['late', 10_000, 10_001],
     ['late', 19_999, 20_000],
     ['late', 20_000, 20_000],
     ['early', 20_000, 12_999],
-    ['early', 20_000, 12_998, CARE],
-  ])('counts what %s sees, up to %i: %i', async (user, max, count, purpose) => {
-    expect(await countVisible(direct, sql, question(user, purpose), max)).toBe(count);
+    ['early', 20_000, 12_998, true],
+  ])('counts what %s sees, up to %i: %i', async (user, max, count, withConsent) => {
+    expect(await countVisible(direct, sql, question(user, withConsent), max)).toBe(count);
   });
 
   it('counts each object once, however many ways lead to it', async () => {
@@ -183,13 +183,11 @@ describe.skipIf(!PG_TEST_URL)('lists of what a user may see', () => {
     expect(scans, 'the scan alone did not find it').toBe(2);
   });
 
-  it('does not take a forgotten purpose for a question without one', async () => {
-    const { permissionOnly: _, ...forgotten } = question('few');
-    for (const asked of [forgotten, { ...forgotten, purpose: undefined }, { ...forgotten, permissionOnly: false }] as unknown as VisibleQuestion[]) {
-      await expect(readPage(direct, sql, asked, 10)).rejects.toThrow(/without a purpose/);
-      await expect(countVisible(direct, sql, asked, 10)).rejects.toThrow(/without a purpose/);
+  it('asks for consent unless it is told not to', async () => {
+    const { permissionOnly: _, ...plain } = question('early');
+    for (const asked of [plain, { ...plain, permissionOnly: undefined }, { ...plain, permissionOnly: false }] as unknown as VisibleQuestion[]) {
+      expect(await countVisible(direct, sql, asked, 20_000)).toBe(12_998);
     }
-    expect((await readPage(direct, sql, { ...forgotten, purpose: null } as VisibleQuestion, 10)).rows).toEqual([]);
   });
 
   it('refuses a number of rows that makes no sense', async () => {

@@ -9,12 +9,12 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AccessSql } from '../index.js';
 import { Facts, readEveryWay } from './fixture.js';
-import { CARE, accessSql, consent, schema } from './hospital.js';
+import { CARE, KYC, accessSql, consent, schema } from './hospital.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
 
 type Setup = (facts: Facts) => Promise<unknown>;
-interface Question { type: string; table: string; id: string; tenant?: string; user?: string; permission?: string; purpose?: string | null }
+interface Question { type: string; table: string; id: string; tenant?: string; user?: string; permission?: string }
 
 describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
   let db: pg.Client;
@@ -31,11 +31,11 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
   beforeEach(() => facts.clear());
 
   async function ask(setup: Setup, question: Question, withConsent: boolean, sqlFor: (facts: Facts) => AccessSql = accessSql): Promise<boolean> {
-    const { type, table, id, tenant = 't1', user = 'ann', permission = 'viewer', purpose = CARE } = question;
+    const { type, table, id, tenant = 't1', user = 'ann', permission = 'viewer' } = question;
     await facts.clear();
     await setup(facts);
     const sql = withConsent ? sqlFor(facts).withConsent : sqlFor(facts).permissionOnly;
-    const values = withConsent ? [tenant, user, purpose] : [tenant, user];
+    const values = [tenant, user];
     const check = (await db.query<{ allowed: boolean }>(sql.check(type, permission), [...values, id])).rows[0]!.allowed;
     const list = (await db.query<{ _id: string }>(sql.list(type, permission), values)).rows.map((row) => row._id);
     const rows = (await db.query<{ _id: string; answer: boolean | null }>(
@@ -47,8 +47,14 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect(list, 'the list, each once').toEqual([...new Set(list)]);
     expect([...condition].sort(), 'the condition and the list').toEqual([...list].sort());
     expect(list.includes(id), 'the list and the check').toBe(check);
-    const pages = await readEveryWay(db, sqlFor(facts), { type, permission, tenant, user, ...(withConsent ? { purpose } : { permissionOnly: true }) });
+    const pages = await readEveryWay(db, sqlFor(facts), { type, permission, tenant, user, ...(!withConsent && { permissionOnly: true }) });
     expect([...pages].sort(), 'the pages and the list').toEqual([...list].sort());
+    // Of many at once. An ID that is asked for twice, or that nobody has, changes nothing.
+    const many = [id, id, 'nobody', ...rows.map((row) => row._id).filter((other) => other !== id).slice(1)];
+    const standing = (await db.query<{ _id: string; consented: boolean }>(sqlFor(facts).standing(type, permission), [...values, many])).rows;
+    expect(standing.filter((row) => !withConsent || row.consented).map((row) => row._id).sort(), 'the standing and the list').toEqual(list.filter((one) => many.includes(one)).sort());
+    const consenting = (await db.query<{ _id: string }>(sqlFor(facts).consenting(type), [...values, many])).rows.map((row) => row._id);
+    expect(standing.map((row) => [row._id, row.consented]), 'the standing and the consent alone').toEqual(standing.map((row) => [row._id, consenting.includes(row._id)]));
     return check;
   }
 
@@ -190,7 +196,6 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
   const decide = (decision: string, { type = 'Patient', id = 'p', purpose = CARE, tenant = 't1' } = {}): Setup => (f) => f.decide(type, id, purpose, decision, tenant);
   const carer = ({ id = 'p', user = 'ann', tenant = 't1', type = 'Patient' } = {}): Setup => (f) => f.grant(type, id, 'carer', user, tenant);
   const optOut = ({ type = 'Patient', id = 'p', tenant = 't1' } = {}): Setup => (f) => f.optOut(type, id, tenant);
-  const RESEARCH = { ...PATIENT, purpose: 'RESEARCH' };
 
   it.each<[string, boolean, Question, Setup]>([
     ['the person granted it', true, PATIENT, person(decide('granted'))],
@@ -207,8 +212,6 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
 
     ['granted for another purpose', false, PATIENT, person(decide('granted', { purpose: 'RESEARCH' }))],
     ['refused for another purpose, for a carer', true, PATIENT, person(carer(), decide('refused', { purpose: 'RESEARCH' }))],
-    ['a carer, for a purpose without exemption', false, RESEARCH, person(carer())],
-    ['granted for that purpose', true, RESEARCH, person(decide('granted', { purpose: 'RESEARCH' }))],
     ['granted in another tenant', false, PATIENT, person(decide('granted', { tenant: 't2' }))],
     ['refused in another tenant, for a carer', true, PATIENT, person(carer(), decide('refused', { tenant: 't2' }))],
     ['granted by someone of another type with the same ID', false, PATIENT, person(decide('granted', { type: 'Staff' }))],
@@ -316,7 +319,6 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     ['the person refused', false, CARER, person(carer(), decide('refused'))],
     ['an older record could not be placed', false, CARER, person(carer(), decide('unplaced'))],
     ['the person opted out', false, CARER, person(carer(), optOut())],
-    ['another purpose', false, { ...CARER, purpose: 'RESEARCH' }, person(carer())],
     ['the user is no carer', false, CARER, person()],
     ['the person is deleted', false, CARER, async (f) => { await f.object('Patient', 'p', deleted); await f.grant('Patient', 'p', 'carer', 'ann'); }],
   ])('for a carer who asks as one, %s: %s', async (_what, expected, question, setup) => {
@@ -324,33 +326,132 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
   });
 
   it('looks at the person and not at the record when both have the relation of the exemption', async () => {
-    const viewer = (f: Facts): AccessSql => accessSql(f, { consent: { ...consent, exemption: { purpose: CARE, relations: { patient: 'viewer' } } } });
+    const viewer = (f: Facts): AccessSql => accessSql(f, { consent: { ...consent, exemptions: { patient: 'viewer' } } });
     const undecided = all(people({ p: 'none' }), about('Report', ['p']));
     expect(await ask(undecided, record('Report'), true, viewer)).toBe(false);
     expect(await ask(all(undecided, (f) => f.grant('Patient', 'p', 'clinician', 'ann')), record('Report'), true, viewer)).toBe(true);
   });
 
   it('has no exemption when it is switched off', async () => {
-    const off = (facts: Facts): AccessSql => accessSql(facts, { consent: { subjects: consent.subjects } });
+    const off = (facts: Facts): AccessSql => accessSql(facts, { consent: { subjects: consent.subjects, purposes: consent.purposes } });
     expect(await ask(person(carer()), PATIENT, true, off)).toBe(false);
     expect(await ask(person(carer(), decide('granted')), PATIENT, true, off)).toBe(true);
   });
 
-  it.each<[string, Question, Setup]>([
-    ['a record about nobody', WARD, ward()],
-    ['someone who granted it', PATIENT, person(decide('granted'))],
-    ['a carer', PATIENT, person(carer())],
-    ['a record that may be about nobody', record('Referral'), about('Referral', [null])],
-    ['no links', record('Notice'), about('Notice', [])],
-    ['a link to someone the user cares for', record('Report'), all(people({ p: 'carer' }), about('Report', ['p']))],
-  ])('gives nothing without a purpose: %s', async (_what, question, setup) => {
-    expect(await ask(setup, { ...question, purpose: null }, true)).toBe(false);
+  it('takes any text as a purpose', async () => {
+    const purpose = "carer's \\ direct-care";
+    const other = (f: Facts): AccessSql => accessSql(f, { consent: { ...consent, purposes: { ...consent.purposes, patient: purpose } } });
+    expect(await ask(person(decide('granted', { purpose })), PATIENT, true, other)).toBe(true);
+    expect(await ask(person(decide('granted')), PATIENT, true, other)).toBe(false);
   });
 
-  it('takes any text as the purpose of the exemption', async () => {
-    const purpose = "carer's \\ direct-care";
-    const other = (f: Facts): AccessSql => accessSql(f, { consent: { ...consent, exemption: { ...consent.exemption!, purpose } } });
-    expect(await ask(person(carer()), { ...PATIENT, purpose }, true, other)).toBe(true);
-    expect(await ask(person(carer()), PATIENT, true, other)).toBe(false);
+  // ── Two types of person, each asked for a purpose of its own ──
+
+  const ACCOUNT = { type: 'account', table: 'Account', id: 'r' };
+  const CUSTOMER = { type: 'customer', table: 'Customer', id: 'c' };
+  /** An account of customer c, about patient p too if `patient` says so. Both have the same ID if `same` does. */
+  const account = (...more: Setup[]): Setup => async (f) => {
+    await f.object('Patient', 'p');
+    await f.object('Customer', 'c');
+    await f.object('Account', 'r', { patient: 'p', customer: 'c' });
+    for (const [type, id] of [['Account', 'r'], ['Customer', 'c']] as const) await f.grant(type, id, 'viewer', 'ann');
+    for (const step of more) await step(f);
+  };
+  const customer = (decision: string, purpose = KYC): Setup => decide(decision, { type: 'Customer', id: 'c', purpose });
+  it.each<[string, boolean, Question, Setup]>([
+    ['both consent, each for theirs', true, ACCOUNT, account(decide('granted'), customer('granted'))],
+    ['only the patient consents', false, ACCOUNT, account(decide('granted'))],
+    ['only the customer consents', false, ACCOUNT, account(customer('granted'))],
+    ['the customer refuses', false, ACCOUNT, account(decide('granted'), customer('refused'))],
+    ['the patient refuses', false, ACCOUNT, account(decide('refused'), customer('granted'))],
+    ['the customer consents for the purpose of patients', false, ACCOUNT, account(decide('granted'), customer('granted', CARE))],
+    ['the patient consents for the purpose of customers', false, ACCOUNT, account(decide('granted', { purpose: KYC }), customer('granted'))],
+    ['a carer of the patient, and the customer consents', true, ACCOUNT, account(carer(), customer('granted'))],
+    ['a customer who consents', true, CUSTOMER, account(customer('granted'))],
+    ['a customer who consents for the purpose of patients', false, CUSTOMER, account(customer('granted', CARE))],
+    ['a carer of a customer, who has no exemption', false, CUSTOMER, account(carer({ type: 'Customer', id: 'c' }))],
+  ])('%s: %s', async (_what, expected, question, setup) => {
+    expect(await ask(setup, question, true)).toBe(expected);
+  });
+
+  it('asks a patient and a customer with one ID apart', async () => {
+    const same = (patient: string, other: string): Setup => async (f) => {
+      await f.object('Patient', 'x');
+      await f.object('Customer', 'x');
+      for (const type of ['Patient', 'Customer']) await f.grant(type, 'x', type === 'Patient' ? 'clinician' : 'viewer', 'ann');
+      await f.decide('Patient', 'x', CARE, patient);
+      await f.decide('Customer', 'x', KYC, other);
+    };
+    expect(await ask(same('refused', 'granted'), { ...PATIENT, id: 'x' }, true)).toBe(false);
+    expect(await ask(same('refused', 'granted'), { ...CUSTOMER, id: 'x' }, true)).toBe(true);
+    expect(await ask(same('granted', 'refused'), { ...PATIENT, id: 'x' }, true)).toBe(true);
+    expect(await ask(same('granted', 'refused'), { ...CUSTOMER, id: 'x' }, true)).toBe(false);
+  });
+
+  it('asks the consent of somebody who was deleted, and takes none from somebody who never was', async () => {
+    await facts.object('Patient', 'gone', deleted);
+    await facts.object('Patient', 'no');
+    await facts.decide('Patient', 'gone', CARE, 'granted');
+    await facts.decide('Patient', 'no', CARE, 'refused');
+    await facts.object('Patient', 'elsewhere', { tenant: 't2' });
+    for (const id of ['never', 'elsewhere']) await facts.decide('Patient', id, CARE, 'granted');
+    const { rows } = await db.query(accessSql(facts).consenting('patient'), ['t1', 'ann', ['gone', 'no', 'never', 'elsewhere']]);
+    expect(rows).toEqual([{ _id: 'gone' }]);
+  });
+
+  it('gives of many objects those that were asked for, whether or not there is permission for them', async () => {
+    for (const id of ['mine', 'other', 'theirs', 'unasked']) {
+      await facts.object('Patient', id);
+      if (id !== 'theirs') await facts.grant('Patient', id, 'clinician', 'ann');
+      if (id !== 'other') await facts.decide('Patient', id, CARE, 'granted');
+    }
+    const some = ['t1', 'ann', ['mine', 'mine', 'other', 'theirs', 'nobody']];
+    const ids = async (sql: string) => (await db.query<{ _id: string; consented?: boolean }>(sql, some)).rows.map(({ _id, consented }) => `${_id} ${consented ?? ''}`.trim()).sort();
+    expect(await ids(accessSql(facts).standing('patient', 'viewer'))).toEqual(['mine true', 'other false']);
+    expect(await ids(accessSql(facts).consenting('patient'))).toEqual(['mine', 'theirs']);
+    expect(await ids(accessSql(facts).allowing('patient'))).toEqual(['mine', 'theirs']);
+  });
+
+  it('asks a person alone, and not somebody else whom their record names', async () => {
+    // A customer whose record names a patient too.
+    const sql = accessSql(facts, { consent: { ...consent, subjects: { ...consent.subjects, customer: [{ kind: 'self' }, { kind: 'link', link: 'CustomerOf', objectIs: 'from', required: false }] } } });
+    await facts.object('Customer', 'c');
+    await facts.object('Patient', 'p');
+    await facts.link('CustomerOf', 'c', 'p');
+    await facts.decide('Customer', 'c', KYC, 'granted');
+    await facts.decide('Patient', 'p', CARE, 'refused');
+    const ids = async (text: string) => (await db.query<{ _id: string }>(text, ['t1', 'ann', ['c']])).rows.map((row) => row._id);
+    expect(await ids(sql.consenting('customer'))).toEqual([]);
+    expect(await ids(sql.allowing('customer'))).toEqual(['c']);
+    expect(() => sql.allowing('ward')).toThrow(/is not a person/);
+  });
+
+  // ── Development, where everybody may do everything ──
+
+  describe('if everybody has every permission', () => {
+    const open = (f: Facts): AccessSql => accessSql(f, { everyoneMay: true });
+    const nobody = { user: 'nobody' };
+    it.each<[string, boolean, Question, Setup, boolean]>([
+      ['a ward', true, { ...WARD, ...nobody }, ward({ grant: null }), true],
+      ['a ward of another tenant', false, { ...WARD, ...nobody, tenant: 't2' }, ward({ grant: null }), true],
+      ['a ward that was deleted', false, { ...WARD, ...nobody }, ward({ grant: null, ward: deleted }), true],
+      ['a patient who consents', true, { ...PATIENT, ...nobody }, person(decide('granted')), true],
+      ['a patient who refuses', false, { ...PATIENT, ...nobody }, person(decide('refused')), true],
+      ['a patient who refuses, without asking for consent', true, { ...PATIENT, ...nobody }, person(decide('refused')), false],
+      ['a patient who has not decided, by the exemption', true, { ...PATIENT, ...nobody }, person(), true],
+      ['a patient who opted out', false, { ...PATIENT, ...nobody }, person(optOut()), true],
+      ['a customer who has not decided', false, { ...CUSTOMER, ...nobody }, account(), true],
+    ])('%s: %s', async (_what, expected, question, setup, withConsent) => {
+      expect(await ask(setup, question, withConsent, open)).toBe(expected);
+    });
+
+    it('takes nothing but true for it', async () => {
+      const text = (f: Facts): AccessSql => accessSql(f, { everyoneMay: 'false' as unknown as boolean });
+      expect(await ask(ward({ grant: null }), { ...WARD, ...nobody }, true, text)).toBe(false);
+    });
+
+    it('still knows no permission that the rules do not have', () => {
+      expect(() => open(facts).withConsent.check('patient', 'owner')).toThrow(/has no permission/);
+    });
   });
 });

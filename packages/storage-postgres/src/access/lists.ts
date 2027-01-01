@@ -12,17 +12,14 @@ export interface AccessDatabase {
   query<R extends object>(sql: string, values: unknown[]): Promise<{ rows: R[] }>;
 }
 
-export type VisibleQuestion = {
+export interface VisibleQuestion {
   type: string;
   permission: string;
   tenant: string;
   user: string;
-} & (
-  /** Only what everyone concerned allows for this purpose. `null`, a request that names none, shows nothing. */
-  | { purpose: string | null; permissionOnly?: never }
-  /** Without asking anyone's consent. */
-  | { permissionOnly: true; purpose?: never }
-);
+  /** Without asking anyone's consent. Otherwise it is asked. */
+  permissionOnly?: true;
+}
 
 /** Up to here, finding and sorting everything that was granted takes a few tens of milliseconds. */
 const SMALL = 12_000;
@@ -36,12 +33,9 @@ const LARGE = 60_000;
 /** As a LIMIT: none. */
 const EVERYTHING = null;
 
-function ask(sql: AccessSql, { tenant, user, purpose, permissionOnly }: VisibleQuestion): { queries: AccessQueries; values: unknown[] } {
-  if (purpose !== undefined) return { queries: sql.withConsent, values: [tenant, user, purpose] };
-  // Forgotten is not the same as not wanted.
-  if (permissionOnly !== true) throw new TypeError('A question without a purpose: use null if the request names none');
-  return { queries: sql.permissionOnly, values: [tenant, user] };
-}
+const ask = (sql: AccessSql, { tenant, user, permissionOnly }: VisibleQuestion): { queries: AccessQueries; values: unknown[] } => (
+  { queries: permissionOnly === true ? sql.permissionOnly : sql.withConsent, values: [tenant, user] }
+);
 
 /** Where a page ended, exactly. */
 export interface Place {

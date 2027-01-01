@@ -15,10 +15,13 @@ export const schema = readSchema(`
   type Report @objectType { id: ID! @primary name: String }
   type Notice @objectType { id: ID! @primary name: String }
   type Letter @objectType { id: ID! @primary name: String }
+  type Customer @objectType { id: ID! @primary name: String }
+  type Account @objectType { id: ID! @primary patient: Patient customer: Customer }
   type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_MANY) { id: ID! @primary }
   type PumpAtBed @linkType(from: "Pump", to: "Bed", cardinality: MANY_TO_ONE) { id: ID! @primary }
   type ReportAbout @linkType(from: "Report", to: "Patient", cardinality: MANY_TO_MANY) { id: ID! @primary }
   type LetterTo @linkType(from: "Letter", to: "Patient", cardinality: MANY_TO_ONE) { id: ID! @primary }
+  type CustomerOf @linkType(from: "Customer", to: "Patient", cardinality: MANY_TO_MANY) { id: ID! @primary }
   type NamedIn @linkType(from: "Patient", to: "Notice", cardinality: MANY_TO_MANY) { id: ID! @primary }`);
 
 export const rules = parseAccessRules(`
@@ -57,6 +60,13 @@ export const rules = parseAccessRules(`
       define viewer: [user]
   type letter
     relations
+      define viewer: [user]
+  type customer
+    relations
+      define carer: [user]
+      define viewer: [user]
+  type account
+    relations
       define viewer: [user]`);
 
 export const sources: AccessSqlOptions['sources'] = {
@@ -67,6 +77,7 @@ export const sources: AccessSqlOptions['sources'] = {
 };
 
 export const CARE = 'DIRECT_CARE';
+export const KYC = 'KYC';
 
 export const consent: NonNullable<AccessSqlOptions['consent']> = {
   subjects: {
@@ -76,11 +87,14 @@ export const consent: NonNullable<AccessSqlOptions['consent']> = {
     referral: [{ kind: 'reference', field: 'patient', required: false }],
     report: [{ kind: 'link', link: 'ReportAbout', objectIs: 'from', required: true }],
     notice: [{ kind: 'link', link: 'NamedIn', objectIs: 'to', required: false }],
+    customer: [{ kind: 'self' }],
+    account: [{ kind: 'reference', field: 'patient', required: false }, { kind: 'reference', field: 'customer', required: true }],
     // No permission comes from this link.
     letter: [{ kind: 'link', link: 'LetterTo', objectIs: 'from', required: true }],
   },
-  // Not the permission that is checked: a carer need not be a viewer.
-  exemption: { purpose: CARE, relations: { patient: 'carer' } },
+  purposes: { patient: CARE, customer: KYC },
+  // Not the permission that is checked: a carer need not be a viewer. For customers there is none.
+  exemptions: { patient: 'carer' },
 };
 
 export const accessSql = (facts: Facts, options: Partial<AccessSqlOptions> = {}): AccessSql =>

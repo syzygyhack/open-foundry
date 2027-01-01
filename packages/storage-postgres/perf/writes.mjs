@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { readPage, withAccessLock } from '../dist/access/index.js';
-import { access, CARE, connection, TENANT } from './hospital.mjs';
+import { access, connection, TENANT } from './hospital.mjs';
 
 const [name, seconds = '30', work = '5-50'] = process.argv.slice(2);
 const SECONDS = +seconds;
@@ -66,7 +66,7 @@ async function act(exclusive, results) {
       const until = times.locked + (work === 'queries' ? 0 : 5 + Math.random() * 45);
       await client.query(`SELECT 1 FROM ${s}."patient" WHERE "_tenant_id" = $1 AND "_id" = $2 FOR UPDATE`, [TENANT, id]);
       if (exclusive) await client.query(`SELECT 1 FROM ${s}."ward" WHERE "_tenant_id" = $1 AND "_id" = ANY($2) ORDER BY "_id" FOR SHARE`, [TENANT, [`ward${ward}`, `ward${next}`]]);
-      const { allowed: may } = (await client.query(check, [TENANT, user, CARE, id])).rows[0];
+      const { allowed: may } = (await client.query(check, [TENANT, user, id])).rows[0];
       if (may) {
         if (exclusive) {
           await client.query(`UPDATE ${s}."admitted_to" SET "_deleted_at" = now() WHERE "_tenant_id" = $1 AND "_from_id" = $2 AND "_deleted_at" IS NULL`, [TENANT, id]);
@@ -115,8 +115,8 @@ async function read(results) {
   let failed;
   try {
     const kind = Math.random();
-    if (kind < 0.5) await readers.query(check, [TENANT, user, CARE, pick(wards[ward])]);
-    else await readPage(readers, sql, { type: 'patient', permission: 'viewer', tenant: TENANT, user: kind < 0.9 ? user : 'most', purpose: CARE }, 50);
+    if (kind < 0.5) await readers.query(check, [TENANT, user, pick(wards[ward])]);
+    else await readPage(readers, sql, { type: 'patient', permission: 'viewer', tenant: TENANT, user: kind < 0.9 ? user : 'most' }, 50);
   } catch (err) {
     failed = err.code ?? err.message;
   }

@@ -112,7 +112,7 @@ describe('consent settings', () => {
   });
 
   it('refuses rules with a type of which it is not said whom it is about', () => {
-    expect(() => make({}, { subjects: { patient: [{ kind: 'self' }] } })).toThrow(/not said whom "\w+" is about/);
+    expect(() => make({}, { subjects: { patient: [{ kind: 'self' }] }, purposes: { patient: 'CARE' } })).toThrow(/not said whom "\w+" is about/);
     const { transfer: _, ...others } = consent.subjects;
     expect(() => make({ subjects: others })).toThrow(/not said whom "transfer" is about/);
   });
@@ -127,7 +127,7 @@ describe('consent settings', () => {
     const other = parseOdl('enum PATIENT { YES } type Patient @objectType { id: ID! @primary name: String } type Note @objectType { id: ID! @primary answer: PATIENT }');
     const own = parseAccessRules('type user\ntype patient\n  relations\n    define viewer: [user]\ntype note\n  relations\n    define viewer: [user]');
     expect(() => createAccessSql({
-      rules: own, schema: other, sources: {}, consent: { subjects: { patient: [{ kind: 'self' }], note: [{ kind: 'reference', field: 'answer', required: true }] } },
+      rules: own, schema: other, sources: {}, consent: { subjects: { patient: [{ kind: 'self' }], note: [{ kind: 'reference', field: 'answer', required: true }] }, purposes: { patient: 'CARE' } },
     })).toThrow(/does not lead from "note" to a person/);
   });
 
@@ -139,7 +139,7 @@ describe('consent settings', () => {
   it('does not find an exemption that nobody wrote', () => {
     const other = parseOdl('type Constructor @objectType { id: ID! @primary name: String }');
     const own = parseAccessRules('type user\ntype constructor\n  relations\n    define viewer: [user]');
-    const settings = { subjects: { constructor: [{ kind: 'self' as const }] }, exemption: { purpose: 'CARE', relations: {} } };
+    const settings = { subjects: { constructor: [{ kind: 'self' as const }] }, purposes: { constructor: 'CARE' }, exemptions: {} };
     expect(createAccessSql({ rules: own, schema: other, sources: {}, consent: settings }).withConsent.check('constructor', 'viewer')).not.toContain('opt_outs');
   });
 
@@ -155,9 +155,11 @@ describe('consent settings', () => {
     ['a link without an end', withSubject('notice', { kind: 'link', link: 'NamedIn', required: false } as unknown as SubjectSource)],
     ['a person who may or may not be required', withSubject('transfer', { kind: 'reference', field: 'patient' } as unknown as SubjectSource)],
     ['a kind of person that does not exist', withSubject('transfer', { kind: 'ref', field: 'patient', required: true } as unknown as SubjectSource)],
-    ['an exemption with an unknown relation', () => make({ exemption: { purpose: 'CARE', relations: { patient: 'friend' } } })],
-    ['an exemption for something that is no person', () => make({ exemption: { purpose: 'CARE', relations: { ward: 'viewer' } } })],
-    ['an exemption without a purpose', () => make({ exemption: { purpose: '', relations: { patient: 'carer' } } })],
+    ['an exemption with an unknown relation', () => make({ exemptions: { patient: 'friend' } })],
+    ['an exemption for something that is no person', () => make({ exemptions: { ward: 'viewer' } })],
+    ['a person without a purpose', () => make({ purposes: { customer: 'KYC' } })],
+    ['an empty purpose', () => make({ purposes: { ...consent.purposes, patient: '' } })],
+    ['a purpose of something that is no person', () => make({ purposes: { ...consent.purposes, ward: 'CARE' } })],
     ['a type that does not exist, about nobody', withSubject('ghost')],
     ['a field that does not exist, of a type that does not exist', withSubject('ghost', { kind: 'reference', field: 'patient', required: true })],
   ])('refuses %s', (_what, build) => {
