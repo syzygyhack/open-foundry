@@ -360,8 +360,8 @@ async function asked(w: World, name: string, ask: Ask, wrong: string[]): Promise
     if (!withheld && about.some(({ ground }) => ground !== 'consent')) wrong.push(`${name}: ${w.text(id)} was given without a ground`);
     if (withheld && about.every(({ ground }) => ground)) wrong.push(`${name}: ${w.text(id)} was withheld, and everybody consents`);
   }
-  // Values are never in the audit. Each text that there is has this word, and each date is of the nineties.
-  if (/mark |199\d-\d\d/.test(JSON.stringify(w.records))) wrong.push(`${name}: a record has a value`);
+  // Values are never in the audit. Each text that there is has this word, and each date is of the nineties. An ID can have `1995-74` in it, but does not begin so.
+  if (/mark |"199\d-\d\d-\d\d/.test(JSON.stringify(w.records))) wrong.push(`${name}: a record has a value`);
   return w.text(answer);
 }
 
