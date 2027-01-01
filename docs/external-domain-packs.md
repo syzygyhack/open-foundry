@@ -468,13 +468,17 @@ has to consent. Where the link is `REQUIRED` and missing, nobody sees the record
 
 The fields of a link cannot refer to objects. Use another link.
 
-**Not built yet:** you can say already where a refusal must not stand in the way. It is
-checked, and has no effect so far:
+You can say where a refusal must not stand in the way:
 
 | Write | For |
 |---|---|
-| `@param(permission: "...", despiteRefusal: true)` | An action that has to go on for somebody who refused, such as the discharge of a patient. Only the pack that names the person under `dataSubjects` can say so. It is for this parameter only: a record about the same person that the action gets or reaches otherwise still needs their consent |
-| `@link(..., showWithheld: true)` | A list that says that somebody is withheld, instead of leaving them out. The link has to allow several |
+| `@param(permission: "...", despiteRefusal: true)` | An action that has to go on for somebody who refused, such as the discharge of a patient. Only the pack that names the person under `dataSubjects` can say so. It is for this parameter only: a record about the same person that the action gets or reaches otherwise still needs their consent. Its events are sent about them too, so send no more than the receivers need |
+| `@link(..., showWithheld: true)` | A list that says that somebody is withheld, with their ID and no other value, instead of leaving them out. The link has to allow several. Think of what the list itself tells: one of the patients of a ward says little, one of the patients of a specialist may say what they have |
+
+**Not built yet,** but checked already:
+
+| Write | For |
+|---|---|
 | `emergencyAccess: can_...` under `dataSubjects` | The permission to see somebody who refused, in an emergency |
 | `@objectType(auditReads: true)` | Whether reads are audited, if it should not depend on whether the type is about somebody |
 

@@ -6,11 +6,7 @@
 export const WAITING: Readonly<Record<string, string>> = {
   '@computed': 'the field is always null',
   '@indexed, beside @searchable': 'only one of the two indexes is made',
-  '@link(showWithheld)': 'what is withheld is left out of the list',
-  '@linkType(aboutSubject)': 'only a field that refers to a person makes a record one about them',
   '@objectType(auditReads)': 'reads are not audited',
-  '@param(despiteRefusal)': 'a refusal stops the action',
-  '@relation, on a field that holds an ID': 'it gives no access',
   'action: webhook.object': 'the receiver is not told which object the webhook is about',
   'pack: dataSubject.emergencyAccess': 'there is no emergency access',
 };

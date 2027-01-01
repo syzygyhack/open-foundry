@@ -32,11 +32,11 @@ const of = (file: string, keys: string): string[] => keys.trim().split(/\s+/).ma
 
 const WORKS = [
   '@objectType', '@objectType(plural)',
-  '@linkType', '@linkType(from)', '@linkType(to)', '@linkType(cardinality)',
-  '@actionType', '@actionType(roles)', '@param', '@param(permission)',
+  '@linkType', '@linkType(from)', '@linkType(to)', '@linkType(cardinality)', '@linkType(aboutSubject)',
+  '@actionType', '@actionType(roles)', '@param', '@param(permission)', '@param(despiteRefusal)',
   '@constraint', '@constraint(expr)', '@default', '@default(value)', '@readonly', '@sensitive',
   '@primary', '@unique', '@indexed', '@immutable', '@searchable',
-  '@link', '@link(type)', '@link(direction)', '@link(history)',
+  '@link', '@link(type)', '@link(direction)', '@link(history)', '@link(showWithheld)',
   '@relation', '@relation(name)',
   ...of('pack', `format name version namespace description dependencies capabilities dataSubjects consentPurposes
     schema actions permissions fieldPermissions seeds dataSubject.purpose dataSubject.exemption`),
@@ -53,7 +53,7 @@ const WORKS = [
 ];
 
 /** What waits is not a word, but how it is used. */
-const USES = ['@relation, on a field that holds an ID', '@indexed, beside @searchable'];
+const USES = ['@indexed, beside @searchable'];
 /** They wait with their directive. */
 const PARTS = ['@computed(fn)', '@computed(args)'];
 
@@ -66,8 +66,7 @@ describe('the words of a pack', () => {
 
   it('that wait are these', () => {
     expect(Object.keys(WAITING).sort()).toEqual([
-      '@computed', '@indexed, beside @searchable', '@link(showWithheld)', '@linkType(aboutSubject)', '@objectType(auditReads)',
-      '@param(despiteRefusal)', '@relation, on a field that holds an ID', 'action: webhook.object', 'pack: dataSubject.emergencyAccess',
+      '@computed', '@indexed, beside @searchable', '@objectType(auditReads)', 'action: webhook.object', 'pack: dataSubject.emergencyAccess',
     ].sort());
   });
 });

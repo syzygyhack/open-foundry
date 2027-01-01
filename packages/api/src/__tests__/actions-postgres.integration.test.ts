@@ -183,6 +183,17 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       expect(nhs.notRun()).toEqual([]);
     }, 60_000);
 
+    it('transfers and discharges a patient who refused, and does not admit one', async () => {
+      const [a, b] = await Promise.all(['R1', 'R2'].map(async (name) => (await nhs.storage.createObject(ctx, 'Ward', { name, specialty: 's', capacity: 9 }))._id));
+      const consultant = (await nhs.storage.createObject(ctx, 'Consultant', { name: 'Dr', gmcNumber: 'G-R', specialty: 's' }))._id;
+      const patient = await registered('1000000008');
+      await runAll(nhs, [['AdmitPatient', { patient, ward: a!, consultant }]]);
+      await nhs.storage.pool.query(`UPDATE access.consent SET decision = 'refused' WHERE tenant_id = $1 AND subject_id = $2`, [ctx.tenantId, patient]);
+      await runAll(nhs, [['TransferWard', { patient, toWard: b! }], ['DischargePatient', { patient, destination: 'HOME' }]]);
+      expect((await nhs.storage.getLinks(ctx, patient, 'AdmittedTo', 'outbound')).items).toEqual([]);
+      expect((await nhs.run('AdmitPatient', { patient, ward: a!, consultant })).errors).toMatchObject([{ code: 'CONSENT_DENIED' }]);
+    }, 60_000);
+
     it('runs every anti-money-laundering action', async () => {
       const at = '2026-01-01T00:00:00Z';
       const customer = await aml.create('Customer', { externalId: 'X1', name: 'n', type: 'INDIVIDUAL', riskLevel: 'LOW', kycStatus: 'VERIFIED', country: 'GB' });

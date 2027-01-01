@@ -43,7 +43,7 @@ type OrderBy = QueryOptions['orderBy'];
 export type Direction = 'outbound' | 'inbound';
 
 /** What a field that follows links leads to: the links themselves, or the objects at their other end. */
-export type Linked = { of: 'links'; links: OntologyLink[] } | { of: 'objects'; objects: Shown[] };
+export type Linked = { of: 'links'; links: OntologyLink[] } | { of: 'objects'; objects: (Shown | Withheld)[] };
 
 export interface Reads {
   get(type: string, id: string): Promise<Shown | Withheld | Denied | Missing>;
@@ -56,7 +56,7 @@ export interface Reads {
   links(type: string, id: string, linkType: string, direction: Direction, range: Range): Promise<({ is: 'shown' } & Page<OntologyLink>) | Denied>;
   /** All links that there are or were. */
   allLinks(type: string, id: string, linkType: string, direction: Direction): Promise<{ is: 'shown'; links: OntologyLink[] } | Denied>;
-  /** What a field with `@link` leads to from an object that the caller was shown. */
+  /** What a field with `@link` leads to from an object that the caller was shown. With `showWithheld`, those that consent withholds are in their place. */
   follow(type: ObjectType, id: string, field: FieldDefinition, link: LinkDirective): Promise<Linked>;
 }
 
@@ -130,16 +130,16 @@ function make({ access, fields: fieldPermissions, ...deps }: ApiDependencies, { 
   const farIdOf = (link: OntologyLink, direction: Direction): string => (direction === 'outbound' ? link._toId : link._fromId);
   /**
    * At least `need` of the links of an object that the caller may see, if there are so many, oldest first: those to
-   * an object that they may see as well, as the link says that it exists.
+   * an object that they may see as well, as the link says that it exists. `withheld`: or whose consent is all that is missing.
    */
   const readLinks = async (
-    id: string, linkType: string, direction: Direction, need: number, options: { includeDeleted?: boolean; pageSize: number },
+    id: string, linkType: string, direction: Direction, need: number, { withheld = false, ...options }: { includeDeleted?: boolean; pageSize: number; withheld?: boolean },
   ): Promise<OntologyLink[]> => {
     const far = deps.schema.linkTypes.find(({ name }) => name === linkType)![direction === 'outbound' ? 'to' : 'from'];
     const found: OntologyLink[] = [];
     for await (const page of linkPages(deps.linkManager, id, linkType, direction, options, ctx)) {
       const stands = await standing(far, page.map((link) => farIdOf(link, direction)));
-      found.push(...page.filter((_, n) => stands[n] === 'allowed'));
+      found.push(...page.filter((_, n) => stands[n] === 'allowed' || (withheld && stands[n] === 'withheld')));
       if (found.length >= need) break;
     }
     return found;
@@ -241,20 +241,23 @@ function make({ access, fields: fieldPermissions, ...deps }: ApiDependencies, { 
       return { is: 'shown', links: showLinks(linkType, await readLinks(id, linkType, direction, Infinity, { includeDeleted: true, pageSize: 100 })) };
     },
 
-    async follow(type, id, { type: { name: target, isList } }, { type: linkType, direction: declared, history }) {
+    async follow(type, id, { type: { name: target, isList } }, { type: linkType, direction: declared, history, showWithheld }) {
       const of = target === linkType ? 'links' : 'objects';
       // The object itself is blank if consent withholds it, but its fields are asked for all the same.
       if ((await standing(type.name, [id]))[0] !== 'allowed') return of === 'links' ? { of, links: [] } : { of, objects: [] };
 
       const direction = declared === 'INBOUND' ? 'inbound' : 'outbound';
       const most = isList ? STORAGE_QUERY_MAX : 1;
-      const links = (await readLinks(id, linkType, direction, most, { pageSize: most, includeDeleted: history === true })).slice(0, most);
+      const links = (await readLinks(id, linkType, direction, most, { pageSize: most, includeDeleted: history === true, withheld: of === 'objects' && isList && showWithheld === true })).slice(0, most);
       if (of === 'links') return { of, links: showLinks(linkType, links) };
       const ids = [...new Set(links.map((link) => farIdOf(link, direction)))];
       if (ids.length === 0) return { of, objects: [] };
       const far = typeNamed(target);
-      const found = new Map((await visible.named(far.name, ids)).map((object) => [object._id, object]));
-      return { of, objects: ids.flatMap((one) => { const object = found.get(one); return object ? [show(far, object)] : []; }) };
+      // One that is not found although it was allowed is gone by now: nothing says that it is withheld.
+      const stands = new Map((await standing(far.name, ids)).map((how, n) => [ids[n]!, how]));
+      const found = new Map((await visible.named(far.name, ids.filter((one) => stands.get(one) === 'allowed'))).map((object) => [object._id, show(far, object)]));
+      const { hidden } = show(far, {} as OntologyObject);
+      return { of, objects: ids.map((one): Shown | Withheld | undefined => (stands.get(one) === 'withheld' ? { is: 'withheld', id: one, hidden } : found.get(one))).filter((o) => o !== undefined) };
     },
   };
 }

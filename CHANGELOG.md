@@ -305,6 +305,9 @@ are called out under **Breaking changes**.
 - **`RegisterPatient` no longer sends the triage category in its event.** It did so also for a
   patient who had just refused consent. Subscribers get the ID as before; read the category
   from the API, which asks for permission and consent.
+- **`DischargePatient` no longer sends the destination in its event,** as it can tell that somebody died or went to a care home, and the event is now sent about patients who refused, too. It is in the
+  `DischargeRecord`.
+- **`patients` of a ward names those who are withheld.** In GraphQL the list has them with their ID, `_consentRestricted: true` and null for everything else. They were left out.
 - **The shipped actions check roles first,** with `@actionType(roles: ...)`. The answer to
   a user without the role is `AUTHORIZATION_DENIED`, which was `PRECONDITION_FAILED`, and is
   in the audit. The roles are the same.
@@ -360,6 +363,8 @@ are called out under **Breaking changes**.
 
 ### Added
 
+- **A pack can say where a refusal of consent does not stand in the way.** With `@param(despiteRefusal: true)` an action goes on for somebody who refused, as discharge and transfer do in the NHS pack: a ward
+  could not discharge them. With `@link(showWithheld: true)` a list says that somebody is withheld.
 - **A recorded decision about consent says who recorded it,** and the type of the person: columns `recorded_by` and `subject_type` of `consent.consent_records`. They are empty in older records.
 - **The database says what wrote each version of an object,** in the column `_written_by` of its table and its history: the ID of the action, or the seed. A link has no history
   and names what changed it last. What v0.4 wrote stays without. Stop the gateways of v0.4 before the first start of this release: they do not know the column.

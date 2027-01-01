@@ -480,7 +480,6 @@ sideEffects:
       data:
         patientId: "patient.id"
         ward: "patient.currentWard.name"
-        destination: "params.destination"
 ```
 
 #### TransferWard

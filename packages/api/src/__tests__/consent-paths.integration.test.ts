@@ -322,6 +322,34 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
     }
     const ctx = env.context();
     const patients = await Ward.patients(await Query.ward(null, { id: ward }, ctx), {}, ctx);
+    // The pack says that this list tells of those who are withheld. There is nothing of them but the ID.
+    expect(patients).toHaveLength(2);
+    expect(patients[0]).toEqual({ ...Object.fromEntries(Object.keys(patients[1]).map((name) => [name, null])), id: no, _consentRestricted: true });
+    expect(patients[1]).toMatchObject({ id: yes, name: 'Consents', _consentRestricted: false });
+    expect([await Patient.admissions(patients[0], {}, ctx), await Patient.currentWard(patients[0], {}, ctx)]).toEqual([[], null]);
+    // The links themselves are left out, and so is somebody whom the caller has no permission for.
+    expect((await env.rest('GET', '/api/v1/wards/:id/links/:linkType', { id: ward, linkType: 'AdmittedTo' }, undefined, { direction: 'inbound' })).data).toHaveLength(1);
+    await env.hide('Patient', no);
+    const without = env.context();
+    expect((await Ward.patients(await Query.ward(null, { id: ward }, without), {}, without)).map((p: { id: string }) => p.id)).toEqual([yes]);
+  });
+
+  it('does not say that somebody is withheld who is gone by now', async () => {
+    const ctx = env.context();
+    const parent = await env.resolvers.Query.ward(null, { id: ward }, ctx);
+    const { visible } = env.deps.access;
+    // Between the question who may be seen and the read, the one who could be was deleted.
+    Object.assign(env.deps.access, { visible: (...caller: Parameters<typeof visible>) => ({ ...visible.apply(env.deps.access, caller), named: async () => [] }) });
+    const late = env.context();
+    expect((await env.resolvers.Ward.patients(parent, {}, late)).map((p: { id: string }) => p.id)).toEqual([no]);
+  });
+
+  it('leaves out who is withheld where the pack does not say that they are to be shown', async () => {
+    const consultant = await env.create('Consultant', { name: 'C', specialty: 's' });
+    for (const p of [no, yes]) await env.storage.createLink(env.ctx, 'UnderCareOf', p, consultant, { assignedDate: '2026-01-01T00:00:00Z', role: 'PRIMARY' });
+    const ctx = env.context();
+    const { Query, Consultant } = env.resolvers;
+    const patients = await Consultant.patients(await Query.consultant(null, { id: consultant }, ctx), {}, ctx);
     expect(patients.map((p: { id: string }) => p.id)).toEqual([yes]);
   });
 

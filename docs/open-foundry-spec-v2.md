@@ -1284,7 +1284,6 @@ sideEffects:
       data:
         patientId: "patient.id"
         ward: "patient.currentWard.name"
-        destination: "params.destination"
 ```
 
 #### 5.1.1 Values
@@ -2284,13 +2283,13 @@ For read operations, consent is a condition of the query beside the permission (
 1. Without permission, nothing is said about consent.
 2. An object is about a data subject if it is one (e.g., Patient), refers to one in a field (e.g., `DischargeRecord.patient`), or has a link to one whose type says so with `aboutSubject`. Everybody whom it is about has to consent, each for the purpose of their type. If a field or link that is required leads to nobody, the object is withheld. Objects of any other type have no data subject and are not subject to consent.
 3. If consent is denied, the object is either excluded from results (for list queries) or returned with all fields redacted except the identifier (if the client asked for it by that identifier), with `_consentRestricted: true`. This field is part of the generated schema (see Section 8.1.1).
-4. A link needs permission for the objects at both its ends, and the consent of a data subject at either, whichever end it is listed from: it says that both exist. Otherwise it is left out, and so is the object that a field leads to. Fields that follow links from a withheld object return nothing.
+4. A link needs permission for the objects at both its ends, and the consent of a data subject at either, whichever end it is listed from: it says that both exist. Otherwise it is left out, and so is the object that a field leads to, unless the field says `showWithheld` (Section 7.3.5). Fields that follow links from a withheld object return nothing.
    A history leaves out the versions of a record that were about somebody who refuses, checked with the people whom the version names and those to whom links lead now, and keeps the numbers of the others, by which they are found in the audit. So a gap tells that a version is withheld, but not whom it was about.
-5. Lists, totals, searches and aggregates cover only objects whose subjects consent, however many match.
+5. Lists, totals, searches and aggregates cover only objects whose subjects consent, however many match. Section 7.3.5 has the one exception.
 
 #### 7.3.2 Consent in the Action Pipeline
 
-For write operations, the consent check is a dedicated step in the execution pipeline (see Section 5.3). It covers every data subject that the action reaches: in its parameters, at the end of a path or on the way, in a rule, a value, an event or a target, at the other end of links that it deletes, and whomever one of these objects refers to. If the subject of one of them cannot be identified, the action is refused. Somebody whom the action has just created is not asked. A consent denial prevents the action from executing and returns a `CONSENT_DENIED` error.
+For write operations, the consent check is a dedicated step in the execution pipeline (see Section 5.3). It covers every data subject that the action reaches: in its parameters, at the end of a path or on the way, in a rule, a value, an event or a target, at the other end of links that it deletes, and whomever one of these objects refers to. If the subject of one of them cannot be identified, the action is refused. An exception are parameters with `despiteRefusal` (Section 7.3.5). Somebody whom the action has just created is not asked. A consent denial prevents the action from executing and returns a `CONSENT_DENIED` error.
 
 #### 7.3.3 Legitimate-Relationship Exemption (NHS Direct Care)
 
@@ -2310,19 +2309,21 @@ Consent is taken back by recording a `DENY`:
 
 #### 7.3.5 What a Refusal Does Not Stop
 
-> **Not built.** These are checked and kept, but have no effect yet.
+> **Partly built.** There is no emergency access yet.
 
 A pack can say where a refusal must not stand in the way:
 
 | Declaration | Meaning |
 |---|---|
-| `@param(despiteRefusal: true)` | The action goes on although the person whom the object is about refused, or was not asked. The answer shows nothing that is withheld |
-| `@link(showWithheld: true)` | The list says that a record is withheld. Otherwise it is left out |
+| `@param(despiteRefusal: true)` | The action goes on although a person whom the object is about refused, or has decided nothing. Nobody is asked |
+| `@link(showWithheld: true)` | The list has a withheld object in its place, with its ID and `_consentRestricted: true`, and every other field null, as if it was asked for by its ID. Otherwise it is left out |
 | `dataSubjects.<Type>.emergencyAccess` | The permission with which somebody can see a person who refused, in an emergency |
 
 1. `despiteRefusal` MUST be on an object that is about a data subject, in the pack that names that subject under `dataSubjects`.
-2. It is for what the parameter gives, and for nothing else. If the action reaches the same person in another way (by another parameter, a path, or a link that it deletes), their consent is needed there as always, unless that parameter has `despiteRefusal` too.
-3. `showWithheld` MUST be on a list of objects that are about data subjects, by a link type that can lead to several of them.
+2. It is for what the parameter gives, and for nothing else. If the action reaches the same person in another way (by another parameter, a path, or a link that it deletes), their consent is needed there as always, unless that parameter has `despiteRefusal` too. The caller needs the permission of the parameter all the same.
+   The answer of an action names what it changed by type and ID, with no values. What a precondition says when it fails is said to everybody who may run the action, so a pack should not say there what a refusal withholds.
+   Events and webhooks of the action are sent for those who refused, too.
+3. `showWithheld` MUST be on a list of objects that are about data subjects, by a link type that can lead to several of them. It is for that field in GraphQL. Links themselves are still left out (Section 7.3.1), and what the caller has no permission for never shows.
 4. The two arguments are `true`, or left out.
 
 ### 7.4 Authentication

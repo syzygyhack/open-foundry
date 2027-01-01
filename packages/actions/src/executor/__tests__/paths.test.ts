@@ -21,6 +21,9 @@ type OnBed @actionType { bed: Bed! @param  other: Bed @param }
 type OnPatient @actionType { patient: Patient! @param  bed: Bed @param }
 type OnMany @actionType { patients: [Patient!]! @param }
 type OnBeds @actionType { beds: [Bed!]! @param }
+type Despite @actionType { patient: Patient! @param(despiteRefusal: true)  other: Patient @param  note: Note @param  bed: Bed @param }
+type DespiteNote @actionType { note: Note! @param(despiteRefusal: true) }
+type DespiteMany @actionType { patients: [Patient!]! @param(despiteRefusal: true) }
 `);
 const T1 = { tenantId: 't1', actorId: 'u1' };
 const PEOPLE = new Map([['Patient', { purpose: 'CARE' }]]);
@@ -55,7 +58,7 @@ describe('an object that an action reaches by itself', () => {
   const nameOf = async (type: string, id: string) => (await storage.getObject(T1, type, id))!['name'];
   const linksOf = async (id: string, type: string, direction: 'inbound' | 'outbound') => (await storage.getLinks(T1, id, type, direction)).items.length;
 
-  const run = async (action: 'OnBed' | 'OnPatient' | 'OnMany' | 'OnBeds', params: Record<string, unknown>, manifest: Partial<typeof IGNORED>) => {
+  const run = async (action: string, params: Record<string, unknown>, manifest: Partial<typeof IGNORED>, excused: readonly string[] = []) => {
     const parts = Object.entries({ ...IGNORED, ...manifest }).map(([key, text]) => `${key}: [${text}]`).join('\n');
     asked = [];
     const read: OntologyObject[] = [];
@@ -80,7 +83,7 @@ describe('an object that an action reaches by itself', () => {
     }).execute(readManifest(`action: ${action}\n${parts}`), params, { id: 'u1', type: 'user', roles: [] }, { requestContext: T1 }, schema);
     if (errors[0]) return `${errors[0].code}: ${errors[0].message}`;
     // Whatever the test is about: everybody whom anything that was read concerns was asked.
-    const people = read.flatMap((object) => subjectsOf(schema, PEOPLE, object)!);
+    const people = read.flatMap((object) => subjectsOf(schema, PEOPLE, object)!).filter(({ id }) => !excused.includes(id));
     expect(asked).toEqual(expect.arrayContaining(people.map(({ type, id }) => `CARE ${type} ${id}`)));
     // Nothing is read twice, so that nothing can differ from what was asked about.
     expect(new Set(read.map((o) => `${o._type} ${o._id}`)).size).toBe(read.length);
@@ -311,6 +314,60 @@ describe('an object that an action reaches by itself', () => {
       const effects = `{ type: createLink, linkType: InBed, from: patient, to: bed }, { type: deleteLink, linkType: InBed, filter: { from: patient, to: bed } }`;
       expect(await run('OnPatient', { patient: second, bed: other }, { effects })).toBe('ok');
       expect(await linksOf(second, 'InBed', 'outbound')).toBe(0);
+    });
+  });
+
+  describe('and is given despite a refusal', () => {
+    beforeEach(() => { refused.add(patient); });
+
+    it('is used and changed without asking, and what it leads to as well', async () => {
+      const manifest = {
+        preconditions: '{ expr: "patient.bed.name != \'\'", error: e }',
+        effects: `${rename('patient')}, ${rename('patient.bed', ', permission: none')}, { type: deleteLink, linkType: InBed, filter: { from: patient }, permission: none }`,
+      };
+      expect(await run('Despite', { patient }, manifest, [patient])).toBe('ok');
+      expect(asked).toEqual(['parameters']);
+      expect([await nameOf('Patient', patient), await nameOf('Bed', bed), await linksOf(patient, 'InBed', 'outbound')]).toEqual(['new', 'new', 0]);
+      const note = await create('Note', { name: 'n', about: patient });
+      expect(await run('DespiteNote', { note }, { effects: rename('note') }, [patient])).toBe('ok');
+      expect(asked).toEqual(['parameters']);
+    });
+
+    it('is so for each of a list, and for a path that begins at one of them', async () => {
+      refused.add(second);
+      expect(await run('DespiteMany', { patients: [patient, second] }, { preconditions: '{ expr: "patients[1].name != \'\'", error: e }' }, [patient, second])).toBe('ok');
+      expect(asked).toEqual(['parameters']);
+    });
+
+    it('needs permission all the same', async () => {
+      refused.add('parameters');
+      expect(await run('Despite', { patient }, {})).toMatch(/^AUTHORIZATION_DENIED/);
+    });
+
+    it.each([
+      ['by another parameter', () => ({ other: patient }), {}],
+      ['as somebody whom a record is about', async () => ({ note: await create('Note', { name: 'n', about: patient }) }), {}],
+      ['by a path that comes back to them', () => ({}), { preconditions: '{ expr: "patient.bed.patient.name != \'\'", error: e }' }],
+      ['by a record at the end of a path', async () => { await storage.createLink(T1, 'NoteOn', await create('Note', { name: 'n', about: patient }), bed, {}); return {}; }, { preconditions: '{ expr: "patient.bed.note.name != \'\'", error: e }' }],
+    ])('is asked if the action gets them %s too', async (_way, more, manifest) => {
+      const params = { patient, ...await more() };
+      expect(await run('Despite', params, manifest)).toBe('CONSENT_DENIED: Consent denied for purpose CARE');
+      refused.clear();
+      expect(await run('Despite', params, manifest)).toBe('ok');
+      expect(asked).toEqual(['parameters', `CARE Patient ${patient}`]);
+    });
+
+    it('is asked at the other end of a link that the action deletes', async () => {
+      const effects = '{ type: deleteLink, linkType: InBed, filter: { to: bed }, expect: ALL, permission: none }';
+      expect(await run('Despite', { patient, bed }, { effects })).toMatch(/^CONSENT_DENIED/);
+      refused.clear();
+      expect(await run('Despite', { patient, bed }, { effects })).toBe('ok');
+      expect(asked).toEqual(['parameters', `CARE Patient ${patient}`]);
+    });
+
+    it('excuses nobody else', async () => {
+      refused = new Set([second]);
+      expect(await run('Despite', { patient, other: second }, {})).toMatch(/^CONSENT_DENIED/);
     });
   });
 

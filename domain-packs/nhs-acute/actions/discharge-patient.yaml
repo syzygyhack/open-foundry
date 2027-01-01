@@ -54,6 +54,8 @@ effects:
       notes: "params.notes"
 
 sideEffects:
+  # Without the destination, which can tell that somebody died or went to a care home: this is also sent
+  # about patients who refused. Who may see it finds it in the DischargeRecord.
   - name: emitDischargeEvent
     type: event
     object: "patient"
@@ -62,4 +64,3 @@ sideEffects:
       data:
         patientId: "patient.id"
         ward: "patient.currentWard.name"
-        destination: "params.destination"

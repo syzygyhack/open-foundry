@@ -464,7 +464,9 @@ export class ActionExecutor {
       return failResult(actionId, [{ code: 'CONSENT_DENIED', message: reason }]);
     };
     const objects = new Set(schema.objectTypes.map(({ name }) => name));
-    const given = actionTypeDef.fields.filter(({ type }) => objects.has(type.name)).flatMap(({ name }) => [resolvedVariables[name] as OntologyObject | OntologyObject[] | null | undefined].flat());
+    // For the parameter itself, and not for whoever it is: what gets the action to the same person in another way asks them.
+    const despiteRefusal = (field: FieldDefinition): boolean => field.directives.some((d) => d.kind === 'param' && d.despiteRefusal === true);
+    const given = actionTypeDef.fields.filter((field) => objects.has(field.type.name) && !despiteRefusal(field)).flatMap(({ name }) => [resolvedVariables[name] as OntologyObject | OntologyObject[] | null | undefined].flat());
     const withheld = await consentTo(given.flatMap((o) => (o ? [{ type: o._type, id: o._id }] : [])));
     if (withheld) return withheld;
 
@@ -736,11 +738,10 @@ export class ActionExecutor {
    * Follows every path of the manifest along its links, and puts what it finds into the
    * context: for "patient.currentBed" the bed of the patient. Nothing is followed again
    * later, so rules, values and effects see the links as they were before the action.
-   * Gives every object that the action has read: the parameters, and all that a path leads
-   * to or passes through.
+   * Gives every object that a path leads to or passes through, apart from the parameters themselves.
    */
   private async followPaths(manifest: ActionManifest, context: Context, schema: ParsedSchema, reader: Reader): Promise<Set<OntologyObject>> {
-    const reached = new Set(Object.values(context).flat().filter(isObject));
+    const reached = new Set<OntologyObject>();
     const paths = new Set<string>();
     const { preconditions, conditions } = rulesOfAction(manifest, schema);
     for (const rule of [...preconditions, ...conditions.values()]) {
@@ -755,9 +756,10 @@ export class ActionExecutor {
       for (const name of rest) {
         if (typeof current !== 'object' || current === null) break;
         if (isObject(current) && !Object.hasOwn(current, name)) await this.followLink(current, name, schema, reader);
-        // Of a list this can be one element.
+        // Of a list this can be one element, which was given as the list was.
+        const isElement = Array.isArray(current);
         current = Object.hasOwn(current, name) ? (current as Record<string, unknown>)[name] : undefined;
-        if (isObject(current)) reached.add(current);
+        if (isObject(current) && !isElement) reached.add(current);
       }
     }
     return reached;

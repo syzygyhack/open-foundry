@@ -39,9 +39,9 @@ describe.skipIf(!PG_TEST_URL).each([[true, 'shown'], [false, 'withheld']] as con
   };
   /** Whether an action on it goes on, as far as consent is concerned. */
   const consents = async (type: 'Patient' | 'DischargeRecord', id: string): Promise<boolean> => {
-    const discharge = packs.schema.actionTypes.find((a) => a.name === 'DischargePatient')!;
-    const patientField = discharge.fields.find((f) => f.name === 'patient')!;
-    const look = { ...discharge, name: 'Look', fields: [{ ...patientField, name: 'it', type: { ...patientField.type, name: type } }] };
+    const admit = packs.schema.actionTypes.find((a) => a.name === 'AdmitPatient')!;
+    const patientField = admit.fields.find((f) => f.name === 'patient')!;
+    const look = { ...admit, name: 'Look', fields: [{ ...patientField, name: 'it', type: { ...patientField.type, name: type } }] };
     const { success, errors } = await new ActionExecutor({
       storage: t.storage, dataSubjects: packs.dataSubjects, rules: { pathsOf: () => [], evaluate: async () => true },
       security: { ...createSecurityLayer(t.deps.access, packs.access), checkPermission: async () => ({ allowed: true }) },

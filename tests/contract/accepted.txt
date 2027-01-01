@@ -199,3 +199,5 @@ meaning.types.PurchaseOrder.fields.unitCost.type: "Float!", and ours "Decimal!"
 meaning.types.SuppliesProduct.fields.unitCost.type: "Float!", and ours "Decimal!"
 meaning.types.FileReport.fields.amount.type: "Float!", and ours "Decimal!"
 meaning.types.CreateOrder.fields.unitCost.type: "Float!", and ours "Decimal!"
+pack.nhs-acute.events.nhs.acute.patient.discharged.destination removed
+meaning.actions.DischargePatient.sideEffects.0.config.data.destination: "params.destination", and ours nothing

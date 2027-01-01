@@ -196,7 +196,7 @@ function selection(type: GraphQLObjectType, depth = 2): string {
     if (!isObjectType(of)) return [field.name];
     return depth > 0 ? [`${field.name} ${selection(of, depth - 1)}`] : [];
   });
-  return `{ ${fields.join(' ') || '__typename'} }`;
+  return `{ __typename ${fields.join(' ')} }`;
 }
 
 function restAsks(hidden: string): [string, Ask][] {
@@ -310,7 +310,7 @@ type Json = Record<string, unknown>;
 const isEmpty = (value: unknown): boolean => value === null || (Array.isArray(value) && value.length === 0);
 /** A withheld object: its ID, that consent is why, and nothing else. */
 const isBlank = (value: unknown): boolean => typeof value === 'object' && value !== null && (value as Json)['_consentRestricted'] === true
-  && Object.entries(value).every(([key, v]) => (key === 'id' ? v === 'HIDDEN' : key === '_consentRestricted' || isEmpty(v)));
+  && Object.entries(value).every(([key, v]) => (key === 'id' ? v === 'HIDDEN' : key === '_consentRestricted' || key === '__typename' || isEmpty(v)));
 
 /** The whole of what may be said to somebody who has permission and names an object that consent withholds. */
 function isRefusal(answer: unknown): boolean {
@@ -329,6 +329,14 @@ function isRefusal(answer: unknown): boolean {
   ].some((said) => isDeepStrictEqual(body, said)));
 }
 
+/** The answer without the blanks that a field with `showWithheld` has for those who are withheld: nowhere else may there be any. */
+function withoutTold(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutTold);
+  if (typeof value !== 'object' || value === null) return value;
+  const tells = typeNamed((value as Json)['__typename'] as string)?.fields.filter((f) => f.directives.some((d) => d.kind === 'link' && d.showWithheld)).map((f) => f.name) ?? [];
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, withoutTold(Array.isArray(v) && tells.includes(key) ? v.filter((one) => !isBlank(one)) : v)]));
+}
+
 const reasonsFor = (name: string): Reason[] => ['no permission', 'another tenant', ...(isAbout(name) ? ['refusal' as const] : [])];
 
 describe.skipIf(!PG_TEST_URL).each(schema.objectTypes.map((t) => t.name))('%s', (hidden) => {
@@ -336,6 +344,7 @@ describe.skipIf(!PG_TEST_URL).each(schema.objectTypes.map((t) => t.name))('%s', 
   it.each(reasonsFor(hidden).flatMap((reason) => [[reason, 'one of several', false], [reason, 'the only one', true]] as const))('that is withheld does not show anywhere: %s, %s', async (reason, _, alone) => {
     const [without, withheld, shown] = [await world(hidden, 'absent', alone), await world(hidden, reason, alone), await world(hidden, 'shown', alone)];
     const differ: string[] = [];
+    let told = 0;
     for (const [name, ask] of asks) {
       const [expected, answer, open] = [without.text(await ask(without)), withheld.text(await ask(withheld)), shown.text(await ask(shown))];
       if (ask.shows) {
@@ -345,11 +354,17 @@ describe.skipIf(!PG_TEST_URL).each(schema.objectTypes.map((t) => t.name))('%s', 
       }
       if (answer === expected) continue;
       if (reason === 'refusal' && ask.byId && isRefusal(JSON.parse(answer))) continue;
+      if (reason === 'refusal' && isDeepStrictEqual(withoutTold(JSON.parse(answer)), JSON.parse(expected))) {
+        told += 1;
+        continue;
+      }
       let at = 0;
       while (expected[at] === answer[at]) at += 1;
       differ.push(`${name}\n    without it: ${expected.slice(Math.max(0, at - 90), at + 130)}\n    withheld:   ${answer.slice(Math.max(0, at - 90), at + 230)}`);
     }
     expect(differ).toEqual([]);
+    // Only a list of patients says so, that of a ward.
+    expect(told > 0).toBe(reason === 'refusal' && hidden === PATIENT);
     expect(asks.filter(([, ask]) => ask.shows).length).toBeGreaterThan(12);
   }, 60_000);
 });
