@@ -192,6 +192,14 @@ describe.skipIf(!PG_TEST_URL)('actions on PostgreSQL use one connection each', (
       await runAll(nhs, [['TransferWard', { patient, toWard: b! }], ['DischargePatient', { patient, destination: 'HOME' }]]);
       expect((await nhs.storage.getLinks(ctx, patient, 'AdmittedTo', 'outbound')).items).toEqual([]);
       expect((await nhs.run('AdmitPatient', { patient, ward: a!, consultant })).errors).toMatchObject([{ code: 'CONSENT_DENIED' }]);
+      // The audit tells these apart.
+      const { rows } = await nhs.storage.pool.query<{ action: string; person: unknown }>(
+        `SELECT op_action_type AS action, o AS person FROM audit.audit_records, jsonb_array_elements(objects) o WHERE tenant_id = $1 AND o @> $2 ORDER BY timestamp`, [ctx.tenantId, JSON.stringify({ type: 'Patient', id: patient })]);
+      const about = (ground?: string) => [{ type: 'Patient', id: patient, purpose: 'DIRECT_CARE', ...(ground && { ground }) }];
+      expect(rows).toMatchObject([
+        { action: 'AdmitPatient', person: { about: about('consent') } }, { action: 'TransferWard', person: { about: about('despiteRefusal') } },
+        { action: 'DischargePatient', person: { about: about('despiteRefusal') } }, { action: 'AdmitPatient', person: { withheld: true, about: about() } },
+      ]);
     }, 60_000);
 
     it('runs every anti-money-laundering action', async () => {

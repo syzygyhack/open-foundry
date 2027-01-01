@@ -102,6 +102,8 @@ export interface AccessSql {
    * `ground`. `permission` is the one that the query asks for. Parameters: tenant, user.
    */
   people(type: string, permission: string, alias: string): string;
+  /** `SELECT "_id", "about"`: whom these objects are about. It allows nothing. Parameters: tenant, user, IDs. */
+  subjects(type: string): string;
   /**
    * `SELECT "_id", "consented", "about"`: those of these objects that the user has the permission
    * for, whether everyone whom they are about allows it, and who that is. Parameters: tenant, user, IDs.
@@ -397,8 +399,9 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     return `(jsonb_build_object('type', ${literal(typeName(type))}, 'id', ${row}."_id", 'purpose', ${escapeLiteral(purposes.get(type)!)}) || CASE ${granted}${exemption} ELSE ${otherwise} END)`;
   };
   /** Somebody who was never here has no ground. */
-  const namedPerson = (type: string, id: string): string => `COALESCE((${read(personIn(type, '"_who"'), `${table(typeName(type))} "_who"`, [`"_who"."_id" = ${id}`, ...stored('"_who"', type)])}), ${unknownPerson(type, id)})`;
-  const unknownPerson = (type: string, id: string): string => `jsonb_build_object('type', ${literal(typeName(type))}, 'id', ${id})`;
+  const namedPerson = (type: string, id: string): string => `COALESCE((${read(personIn(type, '"_who"'), `${table(typeName(type))} "_who"`, [`"_who"."_id" = ${id}`, ...stored('"_who"', type)])}), ${unknownPerson(type)})`;
+  /** Without the ID, as what a field holds can be any text. */
+  const unknownPerson = (type: string): string => `jsonb_build_object('type', ${literal(typeName(type))})`;
   const peopleOf = (type: string, row: string, held?: string, through: 'everything' | 'links' = 'everything'): string => {
     const parts = subjectsOf.get(type)!.filter(({ kind }) => through === 'everything' || kind === 'link').map((subject) => {
       if (subject.kind === 'self') return `jsonb_build_array(${personIn(type, row, held)})`;
@@ -409,7 +412,7 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
       }
       const [near, far] = subject.objectIs === 'from' ? ['from', 'to'] : ['to', 'from'];
       const id = `"_about"."_${far}_id"`;
-      return `COALESCE((${read(`jsonb_agg(CASE WHEN ${soundLink(type, subject, person)} THEN ${namedPerson(person, id)} ELSE ${unknownPerson(person, id)} END)`, `${table(subject.link)} "_about"`, [
+      return `COALESCE((${read(`jsonb_agg(CASE WHEN ${soundLink(type, subject, person)} THEN ${namedPerson(person, id)} ELSE ${unknownPerson(person)} END)`, `${table(subject.link)} "_about"`, [
         `"_about"."_tenant_id" = ${TENANT}`, `"_about"."_deleted_at" IS NULL`, `"_about"."_${near}_id" = ${row}."_id"`,
       ])}), '[]'::jsonb)`;
     });
@@ -565,6 +568,7 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
     withConsent: queries((type, permission, row) => [everyoneAllows(type, row, permission)]),
     permissionOnly: queries(() => []),
     people: (type, permission, alias) => peopleOf(type, `"${alias}"`, permission),
+    subjects: (type) => read(`"o"."_id", ${peopleOf(type, '"o"')} AS "about"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type)]),
     standing: (type, permission) => read(`"o"."_id", ${everyoneAllows(type, '"o"', permission)} AS "consented", ${peopleOf(type, '"o"', permission)} AS "about"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, permits(type, permission, '"o"')]),
     allowing: (type) => {
       if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);

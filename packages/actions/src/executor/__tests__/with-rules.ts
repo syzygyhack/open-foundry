@@ -30,13 +30,14 @@ export function rulesFor(schema: ParsedSchema, manifest: ActionManifest): Promis
 /** Whoever asks may do everything, and everybody consents. */
 export const allowAll: SecurityLayer = {
   checkPermission: async () => ({ allowed: true }),
-  allowing: async (_actor, _type, ids) => new Set(ids),
-  consentingByLink: async (_actor, _type, ids) => new Set(ids),
+  allowing: async (_actor, type, ids) => new Map(ids.map((id) => [id, [{ type, id, ground: 'consent' }]])),
+  consentingByLink: async (_actor, _type, ids) => new Map(ids.map((id) => [id, []])),
+  subjects: async () => new Map(),
 };
 
 /** Everybody is asked, as one query does. */
 export function allowingBy(consents: (person: ConsentSubject) => boolean): SecurityLayer['allowing'] {
-  return async (_actor, type, ids) => new Set(ids.map((id) => [id, consents({ type, id })] as const).flatMap(([id, yes]) => (yes ? [id] : [])));
+  return async (_actor, type, ids) => new Map(ids.map((id) => [id, consents({ type, id })] as const).flatMap(([id, yes]) => (yes ? [[id, [{ type, id, ground: 'consent' as const }]]] : [])));
 }
 
 /** Nobody's consent counts unless the test says so. `around` can look at what the rules are asked, or answer instead. */

@@ -431,11 +431,14 @@ export function createAllowAllSecurity(): SecurityLayer {
     async checkPermission() {
       return { allowed: true };
     },
+    async subjects() {
+      return new Map();
+    },
     async allowing(_actor, _type, ids) {
-      return new Set(ids);
+      return new Map(ids.map((id) => [id, []]));
     },
     async consentingByLink(_actor, _type, ids) {
-      return new Set(ids);
+      return new Map(ids.map((id) => [id, []]));
     },
   };
 }

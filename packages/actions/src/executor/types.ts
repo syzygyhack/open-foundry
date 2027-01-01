@@ -6,7 +6,7 @@
  */
 
 import type { SideEffect } from '../manifest.js';
-import type { AuditRecord, ErrorCategory, StorageProvider, RequestContext } from '@openfoundry/spi';
+import type { AuditedPerson, AuditRecord, ErrorCategory, StorageProvider, RequestContext } from '@openfoundry/spi';
 
 // ---------------------------------------------------------------------------
 // Actor identity
@@ -60,11 +60,14 @@ export interface SecurityLayer {
     ctx: RequestContext,
   ): Promise<PermissionResult>;
 
-  /** Of these people, deleted or not, those who consent. Somebody who is not there is not among them. */
-  allowing(actor: ActionActor, type: string, ids: readonly string[], ctx: RequestContext): Promise<ReadonlySet<string>>;
+  /** Whom these objects are about, for the audit. Nobody is asked. */
+  subjects(actor: ActionActor, type: string, ids: readonly string[], ctx: RequestContext): Promise<ReadonlyMap<string, readonly AuditedPerson[]>>;
 
-  /** Of these objects, deleted or not, those for which everybody consents to whom a link makes them a record. */
-  consentingByLink(actor: ActionActor, type: string, ids: readonly string[], ctx: RequestContext): Promise<ReadonlySet<string>>;
+  /** Of these people, deleted or not, those who consent, with what lets the actor in. Somebody who is not there is not among them. */
+  allowing(actor: ActionActor, type: string, ids: readonly string[], ctx: RequestContext): Promise<ReadonlyMap<string, readonly AuditedPerson[]>>;
+
+  /** Of these objects, deleted or not, those for which everybody consents to whom a link makes them a record, with those people. */
+  consentingByLink(actor: ActionActor, type: string, ids: readonly string[], ctx: RequestContext): Promise<ReadonlyMap<string, readonly AuditedPerson[]>>;
 }
 
 export interface PermissionResult {

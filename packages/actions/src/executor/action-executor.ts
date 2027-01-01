@@ -21,6 +21,8 @@
 import type {
   AuditChange,
   AuditDetail,
+  AuditedObject,
+  AuditedPerson,
   AuditRecord,
   OntologyObject,
   OntologyLink,
@@ -31,7 +33,7 @@ import type {
   ConsentSubject,
   ErrorCategory,
 } from '@openfoundry/spi';
-import { ERROR_CODES, isPlatformError, newId, OpenFoundryError } from '@openfoundry/spi';
+import { ERROR_CODES, everybody, isPlatformError, newId, OpenFoundryError } from '@openfoundry/spi';
 import type { ParsedSchema, ActionType, FieldDefinition } from '@openfoundry/odl';
 import { createLogger } from '@openfoundry/observability';
 import { checkWritable, isReference, ruleFacts, subjectsOf, withDefaults, validateLinkProperties, validateObjectProperties, validateParameterValues } from '@openfoundry/engine';
@@ -108,6 +110,8 @@ class ReadOnce implements Reader {
 function uniquenessSource(txn: Transaction): Pick<StorageProvider, 'queryObjects'> {
   return { queryObjects: (_ctx, type, filter, options) => txn.queryObjects(type, filter, options) };
 }
+
+const usedOf = ({ _type: type, _id: id, _version: version }: OntologyObject, ...about: (readonly AuditedPerson[] | undefined)[]): AuditedObject => ({ type, id, version, ...everybody(...about) });
 
 function now(): DateTime {
   return new Date().toISOString() as DateTime;
@@ -452,22 +456,36 @@ export class ActionExecutor {
 
     // Consent for the parameters first: whether something is allowed further on would tell where one that is withheld leads.
     const asked = new Set<string>();
+    /** For the audit: what the action goes by, and what let the actor in for each whom it is about. */
+    const used: AuditedObject[] = [];
     const consentTo = async (objects: readonly ConsentSubject[]): Promise<ActionResult | undefined> => {
       const open = objects.filter(({ type, id }) => !asked.has(`${type}:${id}`));
       for (const { type, id } of open) asked.add(`${type}:${id}`);
-      const refusal = await this.refusalOf(open, schema, reader, actor, reqCtx);
-      if (!refusal) return undefined;
-      const { reason, subject } = refusal;
+      const answer = await this.consentFor(open, schema, reader, actor, reqCtx);
+      if ('used' in answer) {
+        // Not with a spread: there can be more than a function takes.
+        for (const one of answer.used) used.push(one);
+        return undefined;
+      }
+      const { reason, object } = answer;
       // Whoever a stored reference names need not be there.
-      const there = subject && await reader.getAll(subject.type, new Set([subject.id])).catch(() => undefined);
-      await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'CONSENT_DENIED', there && subject);
+      const there = object && await reader.getAll(object.type, new Set([object.id])).catch(() => undefined);
+      await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'CONSENT_DENIED', there && object, there ? [...used, { ...object!, withheld: true }] : used);
       return failResult(actionId, [{ code: 'CONSENT_DENIED', message: reason }]);
     };
     const objects = new Set(schema.objectTypes.map(({ name }) => name));
     // For the parameter itself, and not for whoever it is: what gets the action to the same person in another way asks them.
     const despiteRefusal = (field: FieldDefinition): boolean => field.directives.some((d) => d.kind === 'param' && d.despiteRefusal === true);
-    const given = actionTypeDef.fields.filter((field) => objects.has(field.type.name) && !despiteRefusal(field)).flatMap(({ name }) => [resolvedVariables[name] as OntologyObject | OntologyObject[] | null | undefined].flat());
-    const withheld = await consentTo(given.flatMap((o) => (o ? [{ type: o._type, id: o._id }] : [])));
+    const given = (despite: boolean): OntologyObject[] => actionTypeDef.fields.filter((field) => objects.has(field.type.name) && despiteRefusal(field) === despite)
+      .flatMap(({ name }) => [resolvedVariables[name] as OntologyObject | OntologyObject[] | null | undefined].flat()).filter((o) => o != null);
+    const excused = [...new Map(given(true).map((o) => [`${o._type}:${o._id}`, o])).values()];
+    for (const type of new Set(excused.map((o) => o._type))) {
+      const those = excused.filter((o) => o._type === type);
+      const about = await this.config.security.subjects(actor, type, those.map((o) => o._id), reqCtx);
+      // Somebody may consent, but the action did not go on for that.
+      for (const object of those) used.push(usedOf(object, about.get(object._id)?.map(({ emergencyAccess: _access, ...person }) => ({ ...person, ground: 'despiteRefusal' }))));
+    }
+    const withheld = await consentTo(given(false).map((o) => ({ type: o._type, id: o._id })));
     if (withheld) return withheld;
 
     const reached = await this.followPaths(manifest, resolvedVariables, schema, reader);
@@ -486,7 +504,7 @@ export class ActionExecutor {
         && (await this.config.security.checkObject?.(actor, permission, type, id, reqCtx))?.allowed === true;
       if (allowed) continue;
       const reason = `Actor ${actor.id} is not authorized to change the ${type} ${what}`;
-      await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'AUTHORIZATION_DENIED', { type, id });
+      await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'AUTHORIZATION_DENIED', { type, id }, used);
       return failResult(actionId, [{ code: 'AUTHORIZATION_DENIED', message: reason }]);
     }
 
@@ -513,6 +531,8 @@ export class ActionExecutor {
         ], ours ? failureOf(err) : undefined);
       }
       if (!holds) {
+        // What the pack says here tells something about the objects.
+        await this.auditDenied(this.auditOf(actionId, actor, manifest, reqCtx), 'PRECONDITION_FAILED', undefined, used);
         return failResult(actionId, [{ code: 'PRECONDITION_FAILED', message: manifest.preconditions[i]!.error }]);
       }
     }
@@ -592,6 +612,7 @@ export class ActionExecutor {
         await this.config.auditWriter.write({
           ...this.auditOf(actionId, actor, manifest, reqCtx),
           changes: [...written.changes.values()],
+          ...(used.length > 0 && { objects: used }),
           detail: { result: 'success', ...(written.consent.length > 0 && { consent: written.consent }) },
         });
       }
@@ -829,37 +850,44 @@ export class ActionExecutor {
   }
 
   /**
-   * Why the action may not go on, if somebody whom one of these objects is about does not consent, and who that is if it
-   * can be told. Asked are those whom the objects named when they were read, as that is what the action goes by.
+   * Whether everybody whom these objects are about lets the action go on. If so, the objects with those people for the audit;
+   * if not, why, and the person, or the record that a link makes one about them. Asked are those whom the objects named when
+   * they were read, as that is what the action goes by.
    */
-  private async refusalOf(
+  private async consentFor(
     objects: readonly ConsentSubject[], schema: ParsedSchema, reader: ReadOnce, actor: ActionActor, reqCtx: RequestContext,
-  ): Promise<{ reason: string; subject?: ConsentSubject } | undefined> {
+  ): Promise<{ used: AuditedObject[] } | { reason: string; object?: AuditedObject }> {
     const subjects = this.config.dataSubjects;
     const byType = (some: readonly ConsentSubject[]): [string, string[]][] => (
       [...new Set(some.map((o) => o.type))].map((type) => [type, [...new Set(some.filter((o) => o.type === type).map((o) => o.id))]])
     );
-    const people: ConsentSubject[] = [];
+    const read: { object: OntologyObject; people: ConsentSubject[] }[] = [];
     for (const [type, ids] of byType(objects)) {
       const stored = await reader.getAll(type, new Set(ids));
       for (const object of stored ?? [undefined]) {
-        const about = object && subjectsOf(schema, subjects, object);
-        if (!about) return { reason: 'It cannot be told whose consent is needed' };
-        people.push(...about);
+        const people = object && subjectsOf(schema, subjects, object);
+        if (!people) return { reason: 'It cannot be told whose consent is needed' };
+        read.push({ object, people });
       }
     }
     const { security } = this.config;
-    for (const [type, ids] of byType(people)) {
-      const allowing = await security.allowing(actor, type, ids, reqCtx);
-      const id = ids.find((one) => !allowing.has(one));
-      if (id !== undefined) return { reason: `Consent denied for purpose ${subjects.get(type)!.purpose}`, subject: { type, id } };
+    const allowing = new Map<string, ReadonlyMap<string, readonly AuditedPerson[]>>();
+    for (const [type, ids] of byType(read.flatMap(({ people }) => people))) {
+      const those = await security.allowing(actor, type, ids, reqCtx);
+      const id = ids.find((one) => !those.has(one));
+      const { purpose } = subjects.get(type)!;
+      if (id !== undefined) return { reason: `Consent denied for purpose ${purpose}`, object: { type, id, about: [{ type, id, purpose }] } };
+      allowing.set(type, those);
     }
+    const byLink = new Map<string, ReadonlyMap<string, readonly AuditedPerson[]>>();
     for (const [type, ids] of byType(objects)) {
-      const consenting = await security.consentingByLink(actor, type, ids, reqCtx);
+      const those = await security.consentingByLink(actor, type, ids, reqCtx);
+      const id = ids.find((one) => !those.has(one));
       // Who it is, only the database knows.
-      if (!ids.every((id) => consenting.has(id))) return { reason: 'Consent denied' };
+      if (id !== undefined) return { reason: 'Consent denied', object: { type, id } };
+      byLink.set(type, those);
     }
-    return undefined;
+    return { used: read.map(({ object, people }) => usedOf(object, people.flatMap(({ type, id }) => allowing.get(type)!.get(id)!), byLink.get(object._type)?.get(object._id))) };
   }
 
   /**
@@ -1164,13 +1192,14 @@ export class ActionExecutor {
 
   /**
    * Writes the audit record of a refused action, which ends before the step that audits what was
-   * done. `object` is whom or what the refusal is about, if it was found in the tenant of the caller.
+   * done. `object` is whom or what the refusal is about, if it was found in the tenant of the caller, and `objects` what the action had gone by until then.
    * If the record cannot be written, the action is refused all the same.
    */
   private async auditDenied(
     record: NewAuditRecord,
-    code: 'AUTHORIZATION_DENIED' | 'CONSENT_DENIED',
+    code: 'AUTHORIZATION_DENIED' | 'CONSENT_DENIED' | 'PRECONDITION_FAILED',
     object?: { type: string; id: string },
+    objects?: AuditedObject[],
   ): Promise<void> {
     if (!this.config.auditWriter) return;
     try {
@@ -1178,6 +1207,7 @@ export class ActionExecutor {
         ...record,
         operation: { ...record.operation, ...(object && { objectType: object.type, objectId: object.id }) },
         code,
+        ...(objects?.length && { objects }),
         detail: { result: 'denied', ...(code === 'CONSENT_DENIED' && { consentDecision: 'denied' as const }) },
       });
     } catch (err) {

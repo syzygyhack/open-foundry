@@ -4,7 +4,7 @@
  */
 
 import type { ObjectType } from '@openfoundry/odl';
-import type { AuditDetail, AuditedObject, AuditedPerson } from '@openfoundry/spi';
+import type { AuditDetail, AuditedObject } from '@openfoundry/spi';
 import { subjectsOf } from '../access.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 
@@ -29,12 +29,6 @@ export function isAudited({ schema, dataSubjects }: Pick<ApiDependencies, 'schem
   let is = known.get(type.name);
   if (is === undefined) known.set(type.name, is = type.directives.find((d) => d.kind === 'objectType')?.auditReads ?? subjectsOf(schema, type, dataSubjects).length > 0);
   return is;
-}
-
-/** Each person once, as a record can name them in a field and by a link too. None for a type that is about nobody. */
-export function everybody(...about: (readonly AuditedPerson[] | undefined)[]): Pick<AuditedObject, 'about'> {
-  const people = new Map(about.flatMap((some) => some ?? []).map((person) => [`${person.type}:${person.id}`, person]));
-  return people.size > 0 ? { about: [...people.values()] } : {};
 }
 
 type Request = Pick<ResolverContext, 'user' | 'requestContext'>;

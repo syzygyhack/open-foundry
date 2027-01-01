@@ -10,7 +10,7 @@ import type { AccessSql, AccessSqlOptions, PostgresAccess, SubjectSource } from 
 import { createAccessSql } from '@openfoundry/storage-postgres';
 
 /** What the API asks about access. `PostgresAccess` answers; the names are so that a test can. */
-export type Access = Pick<PostgresAccess, 'everyoneMay' | 'standing' | 'consenting' | 'allowing' | 'visible' | 'change' | 'permits'>;
+export type Access = Pick<PostgresAccess, 'everyoneMay' | 'standing' | 'consenting' | 'allowing' | 'visible' | 'change' | 'permits' | 'subjects'>;
 
 type People = CompiledPacks['dataSubjects'];
 

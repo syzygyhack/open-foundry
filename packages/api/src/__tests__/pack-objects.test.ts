@@ -20,7 +20,7 @@ describe('the objects given to an action', () => {
   const create = async (type: string, fields: Record<string, unknown>) => (await storage.createObject(ctx, type, fields))._id;
   /** `done`, or the text of the first error. Nothing is written if it is refused. */
   const run = async (action: string, params: Record<string, unknown>) => {
-    const executor = new ActionExecutor({ storage, rules, dataSubjects: new Map(), security: { checkPermission: async () => ({ allowed: true }), allowing: async (_actor, _type, ids) => new Set(ids), consentingByLink: async (_actor, _type, ids) => new Set(ids) } });
+    const executor = new ActionExecutor({ storage, rules, dataSubjects: new Map(), security: { checkPermission: async () => ({ allowed: true }), subjects: async () => new Map(), allowing: async (_actor, _type, ids) => new Map(ids.map((id) => [id, []])), consentingByLink: async (_actor, _type, ids) => new Map(ids.map((id) => [id, []])) } });
     const { errors } = await executor.execute(manifests.get(action)!, params, { id: 'u', type: 'user', roles: [] }, { requestContext: ctx }, schema);
     return errors[0]?.message ?? 'done';
   };

@@ -366,7 +366,8 @@ are called out under **Breaking changes**.
 
 - **The audit has who read what.** Each read of something about a person whose consent counts is recorded before the answer goes out, over GraphQL, REST, FHIR, CDM and subscriptions: which objects in which version, whom they are
   about, the names of the fields, and what let the reader in (consent, the exemption, or which emergency access). No values, filters or search texts. A type can say so itself with `@objectType(auditReads: true)`, as all of the AML
-  pack do. The column `objects` is new. See [Reading the Audit](deploy/README.md#reading-the-audit).
+  pack do. The column `objects` is new.
+  The record of an action has there what it used, with the same grounds, or that nobody was asked because of `despiteRefusal`. Actions that a precondition refuses are recorded. See [Reading the Audit](deploy/README.md#reading-the-audit).
 - **Emergency access to somebody who refused.** `openEmergencyAccess` in GraphQL, or `POST /api/v1/emergency-access`, with a reason: for an hour the refusal of one person does not count for the user who opened it.
   They need the permission that the pack names with `emergencyAccess` under `dataSubjects`; in the NHS pack it is `editor`, which whoever is assigned to the ward has. It gives no permission by itself, and is in the audit.
   `endEmergencyAccess` or `DELETE /api/v1/emergency-access/{id}` ends it earlier. The names are taken: no pack can have a type `EmergencyAccess`.

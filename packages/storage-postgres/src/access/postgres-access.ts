@@ -81,6 +81,11 @@ export class PostgresAccess {
     return aboutOf(await this.ask(this.sql.consenting(accessTypeName(type), through), caller, ids));
   }
 
+  /** Whom these objects are about, for the audit of what goes on despite a refusal. It allows nothing. */
+  async subjects(caller: Caller, type: string, ids: readonly string[]): Promise<Map<string, AuditedPerson[]>> {
+    return aboutOf(await this.ask(this.sql.subjects(accessTypeName(type)), caller, ids));
+  }
+
   /** Of these people, deleted or not, those who consent themselves, whoever else their own record is about. With each, what lets the caller in. */
   async allowing(caller: Caller, type: string, ids: readonly string[]): Promise<Map<string, AuditedPerson[]>> {
     return aboutOf(await this.ask(this.sql.allowing(accessTypeName(type)), caller, ids));

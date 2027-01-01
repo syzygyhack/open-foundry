@@ -2129,7 +2129,7 @@ Permissions, grants and consent are in the same database as the objects. If it c
 
 ### 7.2 Audit Trail
 
-> **Partly built.** Actions, relationship changes, consent records, emergency access and reads are audited. Some refused actions are not. The record of an action is written after it has been committed. Retention cannot be configured.
+> **Partly built.** Actions, relationship changes, consent records, emergency access and reads are audited. Actions that have an invalid parameter, or that fail while they write, are not. The record of an action is written after it has been committed. Retention cannot be configured.
 
 Every operation produces an immutable audit record.
 
@@ -2163,7 +2163,7 @@ interface AuditRecord {
     from?: { type: string; id: string };     // The ends of a link
     to?: { type: string; id: string };
   }[];
-  objects?: {                                // What a read gave out, one entry for each object and link
+  objects?: {                                // What a read gave out, or an action used, one entry for each object and link
     type: string;
     id: string;
     version?: number;                        // Not of one that was only named
@@ -2172,9 +2172,9 @@ interface AuditRecord {
     to?: { type: string; id: string };
     about?: {                                // Everybody whom it is about
       type: string;
-      id: string;
+      id?: string;                           // Missing if nobody has the ID that is stored
       purpose?: string;
-      ground?: 'consent' | 'exemption' | 'emergency';  // What let the reader in. Missing if this person withholds it
+      ground?: 'consent' | 'exemption' | 'emergency' | 'despiteRefusal';  // What let the user in. Missing if this person withholds it
       emergencyAccess?: string;
     }[];
   }[];
@@ -2211,6 +2211,8 @@ A grant, a revocation, a decision about consent, or emergency access that is ope
 4. What a read refuses is audited with a `code`. Without permission, the ID that was asked for is not recorded.
 5. An aggregate, and a total without its list, are recorded with the type and fields, and not with the objects that were counted. Groups that are audited objects are named.
 6. The definition of a saved set is no data about anybody, and reading it is not audited. Running the set is.
+
+**Actions.** The record of an action names in `objects` what it was given and what its rules and effects looked at, with everybody whom these are about and the ground for each. Nobody is asked about a parameter with `despiteRefusal`, and the record says so; if the action also got the same object in another way, it is there twice, with both grounds. Links that were only followed are not listed. If a precondition does not hold, the action is audited as refused, without the message. A refusal has in `objects` what the action had gone by until then.
 
 Audit records MUST include the OpenTelemetry `traceId` so that they can be correlated with distributed traces for debugging.
 

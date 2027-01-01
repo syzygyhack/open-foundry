@@ -547,8 +547,8 @@ After changing a pack, rebuild: `docker compose up -d --build api-gateway`.
 ## Reading the Audit
 
 The table `audit.audit_records` has one record for each action that was done or denied, each change
-of a grant, each consent that was recorded, and each read of a type that is audited. It is there to be read with SQL. Seeds and
-actions stopped by a precondition are not in it.
+of a grant, each consent that was recorded, and each read of a type that is audited. It is there to be read with SQL. Seeds are not in it, nor are
+actions that had an invalid parameter, or that failed while they wrote, which the log has.
 
 | Column | Holds |
 |---|---|
@@ -560,7 +560,7 @@ actions stopped by a precondition are not in it.
 | `op_object_type`, `op_object_id` | What a grant or a refusal is about. For a consent, `consent` and the person; for emergency access, `emergency_access` and the person. For a read the type, and the object if it was named and is there |
 | `pack`, `pack_version` | Whose action it was |
 | `changes` | What an action wrote: `[{ "type", "id", "change", "before", "after", "fields" }]`. `change` is `created`, `updated` or `deleted`, `before` and `after` are versions, and `fields` the names of the fields that it wrote. A link also has its ends, `from` and `to` |
-| `objects` | What a read gave out. See below |
+| `objects` | What a read gave out, or an action used, and why it could. See below |
 | `code` | Why it was refused or failed, such as `CONSENT_DENIED` |
 | `detail` | `result`: `success`, `denied` or `error`. For a grant `subject` and `relation`; for a consent `subjectType`, `purpose` and `decision`. Consents that an action recorded are in `consent`. For emergency access `subjectType`, `purpose`, and its ID in `emergencyAccess`, by which `access.emergency` has the reason. For a read see below |
 
@@ -586,15 +586,18 @@ The record is stored before the answer goes out. **If it cannot be stored, the r
 - `op_type` is `read` for an object, its history, its links, a field that leads to others, or an event that a subscriber was given. It is `query` for a list, a search, an aggregate or an export. `kind` in `detail` says which.
 - `detail` also has `fields`, the names of the fields that the answer had of each object, and `field`, the one that was followed. Fields that are hidden from the user are not there.
 - `objects` is `[{ "type", "id", "version", "about": [{ "type", "id", "purpose", "ground", "emergencyAccess" }] }]`. `about` has everybody whom the object is about, and `ground` is what let the user in:
-  `consent`, `exemption`, or `emergency` with the ID of the access. Links have `from` and `to`. Somebody who was only shown as withheld has `"withheld": true`.
-- A refusal has a `code`. Without permission (`FORBIDDEN`) it does not say which ID was asked for, as that is what somebody typed.
+  `consent`, `exemption`, or `emergency` with the ID of the access. Somebody without an `id` is not there: what the field holds may be any text. Links have `from` and `to`. Somebody who was only shown as withheld has `"withheld": true`.
+- An action has in `objects` what it was given and what it looked at, in the version from before. The ground can also be `despiteRefusal`: nobody was asked, as the pack lets this action go on, such as a discharge.
+  An object that was given like that and that the action also got in another way is there twice, with both grounds. Links that it followed are not listed, but the objects at their ends are, and links that it changed are in `changes`.
+  If a condition does not hold (`PRECONDITION_FAILED`), that is recorded too, as the message tells something about the objects.
+- A refusal has a `code`, and that of an action what it had gone by until then. Without permission (`FORBIDDEN`, or `AUTHORIZATION_DENIED` for what an action is given) it does not say which ID was asked for, as that is what somebody typed.
 
 **A number names nobody.** The record of an aggregate, or of a total without its list, has the type and the fields, and not whom it counted. Only if it is grouped by people or records, and the answer says so, are those named. Who was asked for in a filter or a search is not recorded either, as that would be a value.
 
-Who saw anything about a patient, when, and why they could:
+Who saw anything about a patient or did something with them, when, and why they could:
 
 ```sql
-SELECT r.timestamp, r.actor_id, r.actor_roles, r.detail ->> 'kind' AS kind, r.detail -> 'fields' AS fields, r.code, o ->> 'type' AS type, o ->> 'id' AS id, o ? 'withheld' AS withheld,
+SELECT r.timestamp, r.actor_id, r.actor_roles, coalesce(r.op_action_type, r.detail ->> 'kind') AS kind, r.detail -> 'fields' AS fields, r.code, o ->> 'type' AS type, o ->> 'id' AS id, o ? 'withheld' AS withheld,
        (SELECT a ->> 'ground' FROM jsonb_array_elements(o -> 'about') a WHERE a @> '{"type": "Patient", "id": "<id>"}' LIMIT 1) AS ground
   FROM audit.audit_records r, jsonb_array_elements(r.objects) o
  WHERE r.tenant_id = 'default'

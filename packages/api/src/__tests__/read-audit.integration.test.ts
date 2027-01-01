@@ -93,6 +93,14 @@ describe.skipIf(!PG_TEST_URL)('the audit of reads', () => {
     expect(about).toEqual([{ ...person(no, 'emergency'), emergencyAccess: (opened as { data: { id: string } }).data.id }, person(undecided, 'exemption')]);
   });
 
+  it('does not take for a person what a field holds', async () => {
+    const record = await t.create('DischargeRecord', { patient: 'Jo Bloggs of no. 5', ward, destination: 'HOME', dischargeDate: '2026-01-01T00:00:00Z' });
+    await t.grant('DischargeRecord', record, 'clinician');
+    expect((await reads().get('DischargeRecord', record)).is).toBe('withheld');
+    expect(await rows()).toMatchObject([{ id: record, code: 'CONSENT_DENIED', objects: [{ id: record, withheld: true, about: [{ type: 'Patient' }] }] }]);
+    expect(JSON.stringify(await rows())).not.toContain('Bloggs');
+  });
+
   it('says who was refused, by consent with the person, and without permission not even which ID', async () => {
     expect((await reads().get('Patient', no)).is).toBe('withheld');
     expect((await reads().get('Patient', 'Jo Bloggs')).is).toBe('denied');

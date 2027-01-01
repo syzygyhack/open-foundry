@@ -440,6 +440,11 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect(await about('patient', 'yes')).toEqual([person('yes', { ground: 'consent' })]);
     expect(await about('patient', 'carer')).toEqual([person('carer', { ground: 'exemption' })]);
     expect(await about('patient', 'no')).toEqual([person('no', { ground: 'emergency', emergencyAccess: newest!.id })]);
+    await facts.object('Transfer', 'known', { patient: 'no' });
+    await facts.object('Transfer', 'typed', { patient: 'Jo Bloggs' });
+    const { rows: subjects } = await db.query<{ _id: string; about: AuditedPerson[] }>(sql.subjects('transfer'), ['t1', 'ann', ['known', 'typed']]);
+    // What a field holds is only an ID if somebody has it.
+    expect(new Map(subjects.map((row) => [row._id, row.about]))).toEqual(new Map([['known', [person('no', { ground: 'emergency', emergencyAccess: newest!.id })]], ['typed', [{ type: 'Patient' }]]]));
     await facts.object('Report', 'r');
     for (const id of ['yes', 'no', 'carer']) await facts.link(consent.subjects.report!.flatMap((s) => (s.kind === 'link' ? [s.link] : []))[0]!, 'r', id);
     expect((await about('report', 'r'))!.map(({ id, ground }) => `${id} ${ground}`).sort()).toEqual(['carer exemption', 'no emergency', 'yes consent']);

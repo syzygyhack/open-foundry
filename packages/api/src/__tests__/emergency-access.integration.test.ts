@@ -77,7 +77,7 @@ describe.skipIf(!PG_TEST_URL)('emergency access', () => {
     expect((await readsFor(t.deps, t.context()).versions('Patient', patient))).toMatchObject({ is: 'shown', versions: [{}] });
     expect((await readsFor(t.deps, t.context()).links('Patient', patient, 'AdmittedTo', 'outbound', { offset: 0, limit: 5 }))).toMatchObject({ total: 1 });
     const security = createSecurityLayer(t.deps.access, packs.access);
-    expect([...await security.allowing({ id: 'u', type: 'user', roles: [] }, 'Patient', [patient, other], t.ctx)]).toEqual([patient]);
+    expect([...(await security.allowing({ id: 'u', type: 'user', roles: [] }, 'Patient', [patient, other], t.ctx)).keys()]).toEqual([patient]);
     expect((await createFhirRouter({ deps: t.deps })({ method: 'GET', path: `Patient/${patient}`, query: {}, user: t.user } as never) as { status: number }).status).toBe(200);
     // Nobody else, and no one else.
     expect([await seen('Patient', other), await seen('Patient', patient, 'v'), (await all('v')).total]).toEqual(['withheld', 'withheld', 0]);
@@ -186,6 +186,7 @@ describe.skipIf(!PG_TEST_URL)('emergency access', () => {
     // What the rules say is tested with the pack. Permissions, consent and effects are those of the gateway.
     const executor = new ActionExecutor({
       storage: t.storage, dataSubjects: packs.dataSubjects, rules: { pathsOf: () => [], evaluate: async () => true }, security: createSecurityLayer(t.deps.access, packs.access),
+      auditWriter: { write: async (record) => { await t.deps.auditWriter.write(record); } },
     });
     const admit = async () => {
       const { success, errors } = await executor.execute(packs.manifests.get('AdmitPatient')!, { patient, ward: elsewhere, bed, consultant }, { id: 'u', type: 'user', roles: ['clinician'] }, { requestContext: t.ctx }, packs.schema);
@@ -196,9 +197,11 @@ describe.skipIf(!PG_TEST_URL)('emergency access', () => {
     for (const { _id } of (await t.storage.getLinks(t.ctx, patient, 'AdmittedTo', 'outbound')).items) await t.storage.deleteLink(t.ctx, 'AdmittedTo', _id);
     expect([await admit(), await stays()]).toEqual(['CONSENT_DENIED', []]);
     await t.storage.createLink(t.ctx, 'AdmittedTo', patient, ward, { admissionDate: '2026-01-01T00:00:00Z', reason: 'r' });
-    await open();
+    const opened = await open();
     for (const { _id } of (await t.storage.getLinks(t.ctx, patient, 'AdmittedTo', 'outbound')).items) await t.storage.deleteLink(t.ctx, 'AdmittedTo', _id);
     expect([await admit(), await stays()]).toEqual(['ok', [patient]]);
+    const [{ objects }] = await rows(`SELECT objects FROM audit.audit_records WHERE tenant_id = $1 AND op_type = 'action' AND detail ->> 'result' = 'success'`) as [{ objects: { id: string; about?: unknown[] }[] }];
+    expect(objects.find((o) => o.id === patient)!.about).toEqual([{ type: 'Patient', id: patient, purpose: 'DIRECT_CARE', ground: 'emergency', emergencyAccess: opened }]);
   });
 
   it('opens and ends at once, and each has its record', async () => {

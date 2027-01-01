@@ -8,6 +8,7 @@
 
 import type { GraphQLResolveInfo } from 'graphql';
 import type { PubSub } from 'graphql-subscriptions';
+import { everybody } from '@openfoundry/spi';
 import type { CloudEvent } from '@openfoundry/spi';
 import type { ObjectEventData, LinkEventData } from '@openfoundry/engine';
 import type { EventBus } from '@openfoundry/engine';
@@ -15,7 +16,7 @@ import { subjectsOf } from '../access.js';
 import { selected } from '../graphql/selection.js';
 import { forgetReads } from '../reads/index.js';
 import type { Given } from '../reads/index.js';
-import { everybody, isAudited, recorderFor } from '../reads/record.js';
+import { isAudited, recorderFor } from '../reads/record.js';
 import { wrapError } from '../graphql/errors.js';
 import type { AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { lowerFirst } from '../utils.js';

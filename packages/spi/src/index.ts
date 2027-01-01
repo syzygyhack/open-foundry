@@ -63,6 +63,7 @@ export type { StorageProvider } from './storage-provider.js';
 export type { CloudEvent, CloudEventType } from './events.js';
 
 // Audit (Section 7.2)
+export { everybody } from './audit.js';
 export type {
   AuditRecord,
   AuditActor,

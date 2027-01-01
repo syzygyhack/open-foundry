@@ -16,7 +16,7 @@ export interface AuditRecord {
   pack?: { name: string; version: string };
   /** What an action has written, one entry for each object and link. */
   changes?: AuditChange[];
-  /** What a read gave out, one entry for each object and link. */
+  /** What a read gave out, or an action used of what was there before, one entry for each object and link. */
   objects?: AuditedObject[];
   /** Why it was refused or failed, as the caller got it. */
   code?: string;
@@ -38,7 +38,7 @@ export interface AuditChange {
   to?: { type: string; id: string };
 }
 
-/** Something that a read gave out. */
+/** Something that a read gave out, or that an action used. */
 export interface AuditedObject {
   type: string;
   id: string;
@@ -55,12 +55,22 @@ export interface AuditedObject {
 
 export interface AuditedPerson {
   type: string;
-  id: string;
+  /** Missing if there is nobody with the ID that is stored, which can be any text. */
+  id?: string;
   purpose?: string;
-  /** What let the reader in: a recorded consent, the exemption of the deployment, or emergency access. Missing if this person withholds it. */
-  ground?: 'consent' | 'exemption' | 'emergency';
+  /**
+   * What let the user in: a recorded consent, the exemption of the deployment, or emergency access. `despiteRefusal`: nobody was
+   * asked, as the pack lets this action go on. Missing if this person withholds it.
+   */
+  ground?: 'consent' | 'exemption' | 'emergency' | 'despiteRefusal';
   /** Which one, if that is the ground. */
   emergencyAccess?: string;
+}
+
+/** Each person once, as an object can name them in a field and by a link too. Nothing for one that is about nobody. */
+export function everybody(...about: (readonly AuditedPerson[] | undefined)[]): Pick<AuditedObject, 'about'> {
+  const people = new Map(about.flatMap((some) => some ?? []).map((person) => [`${person.type}:${person.id}`, person]));
+  return people.size > 0 ? { about: [...people.values()] } : {};
 }
 
 export interface AuditActor {

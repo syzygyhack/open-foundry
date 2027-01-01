@@ -17,11 +17,11 @@ import type { FieldDefinition, LinkDirective, LinkType, ObjectType } from '@open
 import type {
   AggregateQuery, AggregateResult, ErrorCode, FilterExpression, OntologyLink, OntologyObject, QueryOptions,
 } from '@openfoundry/spi';
-import { assertAggregateFields, ERROR_CODES, OpenFoundryError } from '@openfoundry/spi';
+import { assertAggregateFields, ERROR_CODES, everybody, OpenFoundryError } from '@openfoundry/spi';
 import type { AuditedObject, AuditedPerson } from '@openfoundry/spi';
 import type { Standing, VisibleObject } from '@openfoundry/storage-postgres';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
-import { everybody, isAudited, recorderFor } from './record.js';
+import { isAudited, recorderFor } from './record.js';
 import type { ReadRecord } from './record.js';
 import {
   aggregateSortSourceFields, isPrimaryField, isVirtualField, linkPages, mapPrimaryField, mapPrimarySort,
