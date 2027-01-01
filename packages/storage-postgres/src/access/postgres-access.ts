@@ -42,15 +42,20 @@ export class PostgresAccess {
   /** `few`: up to how many objects a user may reach for a list to begin at their grants. */
   constructor(private readonly storage: PostgresStorageProvider, private readonly sql: AccessSql, private readonly options: { few: number } = { few: SMALL }) {}
 
+  /** Whether everybody has every permission, as in development. */
+  get everyoneMay(): boolean {
+    return this.sql.everyoneMay;
+  }
+
   /** Of these objects, those for which the caller has the permission. The others are not in the answer, whatever the reason. */
   async standing(caller: Caller, permission: string, type: string, ids: readonly string[]): Promise<Map<string, Standing>> {
     const rows = await this.ask<{ _id: string; consented: boolean }>(this.sql.standing(accessTypeName(type), permission), caller, ids);
     return new Map(rows.map(({ _id, consented }) => [_id, consented ? 'allowed' : 'withheld']));
   }
 
-  /** Of these objects, deleted or not, those for which everybody whom they are about consents. It says nothing about permission. */
-  async consenting(caller: Caller, type: string, ids: readonly string[]): Promise<Set<string>> {
-    return new Set((await this.ask<{ _id: string }>(this.sql.consenting(accessTypeName(type)), caller, ids)).map(({ _id }) => _id));
+  /** Of these objects, deleted or not, those for which everybody whom they are about, or whom their links name, consents. It says nothing about permission. */
+  async consenting(caller: Caller, type: string, ids: readonly string[], through: 'everything' | 'links' = 'everything'): Promise<Set<string>> {
+    return new Set((await this.ask<{ _id: string }>(this.sql.consenting(accessTypeName(type), through), caller, ids)).map(({ _id }) => _id));
   }
 
   /** Of these people, deleted or not, those who consent themselves, whoever else their own record is about. */

@@ -102,9 +102,10 @@ export interface AccessSql {
   standing(type: string, permission: string): string;
   /**
    * `SELECT "_id"`: those of these objects, deleted or not, for which everyone allows it.
-   * It says nothing about permission. Parameters: tenant, user, IDs.
+   * It says nothing about permission. `links`: only of those whom links name, for an older
+   * version, which names others in its fields. Parameters: tenant, user, IDs.
    */
-  consenting(type: string): string;
+  consenting(type: string, through?: 'everything' | 'links'): string;
   /**
    * `SELECT "_id"`: those of these people, deleted or not, who allow it themselves, whoever
    * else their own record may be about. Parameters: tenant, user, IDs.
@@ -116,6 +117,8 @@ export interface AccessSql {
    * Parameters: tenant, user, and when to stop.
    */
   size(type: string, permission: string): string;
+  /** Whether everybody has every permission, as in development. */
+  readonly everyoneMay: boolean;
   /** Which lock a write needs that makes all of these changes. Throws on a change or name that is not known. */
   lockFor(changes: readonly AccessChange[]): AccessLockMode;
 }
@@ -341,12 +344,13 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     `EXISTS (${read('1', `${table(typeName(type))} "_who"`, [`"_who"."_id" = ${id}`, ...stored('"_who"', type), personAllows(type, '"_who"')])} OFFSET 0)`;
 
   /** Whether everyone whom this row is about allows it, given that the user has the permission `held` on it. */
-  const everyoneAllows = (type: string, row: string, held?: string): string => {
+  const everyoneAllows = (type: string, row: string, held?: string, through: 'everything' | 'links' = 'everything'): string => {
     typeName(type);
     const subjects = subjectsOf.get(type);
     if (!subjects) throw new Error(`Consent: it is not said whom "${type}" is about`);
     const conditions: string[] = [];
     for (const subject of subjects) {
+      if (through === 'links' && subject.kind !== 'link') continue;
       if (subject.kind === 'self') {
         conditions.push(personAllows(type, row, held));
       } else if (subject.kind === 'reference') {
@@ -489,8 +493,9 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
       if (!isPerson(type)) throw new Error(`Consent: "${type}" is not a person`);
       return read('"o"."_id"', `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), personAllows(type, '"o"')]);
     },
-    consenting: (type) => read('"o"."_id"', `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), everyoneAllows(type, '"o"')]),
+    consenting: (type, through) => read('"o"."_id"', `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), everyoneAllows(type, '"o"', undefined, through)]),
     size: (type, permission) => `SELECT count(*)::int AS "size" FROM (SELECT 1 FROM (${reached(type, permission, true)}) "_r" LIMIT $3) "_n"`,
+    everyoneMay,
     lockFor: (changes) => accessLockFor(changes, { schema, sources: given, consent }),
   };
 }

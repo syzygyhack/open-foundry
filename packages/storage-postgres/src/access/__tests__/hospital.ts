@@ -22,6 +22,7 @@ export const schema = readSchema(`
   type ReportAbout @linkType(from: "Report", to: "Patient", cardinality: MANY_TO_MANY) { id: ID! @primary }
   type LetterTo @linkType(from: "Letter", to: "Patient", cardinality: MANY_TO_ONE) { id: ID! @primary }
   type CustomerOf @linkType(from: "Customer", to: "Patient", cardinality: MANY_TO_MANY) { id: ID! @primary }
+  type TransferOf @linkType(from: "Transfer", to: "Patient", cardinality: MANY_TO_MANY) { id: ID! @primary }
   type NamedIn @linkType(from: "Patient", to: "Notice", cardinality: MANY_TO_MANY) { id: ID! @primary }`);
 
 export const rules = parseAccessRules(`

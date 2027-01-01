@@ -414,6 +414,22 @@ describe.skipIf(!PG_TEST_URL)('permissions and consent in PostgreSQL', () => {
     expect(await ids(accessSql(facts).allowing('patient'))).toEqual(['mine', 'theirs']);
   });
 
+  it('asks those whom links name, and not those whom the record itself names', async () => {
+    // A transfer that names a patient in a field and another by a link.
+    const both = { ...consent.subjects, transfer: [{ kind: 'reference' as const, field: 'patient', required: true }, { kind: 'link' as const, link: 'TransferOf', objectIs: 'from' as const, required: false }] };
+    const sql = accessSql(facts, { consent: { ...consent, subjects: both } });
+    for (const id of ['yes', 'no']) await facts.object('Patient', id);
+    await facts.decide('Patient', 'yes', CARE, 'granted');
+    await facts.decide('Patient', 'no', CARE, 'refused');
+    for (const [id, field, link] of [['a', 'no', 'yes'], ['b', 'yes', 'no'], ['c', 'no', undefined], ['d', 'yes', 'yes']] as const) {
+      await facts.object('Transfer', id, { patient: field });
+      if (link) await facts.link('TransferOf', id, link);
+    }
+    const ids = async (text: string) => (await db.query<{ _id: string }>(text, ['t1', 'ann', ['a', 'b', 'c', 'd', 'nobody']])).rows.map((row) => row._id).sort();
+    expect(await ids(sql.consenting('transfer'))).toEqual(['d']);
+    expect(await ids(sql.consenting('transfer', 'links'))).toEqual(['a', 'c', 'd']);
+  });
+
   it('asks a person alone, and not somebody else whom their record names', async () => {
     // A customer whose record names a patient too.
     const sql = accessSql(facts, { consent: { ...consent, subjects: { ...consent.subjects, customer: [{ kind: 'self' }, { kind: 'link', link: 'CustomerOf', objectIs: 'from', required: false }] } } });
