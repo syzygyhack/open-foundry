@@ -64,9 +64,10 @@ export function generateImportDDL(accessSchema: string): string[] {
   ];
 }
 
-/** Whether the grants of v0.4 are in, or the database is new. Without that the checks would refuse what somebody was given. */
-export async function grantsAreImported(pool: Pool): Promise<boolean> {
-  return (await pool.query(`SELECT 1 FROM access.imported WHERE what = 'grants'`)).rows.length > 0;
+/** What is not in yet of a database of v0.4: `grants`, without which the checks refuse what somebody was given, and `consent of` a type of person, without which a refusal does not count. */
+export async function notImported(pool: Pool, people: readonly string[]): Promise<string[]> {
+  const { rows } = await pool.query<{ what: string }>('SELECT what FROM access.imported');
+  return ['grants', ...people.map((type) => `consent of ${type}`)].filter((what) => !rows.some((row) => row.what === what));
 }
 
 /** Nothing if all of it was imported before. Either all of it is, or nothing. */
@@ -122,7 +123,7 @@ async function importGrants(q: PoolClient, options: AccessImportOptions, tuples:
     CREATE TEMP TABLE rules (object_type text, relation text) ON COMMIT DROP;
     CREATE TEMP TABLE types (object_type text, name text) ON COMMIT DROP`);
   // Only the first colon divides the type from the ID.
-  const halves = (text: string): [string, string] => { const at = text.indexOf(':'); return [text.slice(0, at), text.slice(at + 1)]; };
+  const halves = (text: string): [string, string] => { const at = text.indexOf(':'); return [text.slice(0, Math.max(at, 0)), text.slice(at + 1)]; };
   for await (const page of tuples) {
     const rows = page.map((t) => [...halves(t.object), t.relation, ...halves(t.user), t.at ?? null, t.conditional === true]);
     await q.query(`INSERT INTO tuples SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $7::boolean[])`,
@@ -146,7 +147,7 @@ async function importGrants(q: PoolClient, options: AccessImportOptions, tuples:
     SELECT t.*, types.name, p.tenant_id, CASE
       WHEN types.name IS NULL THEN 'there is no such object type'
       WHEN NOT EXISTS (SELECT 1 FROM rules r WHERE r.object_type = t.object_type AND r.relation = t.relation) THEN 'the permission rules have no such grant'
-      WHEN t.user_type <> 'user' OR btrim(t.user_id) IN ('', '*') OR t.user_id LIKE '%#%' THEN 'it is not for one user'
+      WHEN t.user_type <> 'user' OR t.user_id IN ('', '*') OR t.user_id <> btrim(t.user_id) OR t.user_id LIKE '%#%' THEN 'it is not for one user'
       WHEN t.conditional THEN 'it has a condition'
       WHEN p.tenants IS NULL THEN 'there is no such object'
       WHEN p.tenants > 1 THEN 'more than one tenant has an object with this ID' END AS reason

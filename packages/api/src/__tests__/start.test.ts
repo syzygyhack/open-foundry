@@ -169,6 +169,15 @@ it.skipIf(!PG_TEST_URL)('a gateway on a database of v0.4 brings over who was giv
   await withGateway({ ...env, ...old }, async () => undefined);
   await withGateway(env, async () => undefined);
   expect([await grants(), asked]).toEqual([[], ['/stores/s1/read']]);
+
+  // A gateway with older packs imports nothing, and serves only if what it goes by is there: a refusal of v0.4 would not count.
+  await sql(`UPDATE public._declared_types SET packs = (SELECT jsonb_object_agg(key, '99.0.0') FROM jsonb_each(packs))`);
+  await withGateway(env, async () => undefined);
+  await sql(`DELETE FROM access.imported WHERE what = 'consent of Patient'`);
+  for (const NODE_ENV of ['production', 'development']) {
+    const older = spawnSync(process.execPath, ENTRY, { env: { ...env, NODE_ENV }, encoding: 'utf-8', timeout: 20_000 });
+    expect([older.status, older.stdout + older.stderr], NODE_ENV).toEqual([1, expect.stringMatching(/newer packs than these, .*not imported yet: consent of Patient/)]);
+  }
 });
 
 it('the names of packs are a list with commas, or JSON as the chart writes it', () => {

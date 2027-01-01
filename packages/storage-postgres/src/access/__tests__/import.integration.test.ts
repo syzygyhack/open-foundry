@@ -9,7 +9,7 @@ import type { OntologySchema } from '@openfoundry/spi';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PostgresStorageProvider } from '../../postgres-storage-provider.js';
-import { grantsAreImported, importAccess } from '../import.js';
+import { importAccess, notImported } from '../import.js';
 import type { RelationTuple } from '../import.js';
 
 const PG_TEST_URL = process.env['PG_TEST_URL'];
@@ -95,12 +95,16 @@ describe.skipIf(!PG_TEST_URL)('the import of access from v0.4', () => {
     await run([
       tuple('user:u assigned ward:twice'), tuple('user:u clinician patient:nobody'), tuple('user:u owner patient:p1'), tuple('user:u viewer gone:1'),
       tuple('user:* clinician patient:p1'), tuple('user: clinician patient:p1'), { user: 'user:  ', relation: 'clinician', object: 'patient:p1' }, tuple('ward:w#assigned clinician patient:p1'), tuple('ward:w clinician patient:p1'), tuple('user:u clinician patient:p1', { conditional: true }),
+      tuple('user1 clinician patient:p1'), { user: 'user: u', relation: 'clinician', object: 'patient:p1' }, tuple('user:u clinician patient1'),
     ]);
     expect(await grants()).toEqual([]);
     expect(await report()).toEqual([
+      'grant set aside |  | patient1 | clinician | user:u | there is no such object type',
       'grant set aside | gone | 1 | viewer | user:u | there is no such object type',
       'grant set aside | patient | nobody | clinician | user:u | there is no such object',
+      'grant set aside | patient | p1 | clinician | :user1 | it is not for one user',
       'grant set aside | patient | p1 | clinician | user:   | it is not for one user',
+      'grant set aside | patient | p1 | clinician | user: u | it is not for one user',
       'grant set aside | patient | p1 | clinician | user: | it is not for one user',
       'grant set aside | patient | p1 | clinician | user:* | it is not for one user',
       'grant set aside | patient | p1 | clinician | user:u | it has a condition',
@@ -263,12 +267,12 @@ describe.skipIf(!PG_TEST_URL)('the import of access from v0.4', () => {
     }
   });
 
-  it('does not count grants as imported where there is no OpenFGA to read', async () => {
+  it('says what is not imported: grants where there is no OpenFGA to read, and the consent of a type that no pack had', async () => {
     await object('Patient', 'p1');
-    await run(undefined);
-    expect(await grantsAreImported(provider.pool)).toBe(false);
+    await run(undefined, ['Patient']);
+    expect(await notImported(provider.pool, people)).toEqual(['grants', 'consent of Consultant']);
     expect(await run([tuple('user:u clinician patient:p1')])).toMatchObject({ grants: 1 });
-    expect(await grantsAreImported(provider.pool)).toBe(true);
+    expect(await notImported(provider.pool, people)).toEqual([]);
   });
 
   it('leaves nothing if it is cut short, and then begins again', async () => {

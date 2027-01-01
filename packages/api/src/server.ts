@@ -32,7 +32,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { expressMiddleware } from '@as-integrations/express5';
 import { ApolloServerPluginDrainHttpServer } from '@apollo/server/plugin/drainHttpServer';
-import { PostgresAccess, PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore, grantsAreImported, importAccess } from '@openfoundry/storage-postgres';
+import { PostgresAccess, PostgresStorageProvider, PostgresAppliedSeeds, PostgresAuditStore, PostgresConsentStore, PostgresGrantStore, PostgresSchemaRegistry, PostgresObjectSetStore, importAccess, notImported } from '@openfoundry/storage-postgres';
 import {
   ObjectManager,
   LinkManager,
@@ -239,20 +239,25 @@ async function main(): Promise<void> {
   // Before anybody is served, and once. A gateway with older packs, as in the middle of an update, leaves it to one that knows all types.
   const [openfga, store] = [process.env['OPENFGA_URL'], process.env['OPENFGA_STORE_ID']];
   const isReadable = Boolean(openfga && store);
-  if (!isDev && !isReadable && !(await grantsAreImported(storage.pool))) {
+  const people = [...dataSubjects.keys()];
+  if (!isDev && !isReadable && (await notImported(storage.pool, [])).length > 0) {
     throw new Error('The database is of v0.4, and who was given access to what is still in its OpenFGA. Set OPENFGA_URL and OPENFGA_STORE_ID for the first start of this release. They are not needed after it.');
   }
   if (!outdated) {
     const imported = await importAccess(storage.pool, {
-      schema, sources: relations, grantable: grantAllowlist, people: [...dataSubjects.keys()], ...(isReadable && { tuples: readTuples(openfga!, store!) }),
+      schema, sources: relations, grantable: grantAllowlist, people, ...(isReadable && { tuples: readTuples(openfga!, store!) }),
     });
     if (imported) {
       logger.info(`Access: imported ${imported.grants} grant(s), ${imported.decisions} decision(s) about consent and ${imported.optOuts} opt-out(s)`);
       if (imported.report > 0) logger.warn(`Access: ${imported.report} line(s) in the table access.import_report say what could not be imported with certainty, and where access begins or ends`);
     }
     if (isReadable) logger.info('Access: OPENFGA_URL and OPENFGA_STORE_ID are not needed any more');
-  } else if (!isDev && !(await grantsAreImported(storage.pool))) {
-    throw new Error('The database has been used with newer packs than these, and not every grant of v0.4 is imported. Start a gateway with the newer packs first.');
+  } else {
+    // In development everybody has every permission, but consent counts.
+    const missing = (await notImported(storage.pool, people)).filter((what) => !isDev || what !== 'grants');
+    if (missing.length > 0) {
+      throw new Error(`The database has been used with newer packs than these, and of what v0.4 kept this is not imported yet: ${missing.join(', ')}. Start a gateway with the newer packs first, and with all packs that you use.`);
+    }
   }
 
   // ── Engine ──

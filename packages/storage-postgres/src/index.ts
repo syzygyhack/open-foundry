@@ -69,7 +69,7 @@ export type { Grant } from './access/grants.js';
 export { createAccessSql, PostgresAccess } from './access/index.js';
 export type { AccessSql, AccessSqlOptions, Caller, ConsentRules, Standing, SubjectSource } from './access/index.js';
 export type { VisibleObjects } from './access/postgres-access.js';
-export { grantsAreImported, importAccess } from './access/import.js';
+export { importAccess, notImported } from './access/import.js';
 export type { AccessImported, RelationTuple } from './access/import.js';
 
 // ─── Schema Registry (persistent ODL SchemaRegistry) ───
