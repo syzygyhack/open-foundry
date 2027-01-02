@@ -179,6 +179,146 @@ describe.skipIf(!PG_TEST_URL)('PostgresAccess', () => {
     expect(indexes).toHaveLength(1);
   });
 
+  describe('the links of objects', () => {
+    const ask = { linkType: 'AdmittedTo', direction: 'inbound' as const, limit: 1000, count: true };
+    /** All patients in the ward, in the order of their links. */
+    const order = async (): Promise<string[]> => (await storage.pool.query<{ id: string }>(`SELECT "_from_id" id FROM "${dataSchema}"."admitted_to" WHERE "_tenant_id" = 't1' AND "_to_id" = 'w' AND "_deleted_at" IS NULL ORDER BY "_created_at", "_id"`)).rows.map(({ id }) => id);
+    const from = (page: { links: { link: { _fromId: string } }[] } | undefined): string[] => page!.links.map(({ link }) => link._fromId);
+
+    it('are those to what the caller may see, with the ground for each', async () => {
+      const page = (await access.linked(all, ask, ['w'])).get('w')!;
+      expect(from(page)).toEqual((await order()).filter((id) => consenting.includes(id)));
+      expect([page.total, page.more]).toEqual([5, false]);
+      for (const { link, far } of page.links) expect([link._type, link._toId, far]).toEqual(['AdmittedTo', 'w', { is: 'allowed', about: [{ type: 'Patient', id: link._fromId, purpose: CARE, ground: 'consent' }] }]);
+      // Somebody else is led to others by the same links, and nobody is by those of another tenant.
+      expect(from((await access.linked(ann, ask, ['w'])).get('w')).sort()).toEqual([`p${PATIENTS - 1}`, `p${PATIENTS}`].sort());
+      expect((await access.linked({ tenantId: 't2', userId: 'all' }, ask, ['w'])).get('w')).toEqual({ links: [], more: false, total: 0 });
+    });
+
+    it('tell of those who are withheld only if that is asked for, and never of those without permission', async () => {
+      const page = (await access.linked(ann, { ...ask, withheld: true }, ['w'])).get('w')!;
+      expect(page.links.map(({ link, far }) => [link._fromId, far.is]).sort()).toEqual([['p1', 'withheld'], [`p${PATIENTS - 1}`, 'allowed'], [`p${PATIENTS}`, 'allowed']]);
+      expect(page.total).toBe(3);
+    });
+
+    it('come a page at a time, by place and by offset', async () => {
+      const whole = (await order()).filter((id) => consenting.includes(id));
+      const pages: string[][] = [];
+      let after: string | undefined;
+      for (let more = true; more;) {
+        const page = (await access.linked(all, { ...ask, limit: 2, after }, ['w'])).get('w')!;
+        expect(page.total).toBe(5);
+        pages.push(from(page));
+        after = page.links.at(-1)!.place;
+        more = page.more;
+      }
+      expect(pages).toEqual([whole.slice(0, 2), whole.slice(2, 4), whole.slice(4)]);
+      expect(from((await access.linked(all, { ...ask, limit: 2, offset: 3 }, ['w'])).get('w'))).toEqual(whole.slice(3, 5));
+      await expect(access.linked(all, { ...ask, after: '["x"]' }, ['w'])).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+      await expect(access.linked(all, { ...ask, after: JSON.stringify(['_createdAt asc, _id asc', 'no time', 'x']) }, ['w'])).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('have a page of their own for each object, and none is counted if nobody asks', async () => {
+      const pages = await access.linked(all, { linkType: 'AdmittedTo', direction: 'outbound', limit: 1, count: false }, [`p${PATIENTS}`, 'p1', 'nobody', `p${PATIENTS}`]);
+      expect([...pages].map(([id, { links, more, total }]) => [id, links.map(({ link }) => link._toId), more, total])).toEqual([[`p${PATIENTS}`, ['w'], false, null], ['p1', ['w'], false, null], ['nobody', [], false, null]]);
+      expect(await access.linked(all, ask, [])).toEqual(new Map());
+    });
+
+    it('are not those that store other types than their own, and these hide no other', async () => {
+      const id = `p${PATIENTS}`;
+      const whole = from((await access.linked(all, ask, ['w'])).get('w'));
+      for (const [n, types] of [['X', 'Patient', 'Ward'], ['AdmittedTo', 'Ward', 'Ward'], ['AdmittedTo', 'Patient', 'Patient']].entries()) {
+        await storage.pool.query(`INSERT INTO "${dataSchema}"."admitted_to" ("_tenant_id", "_id", "_type", "_from_type", "_to_type", "_from_id", "_to_id", "_created_at") VALUES ('t1', $1, $2, $3, $4, $5, 'w', '2019-01-01Z')`, [`wrong${n}`, ...types, id]);
+      }
+      try {
+        for (const once of [false, true]) {
+          const page = (await access.linked(all, { ...ask, once }, ['w'])).get('w')!;
+          expect([from(page), page.total], String(once)).toEqual([whole, 5]);
+        }
+      } finally { await storage.pool.query(`DELETE FROM "${dataSchema}"."admitted_to" WHERE "_id" LIKE 'wrong%'`); }
+    });
+
+    it('do not lead to an object twice on two pages, nor to one that is deleted', async () => {
+      const [first, second] = (await order()).filter((id) => consenting.includes(id)) as [string, string];
+      const add = (name: string, id: string) => storage.pool.query(`INSERT INTO "${dataSchema}"."admitted_to" ("_tenant_id", "_id", "_type", "_from_type", "_from_id", "_to_type", "_to_id", "_created_at") VALUES ('t1', $1, 'AdmittedTo', 'Patient', $2, 'Ward', 'w', '2099-01-01Z')`, [name, id]);
+      await add('again1', first);
+      await add('again2', second);
+      try {
+        const seen: string[] = [];
+        let after: string | undefined;
+        for (let more = true; more;) {
+          const page = (await access.linked(all, { ...ask, once: true, limit: 2, after }, ['w'])).get('w')!;
+          expect(page.total).toBe(5);
+          seen.push(...from(page));
+          ({ more } = page);
+          after = page.links.at(-1)!.place;
+        }
+        expect([...seen].sort()).toEqual([...consenting].sort());
+        await storage.pool.query(`UPDATE "${dataSchema}"."patient" SET "_deleted_at" = now() WHERE "_tenant_id" = 't1' AND "_id" = $1`, [first]);
+        const page = (await access.linked(all, { ...ask, history: true }, ['w'])).get('w')!;
+        expect([from(page).includes(first), page.total]).toEqual([false, 5]);
+      } finally {
+        await storage.pool.query(`UPDATE "${dataSchema}"."patient" SET "_deleted_at" = NULL WHERE "_tenant_id" = 't1' AND "_id" = $1`, [first]);
+        await storage.pool.query(`DELETE FROM "${dataSchema}"."admitted_to" WHERE "_id" LIKE 'again%'`);
+      }
+    });
+
+    it('are counted up to 10,000, also if no link is asked for', async () => {
+      const { pool } = storage;
+      const add = async (begin: number, end: number) => {
+        await pool.query(`INSERT INTO "${dataSchema}"."patient" ("_tenant_id", "_id", "_type", "name") SELECT 't4', 'z' || n, 'Patient', 'x' FROM generate_series($1::int, $2::int) n`, [begin, end]);
+        await pool.query(`INSERT INTO "${accessSchema}"."consent" ("tenant_id", "subject_type", "subject_id", "purpose", "decision") SELECT 't4', 'Patient', 'z' || n, $3, 'granted' FROM generate_series($1::int, $2::int) n`, [begin, end, CARE]);
+        await pool.query(`INSERT INTO "${dataSchema}"."admitted_to" ("_tenant_id", "_id", "_type", "_from_type", "_from_id", "_to_type", "_to_id") SELECT 't4', 'z' || n, 'AdmittedTo', 'Patient', 'z' || n, 'Ward', 'big' FROM generate_series($1::int, $2::int) n`, [begin, end]);
+      };
+      const page = async () => { const { links, more, total } = (await access.linked({ tenantId: 't4', userId: 'all' }, { ...ask, limit: 0 }, ['big'])).get('big')!; return [links.length, more, total]; };
+      await pool.query(`INSERT INTO "${dataSchema}"."ward" ("_tenant_id", "_id", "_type") VALUES ('t4', 'big', 'Ward')`);
+      await grant('Ward', 'big', 'assigned', 'all', 't4');
+      await add(1, 10_000);
+      // As the database does by itself a while after so much was written.
+      for (const table of ['patient', 'admitted_to']) await pool.query(`ANALYZE "${dataSchema}"."${table}"`);
+      expect(await page()).toEqual([0, true, 10_000]);
+      await add(10_001, 10_001);
+      expect(await page()).toEqual([0, true, null]);
+    });
+
+    it('are those of the second attempt if the first one is lost', async () => {
+      const connect = storage.pool.connect.bind(storage.pool);
+      const mine = await connect();
+      const real = mine.query.bind(mine) as (...args: unknown[]) => Promise<unknown>;
+      mine.query = (async (...args: unknown[]) => {
+        if (args[0] !== 'COMMIT') return real(...args);
+        await real('ROLLBACK');
+        mine.query = real as never;
+        // Meanwhile all of them are over.
+        await storage.pool.query(`UPDATE "${dataSchema}"."admitted_to" SET "_deleted_at" = now() WHERE "_id" = ANY ($1)`, [consenting.map((id) => id.replace('p', 'a'))]);
+        throw new Error('read ECONNRESET');
+      }) as never;
+      const spy = vi.spyOn(storage.pool, 'connect').mockImplementationOnce(async () => mine);
+      try {
+        expect((await access.linked(all, { ...ask, limit: 2 }, ['w'])).get('w')).toEqual({ links: [], more: false, total: 0 });
+      } finally {
+        spy.mockRestore();
+        mine.query = real as never;
+        await storage.pool.query(`UPDATE "${dataSchema}"."admitted_to" SET "_deleted_at" = NULL WHERE "_id" = ANY ($1)`, [consenting.map((id) => id.replace('p', 'a'))]);
+      }
+    });
+
+    it('can have ended, and lead to an object once if that is what is asked for', async () => {
+      const id = `p${PATIENTS}`;
+      const add = (name: string, deleted: boolean) => storage.pool.query(`INSERT INTO "${dataSchema}"."admitted_to" ("_tenant_id", "_id", "_type", "_from_type", "_from_id", "_to_type", "_to_id", "_created_at", "_deleted_at") VALUES ('t1', $1, 'AdmittedTo', 'Patient', $2, 'Ward', 'w', timestamptz '2020-01-01Z' + length($1) * interval '1 day', CASE WHEN $3 THEN now() END)`, [name, id, deleted]);
+      await add('e1', true);
+      await add('e22', true);
+      const ask = { linkType: 'AdmittedTo', direction: 'outbound' as const, limit: 10, count: true };
+      const ids = async (more: object) => { const page = (await access.linked(all, { ...ask, ...more }, [id])).get(id)!; return [page.links.map(({ link }) => link._id), page.total]; };
+      const live = `a${PATIENTS}`;
+      expect(await ids({})).toEqual([[live], 1]);
+      expect(await ids({ history: true })).toEqual([['e1', 'e22', live], 3]);
+      // The earliest link is the place of the object, on whatever page it is.
+      expect(await ids({ history: true, once: true })).toEqual([['e1'], 1]);
+      await storage.pool.query(`DELETE FROM "${dataSchema}"."admitted_to" WHERE "_id" IN ('e1', 'e22')`);
+    });
+  });
+
   it('searches what the caller may see', async () => {
     const found = await access.visible(all).search('Patient', { query: 'even', fields: ['name'], limit: 2, offset: 0 });
     expect([found.hits.map((h) => h.object._id), found.totalCount, found.hasNextPage]).toEqual([[consenting[0], consenting[2]], 3, true]);

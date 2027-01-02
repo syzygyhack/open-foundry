@@ -46,7 +46,7 @@ export function createOperationGuard(config: OperationGuardConfig): OperationGua
     // Before the analysis, which expands fragments and needs them well formed.
     const errors = validate(config.schema, document, rules);
     if (errors.length > 0) return errors;
-    const analysis = config.analyzer.analyze(document);
+    const analysis = config.analyzer.analyze(document, config.schema);
     return analysis.valid ? undefined : [config.analyzer.createComplexityError(analysis)];
   };
 }

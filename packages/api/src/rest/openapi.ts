@@ -275,7 +275,7 @@ function sharedSchemas(): Json {
   };
   return {
     Pagination: object({
-      totalCount: nullable({ type: 'integer', description: 'Matches across all pages that the caller may see. Null if a list has more than 10,000 objects. For links it can be too low if there are more than 1,000' }),
+      totalCount: nullable({ type: 'integer', description: 'Matches across all pages that the caller may see. Null if there are more than 10,000' }),
       limit: { type: 'integer' }, offset: { type: 'integer' }, hasNextPage: { type: 'boolean' }, hasPreviousPage: { type: 'boolean' },
     }),
     Link: {

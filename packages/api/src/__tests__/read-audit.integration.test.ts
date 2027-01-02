@@ -140,7 +140,7 @@ describe.skipIf(!PG_TEST_URL)('the audit of reads', () => {
   });
 
   it('has the fields that a query selected, and none that the user may not see', async () => {
-    const source = `query { patient(id: "${yes}") { __typename ...A born: dateOfBirth name @skip(if: true) status @include(if: false) ... on Patient { dateOfBirth @include(if: true) } admissions { reason } } } fragment A on Patient { nhsNumber }`;
+    const source = `query { patient(id: "${yes}") { __typename ...A born: dateOfBirth name @skip(if: true) status @include(if: false) ... on Patient { dateOfBirth @include(if: true) } admissions { edges { node { reason } } } } } fragment A on Patient { nhsNumber }`;
     expect((await query(source)).errors).toBeUndefined();
     await query(`{ patients { totalCount edges { node { __typename } } } }`);
     await query(`{ patients { edges { node { id name } } } }`, { ...t.context(), user: { ...t.user, roles: ['nobody'] } });
@@ -153,7 +153,7 @@ describe.skipIf(!PG_TEST_URL)('the audit of reads', () => {
   });
 
   it('has who is on a ward, with those who are shown as withheld, and a ward that a patient leads to', async () => {
-    await query(`{ ward(id: "${ward}") { patients { id name } } }`);
+    await query(`{ ward(id: "${ward}") { patients { edges { node { id name } } } } }`);
     await query(`{ patient(id: "${yes}") { currentWard { name } } }`);
     const [patients, , current] = await rows();
     // A ward is about nobody, so that reading it alone is not recorded.
@@ -164,6 +164,13 @@ describe.skipIf(!PG_TEST_URL)('the audit of reads', () => {
     ]);
     expect(objects.filter((o) => o['type'] === 'AdmittedTo')).toMatchObject([{ from: { type: 'Patient', id: yes }, to: { type: 'Ward', id: ward }, about: [person(yes, 'consent')] }]);
     expect(current).toMatchObject({ type: 'Patient', detail: { kind: 'field', field: 'currentWard', fields: ['name'] }, objects: [{ type: 'AdmittedTo', to: { type: 'Ward', id: ward }, about: [person(yes, 'consent')] }] });
+  });
+
+  it('has whom a field that leads to many was asked about, if it gives only a number or nothing', async () => {
+    await query(`{ patient(id: "${yes}") { admissions { totalCount } } }`);
+    await query(`{ patient(id: "${yes}") { admissions(first: 0) { edges { node { reason } } } } }`);
+    const fields = (await rows()).filter((r) => (r['detail'] as Row)['kind'] === 'field');
+    expect(fields.map((r) => [(r['detail'] as Row)['fields'], (r['objects'] as Row[]).map((o) => [o['type'], o['id'], 'from' in o])])).toEqual([[[], [['Patient', yes, false]]], [['reason'], [['Patient', yes, false]]]]);
   });
 
   it('has a record for each of those that one query names, and whom a number is grouped by only if the answer says it', async () => {
@@ -258,7 +265,7 @@ describe.skipIf(!PG_TEST_URL)('the audit of reads', () => {
   it('writes what a query followed from many objects in few statements', async () => {
     for (let n = 10; n < 40; n += 1) await admitted(String(n), 'granted');
     const [append, asked] = [vi.spyOn(audit, 'appendAll'), vi.spyOn(t.deps.access, 'standing')];
-    const answer = await query('{ patients(first: 50) { edges { node { id admissions { reason } currentWard { name } } } } }');
+    const answer = await query('{ patients(first: 50) { edges { node { id admissions { edges { node { reason } } } currentWard { name } } } } }');
     expect(answer.errors).toBeUndefined();
     expect(append.mock.calls.length).toBeLessThanOrEqual(6);
     // What the list said of each patient is not asked again.

@@ -19,12 +19,12 @@ import type {
 } from '@openfoundry/spi';
 import { assertAggregateFields, ERROR_CODES, everybody, OpenFoundryError } from '@openfoundry/spi';
 import type { AuditedObject, AuditedPerson } from '@openfoundry/spi';
-import type { Standing, VisibleObject } from '@openfoundry/storage-postgres';
+import type { LinksAsked, Standing, VisibleLink, VisibleLinks, VisibleObject } from '@openfoundry/storage-postgres';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { isAudited, recorderFor } from './record.js';
 import type { ReadRecord } from './record.js';
 import {
-  aggregateSortSourceFields, isPrimaryField, isVirtualField, linkPages, mapPrimaryField, mapPrimarySort,
+  aggregateSortSourceFields, isPrimaryField, isVirtualField, mapPrimaryField, mapPrimarySort,
   restrictedFieldNames, restrictedSearchFieldNames, STORAGE_QUERY_MAX, visibleSearchFields,
 } from '../utils.js';
 
@@ -49,7 +49,14 @@ type OrderBy = QueryOptions['orderBy'];
 export type Direction = 'outbound' | 'inbound';
 
 /** What a field that follows links leads to: the links themselves, or the objects at their other end. */
-export type Linked = { of: 'links'; links: OntologyLink[] } | { of: 'objects'; objects: (Shown | Withheld)[] };
+export type Linked = ({ of: 'links'; links: OntologyLink[] } | { of: 'objects'; objects: (Shown | Withheld)[] }) & {
+  /** Of all that the caller may see, up to 10,000. Null above, or if nobody asked. */
+  total: number | null;
+  more: boolean;
+  places: string[];
+  /** Where the page ends, also if the last one on it is gone by now. */
+  end?: string;
+};
 
 /**
  * For the audit: the fields that the answer will have of each object, by their names in the type. `all`: every field that
@@ -70,7 +77,7 @@ export interface Reads {
   /** All links that there are or were. */
   allLinks(type: string, id: string, linkType: string, direction: Direction, given?: Given): Promise<{ is: 'shown'; links: OntologyLink[] } | Denied>;
   /** What a field with `@link` leads to from an object that the caller was shown. With `showWithheld`, those that consent withholds are in their place. */
-  follow(type: ObjectType, id: string, field: FieldDefinition, link: LinkDirective, given?: Given): Promise<Linked>;
+  follow(type: ObjectType, id: string, field: FieldDefinition, link: LinkDirective, given?: Given, page?: { limit: number; after?: string; count: boolean }): Promise<Linked>;
 }
 
 function refuse(code: ErrorCode & keyof typeof ERROR_CODES, message: string): never {
@@ -187,38 +194,54 @@ function make(all: ApiDependencies, request: Pick<ResolverContext, 'user' | 'req
     return { ends: [typeNamed(type), typeNamed(declared[far])], declared };
   };
   const farIdOf = (link: OntologyLink, direction: Direction): string => (direction === 'outbound' ? link._toId : link._fromId);
-  /**
-   * At least `need` of the links of an object that the caller may see, if there are so many, oldest first: those to
-   * an object that they may see as well, as the link says that it exists. `withheld`: or whose consent is all that is missing.
-   */
-  const readLinks = async (
-    id: string, linkType: string, direction: Direction, need: number, { withheld = false, ...options }: { includeDeleted?: boolean; pageSize: number; withheld?: boolean },
-  ): Promise<OntologyLink[]> => {
-    const far = deps.schema.linkTypes.find(({ name }) => name === linkType)![direction === 'outbound' ? 'to' : 'from'];
-    const found: OntologyLink[] = [];
-    for await (const page of linkPages(deps.linkManager, id, linkType, direction, options, ctx)) {
-      const stands = await standing(far, page.map((link) => farIdOf(link, direction)));
-      found.push(...page.filter((_, n) => stands[n]?.is === 'allowed' || (withheld && stands[n]?.is === 'withheld')));
-      if (found.length >= need) break;
+  /** What several ask for at once, such as a field of all objects on a page, goes into one question. */
+  const together = <T>(ask: (ids: string[]) => Promise<ReadonlyMap<string, T>>): ((ids: readonly string[]) => Promise<ReadonlyMap<string, T>>) => {
+    let next: { ids: Set<string>; answer: Promise<ReadonlyMap<string, T>> } | undefined;
+    return (ids) => {
+      if (!next) {
+        const all = new Set<string>();
+        next = { ids: all, answer: new Promise<void>((done) => { setImmediate(done); }).then(() => { next = undefined; return ask([...all]); }) };
+      }
+      for (const id of ids) next.ids.add(id);
+      return next.answer;
+    };
+  };
+  const questions = new Map<string, ReturnType<typeof together<VisibleLinks>>>();
+  /** The links of an object to what the caller may see. Whether they may see the object itself has to be asked before. */
+  const linked = async (question: LinksAsked, id: string): Promise<VisibleLinks> => {
+    const key = JSON.stringify(question);
+    let ask = questions.get(key);
+    if (!ask) questions.set(key, ask = together((ids) => access.linked(caller, question, ids)));
+    return (await ask([id])).get(id)!;
+  };
+  const objects = new Map<string, ReturnType<typeof together<OntologyObject>>>();
+  const objectsOf = async (type: ObjectType, ids: readonly string[]): Promise<ReadonlyMap<string, OntologyObject>> => {
+    if (ids.length === 0) return new Map();
+    let ask = objects.get(type.name);
+    if (!ask) {
+      objects.set(type.name, ask = together(async (all) => {
+        const found = new Map<string, OntologyObject>();
+        for (let from = 0; from < all.length; from += STORAGE_QUERY_MAX) {
+          for (const object of known(type, await visible.named(type.name, all.slice(from, from + STORAGE_QUERY_MAX)))) found.set(object._id, object);
+        }
+        return found;
+      }));
     }
-    return found;
+    return ask(ids);
   };
   /** Of each link, as it is about the people at both its ends. */
-  const linkEntries = async (near: Standing, far: ObjectType, links: OntologyLink[], direction: Direction): Promise<AuditedObject[]> => {
-    const stands = await standing(far.name, links.map((link) => farIdOf(link, direction)));
-    return links.map((link, n) => ({
-      ...entry(link, near.about, stands[n]?.about),
-      from: { type: link._fromType, id: link._fromId }, to: { type: link._toType, id: link._toId },
-    }));
-  };
+  const linkEntries = (near: Standing, links: readonly VisibleLink[]): AuditedObject[] => links.map(({ link, far }) => ({
+    ...entry(link, near.about, far.about),
+    from: { type: link._fromType, id: link._fromId }, to: { type: link._toType, id: link._toId },
+  }));
   const showLinks = (linkType: string, links: OntologyLink[]): OntologyLink[] => (
     links.map((link) => fieldPermissions.redact(user.roles, linkType, link).data)
   );
 
-  /** The links of an object that the caller names. `cut` takes those that the answer has. */
+  /** The links of an object that the caller names, as `read` finds them. */
   const linksOf = async (
-    type: string, id: string, linkType: string, direction: Direction, need: number, options: Parameters<typeof readLinks>[4], cut: (links: OntologyLink[]) => OntologyLink[], fields: Given,
-  ): Promise<{ is: 'shown'; links: OntologyLink[]; given: OntologyLink[] } | Denied> => {
+    type: string, id: string, linkType: string, direction: Direction, fields: Given, read: () => Promise<VisibleLinks>,
+  ): Promise<{ is: 'shown'; items: OntologyLink[]; total: number | null; more: boolean } | Denied> => {
     const { ends: [near, far], declared } = requireLink(type, linkType, direction);
     const audit = isAudited(all, near) || isAudited(all, far);
     const [stands] = await standing(type, [id]);
@@ -229,12 +252,11 @@ function make(all: ApiDependencies, request: Pick<ResolverContext, 'user' | 'req
     // A link says something about both its ends.
     if (stands.is === 'withheld') {
       if (audit) await record({ kind: 'links', type, id, objects: [withheld(type, id, stands)], code: 'CONSENT_DENIED' });
-      return { is: 'shown', links: [], given: [] };
+      return { is: 'shown', items: [], total: 0, more: false };
     }
-    const links = await readLinks(id, linkType, direction, need, options);
-    const given = cut(links);
-    if (audit) await record({ kind: 'links', type, id, fields: fieldsGiven(declared, fields), objects: given.length > 0 ? await linkEntries(stands, far, given, direction) : [nothingOf(type, id, stands)] });
-    return { is: 'shown', links, given: showLinks(linkType, given) };
+    const { links, total, more } = await read();
+    if (audit) await record({ kind: 'links', type, id, fields: fieldsGiven(declared, fields), objects: links.length > 0 ? linkEntries(stands, links) : [nothingOf(type, id, stands)] });
+    return { is: 'shown', items: showLinks(linkType, links.map(({ link }) => link)), total, more };
   };
 
   return {
@@ -341,54 +363,60 @@ function make(all: ApiDependencies, request: Pick<ResolverContext, 'user' | 'req
       return { is: 'shown', versions: allowed.map((version) => show(type, version)) };
     },
 
-    async links(type, id, linkType, direction, range) {
-      const end = range.offset + range.limit;
-      const need = Math.max(STORAGE_QUERY_MAX, end + 1);
-      // Not all that were found, which would depend on how many between them are hidden.
-      const found = await linksOf(type, id, linkType, direction, need, { pageSize: STORAGE_QUERY_MAX }, (links) => links.slice(range.offset, end), 'all');
-      return found.is === 'denied' ? found : { is: 'shown', items: found.given, total: Math.min(found.links.length, need), more: found.links.length > end };
-    },
+    links: (type, id, linkType, direction, range) => (
+      linksOf(type, id, linkType, direction, 'all', () => linked({ linkType, direction, ...range, count: true }, id))
+    ),
 
     async allLinks(type, id, linkType, direction, given = 'all') {
-      const found = await linksOf(type, id, linkType, direction, Infinity, { includeDeleted: true, pageSize: 100 }, (links) => links, given);
-      return found.is === 'denied' ? found : { is: 'shown', links: found.given };
+      const found = await linksOf(type, id, linkType, direction, given, async () => {
+        const links: VisibleLink[] = [];
+        for (let after: string | undefined, more = true; more;) {
+          const page = await linked({ linkType, direction, history: true, limit: STORAGE_QUERY_MAX, after, count: false }, id);
+          for (const link of page.links) links.push(link);
+          ({ more } = page);
+          const end = page.links.at(-1)?.place;
+          if (more && (end === undefined || end === after)) throw new Error(`The links "${linkType}" of ${id} do not go on from page to page`);
+          after = end;
+        }
+        return { links, more: false, total: links.length };
+      });
+      return found.is === 'denied' ? found : { is: 'shown', links: found.items };
     },
 
-    async follow(type, id, { name: field, type: { name: target, isList } }, { type: linkType, direction: declared, history, showWithheld }, given = 'all') {
-      const of = target === linkType ? 'links' : 'objects';
+    async follow(type, id, { name: field, type: { name: target, isList } }, { type: linkType, direction: declared, history, showWithheld }, given = 'all', { limit, after, count } = { limit: 1, count: false }) {
+      const isLinks = target === linkType;
       const [near] = await standing(type.name, [id]);
       // The object itself is blank if consent withholds it, but its fields are asked for all the same.
-      if (near?.is !== 'allowed') return of === 'links' ? { of, links: [] } : { of, objects: [] };
+      if (near?.is !== 'allowed') return { ...(isLinks ? { of: 'links', links: [] } : { of: 'objects', objects: [] }), total: count ? 0 : null, more: false, places: [] };
 
       const direction = declared === 'INBOUND' ? 'inbound' : 'outbound';
       const { ends: [, far], declared: followed } = requireLink(type.name, linkType, direction);
-      const most = isList ? STORAGE_QUERY_MAX : 1;
-      const links = (await readLinks(id, linkType, direction, most, { pageSize: most, includeDeleted: history === true, withheld: of === 'objects' && isList && showWithheld === true })).slice(0, most);
+      const { links, total, more } = await linked({
+        linkType, direction, history: history === true, withheld: !isLinks && isList && showWithheld === true, once: !isLinks, limit, after, count,
+      }, id);
       const isRecorded = isAudited(all, type) || isAudited(all, far);
       /** What the links say of their ends is part of the answer, also where the object at the end is about nobody. */
-      const recordField = async (given: OntologyLink[], fields: string[], objects: AuditedObject[] = []): Promise<void> => {
+      const recordField = async (of: readonly VisibleLink[], fields: string[], objects: AuditedObject[] = []): Promise<void> => {
         if (!isRecorded) return;
-        const all = [...await linkEntries(near, far, given, direction), ...objects];
-        await record({ kind: 'field', type: type.name, field, fields, objects: all.length > 0 ? all : [nothingOf(type.name, id, near)] });
+        const entries = given === 'none' ? [] : [...linkEntries(near, of), ...objects];
+        await record({ kind: 'field', type: type.name, field, fields, objects: entries.length > 0 ? entries : [nothingOf(type.name, id, near)] });
       };
-      if (of === 'links') {
+      if (isLinks) {
         await recordField(links, fieldsGiven(followed, given));
-        return { of, links: showLinks(linkType, links) };
+        return { of: 'links', links: showLinks(linkType, links.map(({ link }) => link)), total, more, places: links.map(({ place }) => place) };
       }
-      const ids = [...new Set(links.map((link) => farIdOf(link, direction)))];
-      if (ids.length === 0) {
-        await recordField([], fieldsGiven(far, given));
-        return { of, objects: [] };
-      }
-      // One that is not found although it was allowed is gone by now: nothing says that it is withheld.
-      const stands = new Map((await standing(far.name, ids)).map((how, n) => [ids[n]!, how]));
-      const found = new Map(known(far, await visible.named(far.name, ids.filter((one) => stands.get(one)?.is === 'allowed'))).map((object) => [object._id, object]));
+      const found = await objectsOf(far, links.filter((one) => one.far.is === 'allowed').map(({ link }) => farIdOf(link, direction)));
       const { hidden } = show(far, {} as OntologyObject);
-      const shown = ids.filter((one) => stands.get(one)?.is === 'withheld' || found.has(one));
+      const named = links.map((one) => ({ ...one, farId: farIdOf(one.link, direction), object: one.far.is === 'allowed' ? found.get(farIdOf(one.link, direction)) : undefined }));
+      // One that is not found although it was allowed is gone by now: nothing says that it is withheld.
+      const shown = named.filter((one) => one.object ?? one.far.is === 'withheld');
       // Of somebody who is withheld only their own entry, as the answer has nothing of the link.
-      await recordField(links.filter((link) => found.has(farIdOf(link, direction))), fieldsGiven(far, given),
-        shown.flatMap((one) => { const object = found.get(one); return object ? (isAudited(all, far) ? [entryOf(object)] : []) : [withheld(far.name, one, stands.get(one)!)]; }));
-      return { of, objects: shown.map((one) => { const object = found.get(one); return object ? show(far, object) : { is: 'withheld' as const, id: one, hidden }; }) };
+      await recordField(shown.filter(({ object }) => object), fieldsGiven(far, given),
+        shown.flatMap(({ object, farId, far: stands }) => (object ? (isAudited(all, far) ? [entryOf(object)] : []) : [withheld(far.name, farId, stands)])));
+      return {
+        of: 'objects', objects: shown.map(({ object, farId }) => (object ? show(far, object) : { is: 'withheld' as const, id: farId, hidden })),
+        total, more, places: shown.map(({ place }) => place), end: links.at(-1)?.place,
+      };
     },
   };
 }

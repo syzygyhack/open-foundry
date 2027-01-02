@@ -246,3 +246,17 @@ packs of the last release: Field ProductConnection.totalCount changed type from 
 packs of the last release: Field PurchaseOrderConnection.totalCount changed type from Int! to Int.
 packs of the last release: Field ShipmentConnection.totalCount changed type from Int! to Int.
 packs of the last release: Field InventoryRecordConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field Case.alerts changed type from [Alert!] to AlertConnection.
+packs of the last release: Field Patient.admissions changed type from [AdmittedTo!] to AdmittedToConnection.
+packs of the last release: Field Ward.patients changed type from [Patient!] to PatientConnection.
+packs of the last release: Field Ward.beds changed type from [Bed!] to BedConnection.
+packs of the last release: Field Consultant.patients changed type from [Patient!] to PatientConnection.
+packs of the last release: Field Supplier.products changed type from [Product!] to ProductConnection.
+packs of the last release: Field Product.suppliers changed type from [Supplier!] to SupplierConnection.
+graphql: Field Case.alerts changed type from [Alert!] to AlertConnection.
+graphql: Field Patient.admissions changed type from [AdmittedTo!] to AdmittedToConnection.
+graphql: Field Ward.patients changed type from [Patient!] to PatientConnection.
+graphql: Field Ward.beds changed type from [Bed!] to BedConnection.
+graphql: Field Consultant.patients changed type from [Patient!] to PatientConnection.
+graphql: Field Supplier.products changed type from [Product!] to ProductConnection.
+graphql: Field Product.suppliers changed type from [Supplier!] to SupplierConnection.

@@ -55,6 +55,9 @@ async function withGateway<T>(env: NodeJS.ProcessEnv, use: (url: string) => Prom
   }
 }
 
+/** PostgreSQL writes out everything before it drops a database, which takes long while other tests write much. */
+const DROP_TIMEOUT = 60_000;
+
 describe('development mode', () => {
   afterEach(() => vi.unstubAllEnvs());
 
@@ -107,7 +110,7 @@ describe('a setting that is a number', () => {
 
   it.skipIf(!PG_TEST_URL)('counts for the limits of a gateway, which does not start with a wrong one', { timeout: 60_000 }, async ({ onTestFinished }) => {
     const { POSTGRES_URL, drop } = await database(`start_${process.pid}`);
-    onTestFinished(drop);
+    onTestFinished(drop, DROP_TIMEOUT);
     const env = { ...BASE, NODE_ENV: 'development', POSTGRES_URL };
     const { status, stdout, stderr } = spawnSync(process.execPath, ENTRY, { env: { ...env, RATE_LIMIT_TENANT: 'many' }, encoding: 'utf-8', timeout: 20_000 });
     expect([status, stdout + stderr]).toEqual([1, expect.stringMatching(/RATE_LIMIT_TENANT must be a whole number above 0/)]);
@@ -132,7 +135,7 @@ describe('a setting that is a number', () => {
 
 it.skipIf(!PG_TEST_URL)('a gateway stays when the database cuts its idle connections, as in a restart or a failover', { timeout: 60_000 }, async ({ onTestFinished }) => {
   const { POSTGRES_URL, sql, drop } = await database(`start_cut_${process.pid}`);
-  onTestFinished(drop);
+  onTestFinished(drop, DROP_TIMEOUT);
   await withGateway({ ...BASE, NODE_ENV: 'development', POSTGRES_URL }, async (url) => {
     const status = async () => (await fetch(`${url}/api/v1/customers`)).status;
     expect(await status()).toBe(200);
@@ -145,7 +148,7 @@ it.skipIf(!PG_TEST_URL)('a gateway stays when the database cuts its idle connect
 
 it.skipIf(!PG_TEST_URL)('a gateway on a database of v0.4 brings over who was given what, and needs OpenFGA no more after that', { timeout: 120_000 }, async ({ onTestFinished }) => {
   const { POSTGRES_URL, sql, drop } = await database(`start_import_${process.pid}`);
-  onTestFinished(drop);
+  onTestFinished(drop, DROP_TIMEOUT);
   const env = { ...BASE, ...PRODUCTION, DOMAIN_PACKS: 'core,nhs-acute', POSTGRES_URL };
   const grants = () => sql('SELECT tenant_id, object_type, object_id, relation, user_id FROM access.grants');
 

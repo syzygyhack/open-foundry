@@ -10,9 +10,15 @@
  */
 
 import {
+  getNamedType,
+  isObjectType,
   parse,
+  TypeInfo,
   visit,
+  visitWithTypeInfo,
   Kind,
+  type ASTVisitor,
+  type GraphQLSchema,
   type DocumentNode,
   type FieldNode,
   type FragmentDefinitionNode,
@@ -35,6 +41,31 @@ export interface ComplexityConfig {
   listCostMultiplier: number;
   /** Custom cost overrides by type.field path. */
   fieldCosts?: Record<string, number>;
+}
+
+/**
+ * `edges`, and `node` in it, are the form of a page and lead nowhere, so that they are no part of the depth. The schema says
+ * where they are that, as a pack can have fields of the same names.
+ */
+class Depth {
+  readonly types: TypeInfo | undefined;
+  constructor(private readonly schema: GraphQLSchema | undefined, public now: number) {
+    this.types = schema && new TypeInfo(schema);
+  }
+  private isPage(type: unknown): boolean {
+    return isObjectType(type) && getNamedType(type.getFields()['pageInfo']?.type)?.name === 'PageInfo';
+  }
+  private isForm(field: string): boolean {
+    const type = this.types?.getParentType();
+    if (!type) return false;
+    return field === 'edges' ? this.isPage(type) : field === 'node' && type.name.endsWith('Edge') && this.isPage(this.schema!.getType(type.name.replace(/Edge$/, 'Connection')));
+  }
+  enter(field: string): number {
+    return this.isForm(field) ? this.now : this.now += 1;
+  }
+  leave(field: string): void {
+    if (!this.isForm(field)) this.now -= 1;
+  }
 }
 
 /** Result of complexity analysis. */
@@ -66,9 +97,9 @@ export class QueryComplexityAnalyzer {
   }
 
   /**
-   * Analyze a query string or pre-parsed document.
+   * Analyze a query string or pre-parsed document. With its schema, the form of a page is no part of the depth.
    */
-  analyze(queryOrDoc: string | DocumentNode): ComplexityAnalysis {
+  analyze(queryOrDoc: string | DocumentNode, schema?: GraphQLSchema): ComplexityAnalysis {
     const doc = typeof queryOrDoc === 'string' ? parse(queryOrDoc) : queryOrDoc;
 
     const fragments = new Map<string, FragmentDefinitionNode>();
@@ -85,7 +116,7 @@ export class QueryComplexityAnalyzer {
 
     for (const def of doc.definitions) {
       if (def.kind === Kind.OPERATION_DEFINITION) {
-        const result = this.analyzeOperation(def, fragments);
+        const result = this.analyzeOperation(def, fragments, schema);
         maxDepth = Math.max(maxDepth, result.depth);
         maxBreadthFound = Math.max(maxBreadthFound, result.maxBreadth);
         totalCost += result.totalCost;
@@ -138,22 +169,22 @@ export class QueryComplexityAnalyzer {
   private analyzeOperation(
     operation: OperationDefinitionNode,
     fragments: Map<string, FragmentDefinitionNode>,
+    schema: GraphQLSchema | undefined,
   ): { depth: number; maxBreadth: number; totalCost: number } {
     let maxDepth = 0;
     let maxBreadth = 0;
     let totalCost = 0;
     let currentDepth = 0;
+    const depth = new Depth(schema, 0);
 
     // Track breadth at each depth level
     const breadthByDepth = new Map<number, number>();
 
-    visit(operation, {
+    const visitor: ASTVisitor = {
       Field: {
         enter: (node: FieldNode) => {
           currentDepth++;
-          if (currentDepth > maxDepth) {
-            maxDepth = currentDepth;
-          }
+          maxDepth = Math.max(maxDepth, depth.enter(node.name.value));
 
           // Track breadth at this depth
           const current = breadthByDepth.get(currentDepth) ?? 0;
@@ -174,8 +205,9 @@ export class QueryComplexityAnalyzer {
             totalCost += this.config.defaultFieldCost;
           }
         },
-        leave: () => {
+        leave: (node: FieldNode) => {
           currentDepth--;
+          depth.leave(node.name.value);
         },
       },
       InlineFragment: {
@@ -188,7 +220,7 @@ export class QueryComplexityAnalyzer {
           const fragment = fragments.get(node.name.value);
           if (fragment) {
             // Analyze fragment inline (simplified — doesn't handle cycles)
-            const result = this.analyzeSelectionSet(fragment, fragments, currentDepth);
+            const result = this.analyzeSelectionSet(fragment, fragments, depth.now, schema);
             if (result.depth > maxDepth) maxDepth = result.depth;
             if (result.maxBreadth > maxBreadth) maxBreadth = result.maxBreadth;
             totalCost += result.totalCost;
@@ -196,7 +228,8 @@ export class QueryComplexityAnalyzer {
           return false; // Don't visit children (we handled it manually)
         },
       },
-    });
+    };
+    visit(operation, depth.types ? visitWithTypeInfo(depth.types, visitor) : visitor);
 
     return { depth: maxDepth, maxBreadth, totalCost };
   }
@@ -205,17 +238,17 @@ export class QueryComplexityAnalyzer {
     node: FragmentDefinitionNode | InlineFragmentNode,
     fragments: Map<string, FragmentDefinitionNode>,
     startDepth: number,
+    schema: GraphQLSchema | undefined,
   ): { depth: number; maxBreadth: number; totalCost: number } {
     let maxDepth = startDepth;
     let maxBreadth = 0;
     let totalCost = 0;
-    let currentDepth = startDepth;
+    const depth = new Depth(schema, startDepth);
 
-    visit(node, {
+    const visitor: ASTVisitor = {
       Field: {
         enter: (fieldNode: FieldNode) => {
-          currentDepth++;
-          if (currentDepth > maxDepth) maxDepth = currentDepth;
+          maxDepth = Math.max(maxDepth, depth.enter(fieldNode.name.value));
 
           const fieldName = fieldNode.name.value;
           const customCost = this.config.fieldCosts?.[fieldName];
@@ -227,15 +260,15 @@ export class QueryComplexityAnalyzer {
             totalCost += this.config.defaultFieldCost;
           }
         },
-        leave: () => {
-          currentDepth--;
+        leave: (fieldNode: FieldNode) => {
+          depth.leave(fieldNode.name.value);
         },
       },
       FragmentSpread: {
         enter: (spreadNode) => {
           const fragment = fragments.get(spreadNode.name.value);
           if (fragment) {
-            const result = this.analyzeSelectionSet(fragment, fragments, currentDepth);
+            const result = this.analyzeSelectionSet(fragment, fragments, depth.now, schema);
             if (result.depth > maxDepth) maxDepth = result.depth;
             if (result.maxBreadth > maxBreadth) maxBreadth = result.maxBreadth;
             totalCost += result.totalCost;
@@ -243,7 +276,8 @@ export class QueryComplexityAnalyzer {
           return false;
         },
       },
-    });
+    };
+    visit(node, depth.types ? visitWithTypeInfo(depth.types, visitor) : visitor);
 
     // Count breadth as number of direct field selections
     if (node.selectionSet) {

@@ -151,7 +151,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     update: vi.fn(),
     delete: vi.fn(),
   } as unknown as ApiDependencies['objectManager'];
-  return {
+  const deps: ApiDependencies = {
     schema,
     objectManager,
     linkManager: {
@@ -160,7 +160,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     actionExecutor: {
       execute: vi.fn(),
     } as unknown as ApiDependencies['actionExecutor'],
-    access: accessThrough(objectManager),
+    access: accessThrough(objectManager, undefined, () => deps.linkManager),
     fields: new FieldPermissions(),
     grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     emergencies: {} as unknown as ApiDependencies['emergencies'],
@@ -184,6 +184,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
       getObjectAtVersion: vi.fn(),
     } as unknown as ApiDependencies['storage'],
   };
+  return deps;
 }
 
 function createMockRequest(overrides: Partial<RestRequest> = {}): RestRequest {

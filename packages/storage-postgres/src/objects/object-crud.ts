@@ -22,7 +22,7 @@ import { columnValue, fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 
 import { filterToSql } from './filter-to-sql.js';
-import { PgTransaction, resolveQueryable, withTransaction } from '../transactions/index.js';
+import { inSnapshot, PgTransaction, resolveQueryable, withTransaction } from '../transactions/index.js';
 import type { Queryable } from '../transactions/index.js';
 
 // ---------------------------------------------------------------------------
@@ -443,23 +443,6 @@ function beyond(columns: readonly OrderColumn[], place: readonly unknown[], bind
   const later = isEmpty ? (backwards ? `${column} IS NOT NULL` : 'FALSE') : `${column} ${than} ${at}${first!.always || backwards ? '' : ` OR ${column} IS NULL`}`;
   if (others.length === 0) return `(${later})`;
   return `(${later} OR (${isEmpty ? `${column} IS NULL` : `${column} = ${at}`} AND ${beyond(others, rest, bind, backwards)}))`;
-}
-
-/** Several reads of one moment. */
-async function inSnapshot<T>(pool: Pool, read: (on: Queryable) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  let broken: Error | undefined;
-  try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const result = await read(client);
-    await client.query('COMMIT');
-    return result;
-  } catch (err) {
-    await client.query('ROLLBACK').catch((lost: Error) => { broken = lost; });
-    throw err;
-  } finally {
-    client.release(broken);
-  }
 }
 
 // ---------------------------------------------------------------------------

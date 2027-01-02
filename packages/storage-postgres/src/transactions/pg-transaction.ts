@@ -158,3 +158,20 @@ export async function withTransaction<T>(
     }
   }
 }
+
+/** Several reads of one moment. */
+export async function inSnapshot<T>(pool: Pool, read: (on: Queryable) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  let broken: Error | undefined;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const result = await read(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch((lost: Error) => { broken = lost; });
+    throw err;
+  } finally {
+    client.release(broken);
+  }
+}

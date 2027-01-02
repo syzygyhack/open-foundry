@@ -31,8 +31,7 @@ import type { FhirPatient, FhirBundle, FhirEncounter, FhirOperationOutcome } fro
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { FieldPermissions } from '@openfoundry/security';
 import { accessThrough, testCursors } from './fake-access.js';
-import type { OntologyObject, RequestContext } from '@openfoundry/spi';
-import { linkPages } from '../utils.js';
+import type { OntologyObject } from '@openfoundry/spi';
 
 // ─── Fixtures ───
 
@@ -78,7 +77,6 @@ function createEncounterObject(id: string, patientId: string): OntologyObject {
   };
 }
 
-const all = async (pages: AsyncIterable<unknown[]>): Promise<void> => { for await (const _ of pages) { /* to the end */ } };
 
 function createMockDeps(): ApiDependencies {
   const objectManager = {
@@ -88,7 +86,7 @@ function createMockDeps(): ApiDependencies {
     update: vi.fn(),
     delete: vi.fn(),
   } as unknown as ApiDependencies['objectManager'];
-  return {
+  const deps: ApiDependencies = {
     schema,
     objectManager,
     linkManager: {
@@ -101,7 +99,7 @@ function createMockDeps(): ApiDependencies {
     actionExecutor: {
       execute: vi.fn(),
     } as unknown as ApiDependencies['actionExecutor'],
-    access: accessThrough(objectManager),
+    access: accessThrough(objectManager, undefined, () => deps.linkManager),
     fields: new FieldPermissions(),
     grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     emergencies: {} as unknown as ApiDependencies['emergencies'],
@@ -113,6 +111,7 @@ function createMockDeps(): ApiDependencies {
     auditWriter: { write: async () => undefined, writeAll: async () => undefined } as unknown as ApiDependencies['auditWriter'],
     storage: {} as unknown as ApiDependencies['storage'],
   };
+  return deps;
 }
 
 function fhirGet(path: string, query: Record<string, string> = {}): FhirRequest {
@@ -445,8 +444,8 @@ describe('FHIR R4 read-only facade', () => {
         admissionDate: '2025-06-01T09:00:00Z',
         ...(deleted ? { _deletedAt: '2025-06-02T09:00:00Z' } : {}),
       });
-      // 100 discharged admissions fill the first page; the current one is on page two.
-      const all = [...Array.from({ length: 100 }, (_, i) => mk(i, true)), mk(100, false)];
+      // 1,000 discharged admissions fill the first page; the current one is on page two.
+      const all = [...Array.from({ length: 1000 }, (_, i) => mk(i, true)), mk(1000, false)];
       (deps.linkManager.getLinks as ReturnType<typeof vi.fn>).mockImplementation(
         async (_id: string, _t: string, _d: string, opts: { limit: number; after?: string }) => {
           const from = opts.after === undefined ? 0 : Number(opts.after);
@@ -458,75 +457,24 @@ describe('FHIR R4 read-only facade', () => {
       const router = createFhirRouter({ deps });
       const res = await router(fhirGet('Encounter', { patient: 'Patient/p-1' }));
       const bundle = res.body as FhirBundle;
-      expect(bundle.entry).toHaveLength(101);
+      expect(bundle.entry).toHaveLength(1001);
       const ids = bundle.entry!.map((e) => (e.resource as FhirEncounter).id);
-      expect(new Set(ids).size).toBe(101);
+      expect(new Set(ids).size).toBe(1001);
       const statuses = bundle.entry!.map((e) => (e.resource as FhirEncounter).status);
       expect(statuses.filter((s) => s === 'in-progress')).toHaveLength(1);
     });
 
-    it('pages by cursor, so a link deleted between reads cannot hide the current admission', async () => {
+    it('fails rather than going round if a page does not go on', async () => {
       const deps = createMockDeps();
-      const mk = (i: number, current = false) => ({
-        _tenantId: 'tenant-1', _type: 'AdmittedTo', _id: `link-${i}`,
-        _fromType: 'Patient', _fromId: 'p-1', _toType: 'Ward', _toId: 'ward-1',
-        _version: 1, _createdAt: '2025-06-01T09:00:00Z', _updatedAt: '2025-06-01T09:00:00Z',
-        admissionDate: '2025-06-01T09:00:00Z',
-        ...(current ? {} : { _deletedAt: '2025-06-02T09:00:00Z' }),
-      });
-      const all = [...Array.from({ length: 100 }, (_, i) => mk(i)), mk(100, true)];
-      const calls: Array<{ after?: string; offset?: number }> = [];
-      (deps.linkManager.getLinks as ReturnType<typeof vi.fn>).mockImplementation(
-        async (_id: string, _t: string, _d: string, opts: { limit: number; after?: string; offset?: number }) => {
-          calls.push({ after: opts.after, offset: opts.offset });
-          // The first history record is purged after the first read: an offset
-          // of 100 would now start past the current admission.
-          if (calls.length === 2) all.shift();
-          // Offsets and cursors both work, as on the real providers.
-          const from = opts.after === undefined ? (opts.offset ?? 0) : all.findIndex((l) => l._id === opts.after) + 1;
-          const items = all.slice(from, from + opts.limit);
-          return { items, totalCount: all.length, hasNextPage: from + opts.limit < all.length, cursor: items.at(-1)?._id };
-        },
-      );
-
-      const router = createFhirRouter({ deps });
-      const res = await router(fhirGet('Encounter', { patient: 'Patient/p-1' }));
-      const entries = (res.body as FhirBundle).entry!;
-      expect(entries.filter((e) => (e.resource as FhirEncounter).status === 'in-progress')).toHaveLength(1);
-      expect(calls[1]).toEqual({ after: 'link-99', offset: undefined });
-    });
-
-    it('fails rather than looping when the provider never reports the last page', async () => {
-      let n = 0;
-      const getLinks = vi.fn().mockImplementation(async () => {
-        const link = {
-          _tenantId: 'tenant-1', _type: 'AdmittedTo', _id: `link-${++n}`,
-          _fromType: 'Patient', _fromId: 'p-1', _toType: 'Ward', _toId: 'ward-1',
-          _version: 1, _createdAt: '2025-06-01T09:00:00Z', _updatedAt: '2025-06-01T09:00:00Z',
-        };
-        return { items: [link], totalCount: 1, hasNextPage: true, cursor: link._id };
-      });
-      await expect(
-        all(linkPages({ getLinks }, 'p-1', 'AdmittedTo', 'outbound', { includeDeleted: true, pageSize: 100, maxPages: 5 }, {
-          tenantId: 'tenant-1', actorId: 'a',
-        } as RequestContext)),
-      ).rejects.toThrow(/after 5 pages/);
-      expect(getLinks).toHaveBeenCalledTimes(5);
-    });
-
-    it('fails rather than looping when the provider ignores the cursor', async () => {
-      const link = {
-        _tenantId: 'tenant-1', _type: 'AdmittedTo', _id: 'link-1',
-        _fromType: 'Patient', _fromId: 'p-1', _toType: 'Ward', _toId: 'ward-1',
-        _version: 1, _createdAt: '2025-06-01T09:00:00Z', _updatedAt: '2025-06-01T09:00:00Z',
-      };
-      const getLinks = vi.fn().mockResolvedValue({ items: [link], totalCount: 1, hasNextPage: true, cursor: 'c' });
-      await expect(
-        all(linkPages({ getLinks }, 'p-1', 'AdmittedTo', 'outbound', { includeDeleted: true, pageSize: 100, maxPages: 5 }, {
-          tenantId: 'tenant-1', actorId: 'a',
-        } as RequestContext)),
-      ).rejects.toThrow(/do not page by cursor/);
-      expect(getLinks).toHaveBeenCalledTimes(2);
+      const link = { _tenantId: 'tenant-1', _type: 'AdmittedTo', _id: 'l', _fromType: 'Patient', _fromId: 'p-1', _toType: 'Ward', _toId: 'w', _version: 1, _createdAt: '', _updatedAt: '' };
+      let asked = 0;
+      Object.assign(deps.access, { linked: async () => {
+        asked += 1;
+        if (asked > 5) throw new Error('This goes on for ever');
+        return new Map([['p-1', { links: [{ link, far: { is: 'allowed', about: [] }, place: 'same' }], more: true, total: null }]]);
+      } });
+      const res = await createFhirRouter({ deps })(fhirGet('Encounter', { patient: 'Patient/p-1' }));
+      expect([res.status, asked]).toEqual([500, 2]);
     });
 
     it('requires patient parameter', async () => {

@@ -151,14 +151,14 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     update: vi.fn(),
     delete: vi.fn(),
   } as unknown as ApiDependencies['objectManager'];
-  return {
+  const deps: ApiDependencies = {
     schema,
     objectManager,
     linkManager: {} as unknown as ApiDependencies['linkManager'],
     actionExecutor: {
       execute: vi.fn(),
     } as unknown as ApiDependencies['actionExecutor'],
-    access: accessThrough(objectManager),
+    access: accessThrough(objectManager, undefined, () => deps.linkManager),
     fields: new FieldPermissions(),
     grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     emergencies: {} as unknown as ApiDependencies['emergencies'],
@@ -180,6 +180,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     auditWriter: { write: async () => undefined, writeAll: async () => undefined } as unknown as ApiDependencies['auditWriter'],
     storage: {} as unknown as ApiDependencies['storage'],
   };
+  return deps;
 }
 
 function createResolverContext(
@@ -808,6 +809,8 @@ type AdmittedTo @linkType(from: "Patient", to: "Ward", cardinality: MANY_TO_ONE)
 }
 `;
 
+const nodesOf = (found: unknown): Record<string, unknown>[] => (found as { edges: { node: Record<string, unknown> }[] }).edges.map(({ node }) => node);
+
 describe('GraphQL link field resolvers', () => {
   function makeLink(fromId: string, toId: string) {
     return {
@@ -860,9 +863,9 @@ describe('GraphQL link field resolvers', () => {
     const { resolvers } = generateResolvers(parsed, deps);
     const ctx = createResolverContext(deps);
 
-    const admissions = await (resolvers['Patient']!['admissions'] as (...a: unknown[]) => Promise<Record<string, unknown>[]>)(
+    const admissions = nodesOf(await (resolvers['Patient']!['admissions'] as (...a: unknown[]) => Promise<unknown>)(
       { id: 'p-1' }, {}, ctx,
-    );
+    ));
     expect(Array.isArray(admissions)).toBe(true);
     expect(admissions).toHaveLength(1);
     expect(admissions[0]!.id).toBe('lk-1');
@@ -881,9 +884,9 @@ describe('GraphQL link field resolvers', () => {
     const { resolvers } = generateResolvers(parsed, deps);
     const ctx = createResolverContext(deps);
 
-    const patients = await (resolvers['Ward']!['patients'] as (...a: unknown[]) => Promise<Record<string, unknown>[]>)(
+    const patients = nodesOf(await (resolvers['Ward']!['patients'] as (...a: unknown[]) => Promise<unknown>)(
       { id: 'w-1' }, {}, ctx,
-    );
+    ));
     // inbound traversal looks up by _fromId
     expect(patients.map((p) => p.id)).toEqual(['p-1', 'p-2']);
     expect(deps.linkManager.getLinks).toHaveBeenCalledWith(
@@ -986,13 +989,13 @@ describe('GraphQL link resolver authorization + history', () => {
       }),
     } as unknown as ApiDependencies['linkManager'];
     // p-2 is not viewable.
-    deps.access = accessThrough(deps.objectManager, (_type, id) => id !== 'p-2');
+    deps.access = accessThrough(deps.objectManager, (_type, id) => id !== 'p-2', () => deps.linkManager);
     vi.mocked(deps.objectManager.get).mockImplementation(async (_type, id) => ({ _id: id, _type: 'Patient', name: id }) as unknown as OntologyObject);
     const { resolvers } = generateResolvers(parsed, deps);
 
-    const patients = await (resolvers['Ward']!['patients'] as (...a: unknown[]) => Promise<Record<string, unknown>[]>)(
+    const patients = nodesOf(await (resolvers['Ward']!['patients'] as (...a: unknown[]) => Promise<unknown>)(
       { id: 'w-1' }, {}, createResolverContext(deps),
-    );
+    ));
     expect(patients.map((p) => p.id)).toEqual(['p-1']); // p-2 dropped by per-target check
   });
 

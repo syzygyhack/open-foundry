@@ -35,7 +35,7 @@ export function pageAsked({ first, after, last, before }: PaginationArgs, open: 
 }
 
 export function buildConnection<T>(
-  items: readonly T[], { total, more, places }: { total: number | null; more: boolean; places: readonly string[] },
+  items: readonly T[], { total, more, places, end }: { total: number | null; more: boolean; places: readonly string[]; end?: string },
   asked: ReturnType<typeof pageAsked>, seal: (place: string) => string,
 ): Connection<T> {
   const edges = items.map((node, n): Edge<T> => ({ node, cursor: seal(places[n]!) }));
@@ -46,7 +46,7 @@ export function buildConnection<T>(
       hasNextPage: asked.fromEnd ? asked.before !== undefined : more,
       hasPreviousPage: asked.fromEnd ? more : asked.after !== undefined,
       startCursor: edges[0]?.cursor ?? null,
-      endCursor: edges.at(-1)?.cursor ?? null,
+      endCursor: end === undefined || end === places.at(-1) ? edges.at(-1)?.cursor ?? null : seal(end),
     },
     totalCount: total,
   };

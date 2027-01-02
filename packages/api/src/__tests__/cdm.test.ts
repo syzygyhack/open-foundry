@@ -193,10 +193,10 @@ function makeDeps(over: {
       return { items: all.slice(0, options.limit), totalCount: all.length, hasNextPage: all.length > options.limit };
     }),
   };
-  const deps = {
+  const deps: ApiDependencies = {
     schema,
     dataSubjects: new Map(),
-    access: accessThrough(objectManager as unknown as ApiDependencies['objectManager']),
+    access: accessThrough(objectManager as unknown as ApiDependencies['objectManager'], undefined, () => deps.linkManager),
     cursors: testCursors(),
     fields: new FieldPermissions(),
     auditWriter: { writeAll: async () => undefined },
@@ -216,7 +216,7 @@ describe('CDM Encounter projection', () => {
       admissionDate: '2025-06-01T09:00:00Z',
       ...(deleted ? { _deletedAt: '2025-06-02T09:00:00Z' } : {}),
     });
-    const all = [...Array.from({ length: 100 }, (_, i) => mk(i, true)), mk(100, false)];
+    const all = [...Array.from({ length: 1000 }, (_, i) => mk(i, true)), mk(1000, false)];
     (deps.linkManager.getLinks as ReturnType<typeof vi.fn>).mockImplementation(
       async (_id: string, _t: string, _d: string, opts: { limit: number; after?: string }) => {
         const from = opts.after === undefined ? 0 : Number(opts.after);
@@ -228,10 +228,10 @@ describe('CDM Encounter projection', () => {
     const res = await router({ method: 'GET', path: 'Encounter', query: { patient: 'p-1' }, user: makeUser() });
     expect(res.status).toBe(200);
     const body = res.body as { total: number; records: Array<Record<string, unknown>> };
-    expect(body.total).toBe(101);
+    expect(body.total).toBe(1001);
     const ids = body.records.map((r) => JSON.stringify(r['id'] ?? r['identifier'] ?? r));
-    expect(new Set(ids).size).toBe(101);
-    expect(JSON.stringify(body.records)).toContain('link-100');
+    expect(new Set(ids).size).toBe(1001);
+    expect(JSON.stringify(body.records)).toContain('link-1000');
   });
 });
 

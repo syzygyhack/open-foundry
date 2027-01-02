@@ -40,7 +40,7 @@ function now(): DateTime {
  * system fields. Non-system columns are mapped back to camelCase property
  * names.
  */
-function rowToLink(row: Record<string, unknown>): OntologyLink {
+export function rowToLink(row: Record<string, unknown>): OntologyLink {
   const link: OntologyLink = {
     _tenantId: row['_tenant_id'] as string,
     _type: row['_type'] as string,

@@ -8,6 +8,7 @@
  * - Response size cap
  */
 
+import { buildSchema } from 'graphql';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Redis } from 'ioredis';
 import { SlidingWindowRateLimiter } from '../governance/rate-limiter.js';
@@ -191,6 +192,19 @@ describe('SlidingWindowRateLimiter', () => {
 
 // ─── Query Complexity Analyzer ───
 
+const pages = buildSchema(`
+  type Query { wards: WardConnection  graph: Graph }
+  type PageInfo { hasNextPage: Boolean! }
+  type WardConnection { edges: [WardEdge!]!  pageInfo: PageInfo!  totalCount: Int }
+  type WardEdge { node: Ward!  cursor: String! }
+  type Ward { id: ID!  beds: BedConnection }
+  type BedConnection { edges: [BedEdge!]!  pageInfo: PageInfo!  totalCount: Int }
+  type BedEdge { node: Bed!  cursor: String! }
+  type Bed { number: String }
+  type Graph { edges: [GraphEdge!]! }
+  type GraphEdge { id: ID!  node: Graph!  edges: [GraphEdge!]! }
+`);
+
 describe('QueryComplexityAnalyzer', () => {
   let analyzer: QueryComplexityAnalyzer;
 
@@ -242,6 +256,23 @@ describe('QueryComplexityAnalyzer', () => {
     expect(result.valid).toBe(false);
     expect(result.violations.some(v => v.includes('depth'))).toBe(true);
     expect(result.depth).toBeGreaterThan(3);
+  });
+
+  it('does not count the form of a page for the depth, in a fragment or not', () => {
+    const depth = (query: string) => analyzer.analyze(query, pages).depth;
+    for (const query of [
+      '{ wards { edges { node { beds { edges { cursor node { number } } } } } } }',
+      '{ wards { edges { node { ...A } } } } fragment A on Ward { beds { edges { node { number } } } }',
+      '{ wards { edges { ...E } } } fragment E on WardEdge { node { beds { ...C } } } fragment C on BedConnection { edges { ...F } } fragment F on BedEdge { node { number } }',
+      '{ all: wards { some: edges { one: node { beds { edges { ... on BedEdge { node { number } } } } } } } }',
+    ]) expect(depth(query), query).toBe(3);
+  });
+
+  it('counts fields of a pack that have the same names', () => {
+    // graph, edges, node, edges, id
+    expect(analyzer.analyze('{ graph { edges { node { edges { id } } } } }', pages).depth).toBe(5);
+    // Without a schema nobody knows what is a page.
+    expect(analyzer.analyze('{ wards { edges { node { id } } } }').depth).toBe(4);
   });
 
   it('rejects queries exceeding breadth limit', () => {

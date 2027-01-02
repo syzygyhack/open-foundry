@@ -23,6 +23,9 @@ import type { Tenant, World } from './pg-world.js';
 
 const CARE = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
 
+/** What a connection has. */
+const nodes = (page: { edges: { node: Record<string, unknown> }[] }): Record<string, unknown>[] => page.edges.map(({ node }) => node);
+
 describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
   const packs = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')], names: ['core', 'nhs-acute'] }));
   let world: World;
@@ -98,15 +101,6 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
       expect([answer.status, answer.data], pattern).toEqual([500, undefined]);
       expect(JSON.stringify(answer)).not.toContain('db.internal');
     }
-  });
-
-  it('believes storage that there are more links, where the count is older than the page', async () => {
-    const consultant = await env.create('Consultant', { name: 'C', specialty: 's' });
-    Object.assign(env.deps, { schema: { ...packs.schema, linkTypes: [...packs.schema.linkTypes, { ...packs.schema.linkTypes[0]!, name: 'Leads', from: 'Consultant', to: 'Ward' }] } });
-    vi.spyOn(env.deps.linkManager, 'getLinks').mockImplementation(async (_id, _type, _direction, options) => (
-      { items: [{ _id: options?.after ? 'second' : 'first', _fromId: consultant, _toId: ward } as never], totalCount: 1, hasNextPage: !options?.after, cursor: 'c' }
-    ));
-    expect((await env.rest('GET', '/api/v1/consultants/:id/links/:linkType', { id: consultant, linkType: 'Leads' }, undefined, { limit: '1' })).pagination).toMatchObject({ totalCount: 2, hasNextPage: true });
   });
 
   it('asks for consent again at each event of an open subscription', async () => {
@@ -281,8 +275,8 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
       return [data.map((l: { _fromId: string }) => l._fromId), pagination.totalCount, pagination.hasNextPage];
     };
     expect(await from('50', '0')).toEqual([seen.slice(0, 50), 81, true]);
-    // The ward once, and all patients at once.
-    expect(standing.mock.calls.map(([, , type, ids]) => [type, ids.length])).toEqual([['Ward', 1], ['Patient', 122]]);
+    // The ward once, and the patients with their links.
+    expect(standing.mock.calls.map(([, , type, ids]) => [type, ids.length])).toEqual([['Ward', 1]]);
     expect(await from('50', '50')).toEqual([seen.slice(50), 81, false]);
   });
 
@@ -298,10 +292,29 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
       await admitAll(ids, full);
       for (const offset of [0, 900, 1000, 1100, 1200]) expect((await inWard(full, offset)).slice(0, 2), String(offset)).toEqual([ids.slice(offset, offset + 100), offset + 100 < ids.length]);
       expect((await inWard(full, 1100))[2]).toBe(1101);
-      // One that is hidden changes nothing in the count, which goes no further than it has to.
-      expect((await inWard(full))[2]).toBe(1000);
+      // Exact on every page, and only of those whom the caller may see.
+      expect((await inWard(full))[2]).toBe(1101);
       await env.hide('Patient', ids[0]!);
-      expect((await inWard(full))[2]).toBe(1000);
+      expect((await inWard(full))[2]).toBe(1100);
+    });
+
+    it('gives every admission of a patient over FHIR, also if one is taken away meanwhile', async () => {
+      const patient = await env.create('Patient', { nhsNumber: 'often', name: 'Often', dateOfBirth: '1950-01-01', status: 'ACTIVE' });
+      await env.decide(patient, 'granted');
+      await admitAll(Array.from({ length: 1100 }, () => patient), ward, true);
+      const now = await admit(patient);
+      const { linked } = env.deps.access;
+      let asked = 0;
+      const spy = vi.spyOn(env.deps.access, 'linked').mockImplementation(async (...args) => {
+        asked += 1;
+        // Somebody takes the first one away after the first page.
+        if (asked === 2) await env.storage.pool.query(`DELETE FROM "${env.dataSchema}"."admitted_to" WHERE "_id" = (SELECT "_id" FROM "${env.dataSchema}"."admitted_to" WHERE "_from_id" = $1 ORDER BY "_created_at", "_id" LIMIT 1)`, [patient]);
+        return linked.apply(env.deps.access, args);
+      });
+      const { body } = (await createFhirRouter({ deps: env.deps })({ method: 'GET', path: 'Encounter', query: { patient }, user: env.user } as never)) as unknown as { body: { total: number; entry: { resource: { id: string; status: string } }[] } };
+      spy.mockRestore();
+      expect([asked, body.total, new Set(body.entry.map(({ resource }) => resource.id)).size]).toEqual([2, 1101, 1101]);
+      expect(body.entry.filter(({ resource }) => resource.status === 'in-progress').map(({ resource }) => resource.id)).toEqual([now._id]);
     });
 
     it('finds the one that the caller may see behind those that they may not', async () => {
@@ -319,7 +332,7 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
       await admitAll(Array.from({ length: 1000 }, () => moved), full, true);
       const now = await admit(moved);
       const parent = await env.resolvers.Query.patient(null, { id: moved }, env.context());
-      expect((await env.resolvers.Patient.admissions(parent, {}, env.context())).map((l: { id: string }) => l.id)).toEqual([now._id]);
+      expect(nodes(await env.resolvers.Patient.admissions(parent, {}, env.context())).map((l) => l['id'])).toEqual([now._id]);
     });
   });
 
@@ -331,26 +344,64 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
     expect(JSON.stringify(data)).not.toContain(no);
   });
 
+  it('gives a field that leads to many in pages, with a cursor for no other object or field', async () => {
+    const ids = [no, yes, ...await people(5)];
+    await admitAll(ids.slice(2));
+    const ctx = env.context();
+    const { Query, Ward, Patient } = env.resolvers;
+    const parent = await Query.ward(null, { id: ward }, ctx);
+    const pages: unknown[][] = [];
+    let after: string | undefined;
+    for (let more = true; more;) {
+      const page = await Ward.patients(parent, { first: 3, after }, ctx);
+      // Somebody who is withheld has a place, and counts.
+      expect(page.totalCount).toBe(7);
+      pages.push(nodes(page).map((one) => one['id']));
+      ({ hasNextPage: more, endCursor: after } = page.pageInfo);
+    }
+    expect(pages).toEqual([ids.slice(0, 3), ids.slice(3, 6), ids.slice(6)]);
+    const refused = { extensions: { code: 'VALIDATION_ERROR' } };
+    await expect(Ward.beds(parent, { after }, ctx)).rejects.toMatchObject(refused);
+    await expect(Patient.admissions({ id: yes }, { after }, ctx)).rejects.toMatchObject(refused);
+    await expect(Ward.patients(parent, { first: -1 }, ctx)).rejects.toMatchObject(refused);
+    expect(nodes(await Ward.patients(parent, { first: 0 }, ctx))).toEqual([]);
+  });
+
+  it('asks once for a field of all objects on a page', async () => {
+    const ids = await people(30);
+    await admitAll(ids);
+    const ctx = env.context();
+    const [linked, visible] = [vi.spyOn(env.deps.access, 'linked'), vi.spyOn(env.deps.access, 'standing')];
+    const patients = nodes(await env.resolvers.Query.patients(null, { first: 50 }, ctx));
+    const wards = await Promise.all(patients.map((one) => env.resolvers.Patient.currentWard(one, {}, ctx) as Promise<{ id: string }>));
+    expect([patients.length, new Set(wards.map((w) => w.id)).size]).toEqual([31, 1]);
+    expect([linked.mock.calls.length, visible.mock.calls.length]).toEqual([1, 0]);
+    linked.mockRejectedValueOnce(new Error('the connection to db.internal is gone'));
+    const failed = await Promise.allSettled(patients.map((one) => env.resolvers.Patient.admissions(one, {}, ctx)));
+    expect(new Set(failed.map((one) => (one.status === 'rejected' ? String(one.reason.message) : 'given')))).toEqual(new Set(['An internal error occurred']));
+    expect(nodes(await env.resolvers.Patient.admissions(patients[0], {}, ctx))).toHaveLength(1);
+  });
+
   it('follows no GraphQL link field from a subject who refuses', async () => {
     const { Query, Patient, Ward } = env.resolvers;
     for (const [id, expected] of [[yes, 1], [no, 0]] as const) {
       const ctx = env.context();
       const parent = await Query.patient(null, { id }, ctx);
-      expect(await Patient.admissions(parent, {}, ctx)).toHaveLength(expected);
+      expect(nodes(await Patient.admissions(parent, {}, ctx))).toHaveLength(expected);
       expect((await Patient.currentWard(parent, {}, ctx))?.id ?? null).toBe(expected ? ward : null);
     }
     const ctx = env.context();
-    const patients = await Ward.patients(await Query.ward(null, { id: ward }, ctx), {}, ctx);
+    const patients = nodes(await Ward.patients(await Query.ward(null, { id: ward }, ctx), {}, ctx));
     // The pack says that this list tells of those who are withheld. There is nothing of them but the ID.
     expect(patients).toHaveLength(2);
-    expect(patients[0]).toEqual({ ...Object.fromEntries(Object.keys(patients[1]).map((name) => [name, null])), id: no, _consentRestricted: true });
+    expect(patients[0]).toEqual({ ...Object.fromEntries(Object.keys(patients[1]!).map((name) => [name, null])), id: no, _consentRestricted: true });
     expect(patients[1]).toMatchObject({ id: yes, name: 'Consents', _consentRestricted: false });
-    expect([await Patient.admissions(patients[0], {}, ctx), await Patient.currentWard(patients[0], {}, ctx)]).toEqual([[], null]);
+    expect([nodes(await Patient.admissions(patients[0], {}, ctx)), await Patient.currentWard(patients[0], {}, ctx)]).toEqual([[], null]);
     // The links themselves are left out, and so is somebody whom the caller has no permission for.
     expect((await env.rest('GET', '/api/v1/wards/:id/links/:linkType', { id: ward, linkType: 'AdmittedTo' }, undefined, { direction: 'inbound' })).data).toHaveLength(1);
     await env.hide('Patient', no);
     const without = env.context();
-    expect((await Ward.patients(await Query.ward(null, { id: ward }, without), {}, without)).map((p: { id: string }) => p.id)).toEqual([yes]);
+    expect(nodes(await Ward.patients(await Query.ward(null, { id: ward }, without), {}, without)).map((p) => p['id'])).toEqual([yes]);
   });
 
   it('does not say that somebody is withheld who is gone by now', async () => {
@@ -360,7 +411,33 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
     // Between the question who may be seen and the read, the one who could be was deleted.
     Object.assign(env.deps.access, { visible: (...caller: Parameters<typeof visible>) => ({ ...visible.apply(env.deps.access, caller), named: async () => [] }) });
     const late = env.context();
-    expect((await env.resolvers.Ward.patients(parent, {}, late)).map((p: { id: string }) => p.id)).toEqual([no]);
+    expect(nodes(await env.resolvers.Ward.patients(parent, {}, late)).map((p) => p['id'])).toEqual([no]);
+  });
+
+  it('gives nothing by a field of somebody who is withheld, whatever they decide in the same moment', async () => {
+    const ctx = env.context();
+    const { Query, Ward, Patient } = env.resolvers;
+    // The gateway knows from the same request that they consented.
+    await env.decide(no, 'granted');
+    expect(nodes(await Patient.admissions({ id: no }, {}, ctx))).toHaveLength(1);
+    await env.decide(no, 'refused');
+    const [withheld] = nodes(await Ward.patients(await Query.ward(null, { id: ward }, ctx), {}, ctx));
+    expect(withheld).toMatchObject({ id: no, _consentRestricted: true });
+    expect([nodes(await Patient.admissions(withheld, {}, ctx)), await Patient.currentWard(withheld, {}, ctx)]).toEqual([[], null]);
+  });
+
+  it('can go on from a page on which everybody is gone by now', async () => {
+    const [late] = await people(1);
+    await admitAll([late!]);
+    const ctx = env.context();
+    const parent = await env.resolvers.Query.ward(null, { id: ward }, ctx);
+    const { pageInfo: { endCursor } } = await env.resolvers.Ward.patients(parent, { first: 1 }, ctx);
+    const { visible } = env.deps.access;
+    Object.assign(env.deps.access, { visible: (...caller: Parameters<typeof visible>) => ({ ...visible.apply(env.deps.access, caller), named: async () => [] }) });
+    const { edges, pageInfo } = await env.resolvers.Ward.patients(parent, { first: 1, after: endCursor }, env.context());
+    Object.assign(env.deps.access, { visible });
+    expect([edges, pageInfo.hasNextPage]).toEqual([[], true]);
+    expect(nodes(await env.resolvers.Ward.patients(parent, { first: 1, after: pageInfo.endCursor }, env.context()))).toMatchObject([{ id: late }]);
   });
 
   it('leaves out who is withheld where the pack does not say that they are to be shown', async () => {
@@ -369,7 +446,7 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
     const ctx = env.context();
     const { Query, Consultant } = env.resolvers;
     const patients = await Consultant.patients(await Query.consultant(null, { id: consultant }, ctx), {}, ctx);
-    expect(patients.map((p: { id: string }) => p.id)).toEqual([yes]);
+    expect(nodes(patients).map((p) => p['id'])).toEqual([yes]);
   });
 
   it('projects no CDM record about a subject who refuses', async () => {

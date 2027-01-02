@@ -71,7 +71,7 @@ export function createGraphQLServer(config: GraphQLServerConfig): GraphQLServerI
         async requestDidStart() {
           return {
             async didResolveOperation(requestContext: { document: import('graphql').DocumentNode }) {
-              const analysis = complexityAnalyzer.analyze(requestContext.document);
+              const analysis = complexityAnalyzer.analyze(requestContext.document, executableSchema);
               if (!analysis.valid) {
                 throw complexityAnalyzer.createComplexityError(analysis);
               }

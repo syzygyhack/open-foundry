@@ -823,7 +823,7 @@ type Case {
   openDate: DateTime
   closeDate: DateTime
   alertCount: Int
-  alerts: [Alert!]
+  alerts(first: Int, after: String): AlertConnection
   _redactedFields: [String!]
   _consentRestricted: Boolean
 }
@@ -943,7 +943,7 @@ type Patient {
   presentingComplaint: String
   currentWard: Ward
   currentBed: Bed
-  admissions: [AdmittedTo!]
+  admissions(first: Int, after: String): AdmittedToConnection
   consultant: Consultant
   _redactedFields: [String!]
   _consentRestricted: Boolean
@@ -1002,8 +1002,8 @@ type Ward {
   specialty: String
   capacity: Int
   currentOccupancy: Int
-  patients: [Patient!]
-  beds: [Bed!]
+  patients(first: Int, after: String): PatientConnection
+  beds(first: Int, after: String): BedConnection
   _redactedFields: [String!]
   _consentRestricted: Boolean
 }
@@ -1098,7 +1098,7 @@ type Consultant {
   gmcNumber: String
   name: String
   specialty: String
-  patients: [Patient!]
+  patients(first: Int, after: String): PatientConnection
   _redactedFields: [String!]
   _consentRestricted: Boolean
 }
@@ -1303,7 +1303,7 @@ type Supplier {
   country: String
   leadTimeDays: Int
   onTimeDeliveryRate: Float
-  products: [Product!]
+  products(first: Int, after: String): ProductConnection
   _redactedFields: [String!]
   _consentRestricted: Boolean
 }
@@ -1422,7 +1422,7 @@ type Product {
   unitOfMeasure: String
   reorderPoint: Int
   reorderQuantity: Int
-  suppliers: [Supplier!]
+  suppliers(first: Int, after: String): SupplierConnection
   _redactedFields: [String!]
   _consentRestricted: Boolean
 }
@@ -1691,6 +1691,18 @@ type AdmittedTo {
   admissionDate: DateTime
   expectedDischarge: DateTime
   reason: String
+}
+
+type AdmittedToConnection {
+  edges: [AdmittedToEdge!]!
+  pageInfo: PageInfo!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
+}
+
+type AdmittedToEdge {
+  node: AdmittedTo!
+  cursor: String!
 }
 
 type OccupiesBed {

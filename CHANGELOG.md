@@ -27,8 +27,10 @@ are called out under **Breaking changes**.
 - **A grant is for one user.** `user:*`, `user:` without an ID, and a user such as `ward:w1#assigned` are a `VALIDATION_ERROR`.
 - **The table `consent.opt_outs` is gone.** What was in it is in `access.opt_outs`, with the type of the person in `subject_type`.
 - **Three error codes that nothing gives any more are gone:** `AGGREGATE_TOO_LARGE`, `CONSENT_UNKNOWN` and `CONSENT_NOT_CONFIGURED`.
-- **`totalCount` of a list of objects is exact up to 10,000, and null above,** in GraphQL and REST. To count all that somebody may see took many seconds in a large database. Use `hasNextPage` to know whether there is more. FHIR leaves `total` out then.
+- **`totalCount` of a list of objects or links is exact up to 10,000, and null above,** in GraphQL and REST. To count all that somebody may see took many seconds in a large database. Use `hasNextPage` to know whether there is more. FHIR leaves `total` out then.
   GraphQL only counts if the query asks for `totalCount`.
+- **A GraphQL field that leads to many is a connection,** such as `Ward.patients` or `Patient.admissions`: ask for `patients(first: 50, after: "...") { edges { node { name } } pageInfo { hasNextPage endCursor } totalCount }`. It gives 20 if nothing is
+  said and at most 100 at once. Before, it was a list that stopped at 1,000 without a word. A cursor is for one field of one object.
 - **Cursors of lists in GraphQL are new.** One of v0.4 is refused, as is one of a list with another filter or order. `last` and `before` now work, and were ignored; together with `first` or `after` they are refused, and so is a negative number.
 - **What has no value comes last in every list,** also if it is sorted in descending order. Nothing can be sorted by a list, or by a field of the type `JSON` or `GeoPoint`.
 - **A read about a person fails if it cannot be audited,** as when the disk of the database is full. The audit now grows with each read: about 2 KB for a page of 20 patients. Nothing takes old records away.
@@ -510,6 +512,8 @@ are called out under **Breaking changes**.
 
 - **Pages of a list in GraphQL no longer shift.** If an object was added or deleted while somebody paged, others came twice or not at all. A cursor is now a place in the order, and not a number of objects to skip. If the field that
   a list is sorted by is changed meanwhile, that one object can still move. REST pages by `offset`, as before.
+- **The total of a list of links is right.** Over REST it stopped at 1,000, though there were more. A GraphQL field is now looked up for all objects on a page at once, and not for each by itself. The `edges` and `node` of a page do not count for the depth of a query.
+- **A link that does not store the types of its link type is left out** of every list of links, and of its total.
 - **Lists are fast for somebody who sees many objects.** The first page of 78,000 visible patients in a million took 4 seconds, and takes about 10 ms. To sort those by a field still takes seconds. The first start makes an index for each type, and nothing can be written meanwhile.
 - **A second gateway waits for the first one at an upgrade.** It gave up after about half a minute, which is too short if a large table gets an index.
 - **A gateway lives on when PostgreSQL restarts or fails over.** It ended when the database closed a connection that was not in use, or one between two queries of a transaction. Now it opens new ones, and only

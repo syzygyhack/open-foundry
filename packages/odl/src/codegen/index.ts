@@ -127,8 +127,10 @@ function generateObjectType(obj: ObjectType): string {
   lines.push(`type ${obj.name} {`);
 
   for (const field of obj.fields) {
-    const gqlType = fieldToGqlType(field);
-    lines.push(`  ${field.name}: ${gqlType}`);
+    // What can be many is given in pages.
+    lines.push(isLinkField(field) && field.type.isList
+      ? `  ${field.name}(first: Int, after: String): ${field.type.name}Connection`
+      : `  ${field.name}: ${fieldToGqlType(field)}`);
   }
 
   // Spec: metadata fields for redaction/consent
@@ -546,8 +548,10 @@ export function generateGraphQLSchema(schema: ParsedSchema, options?: GraphQLSch
   }
 
   // 7. LinkType types (junction/edge types referenced by ObjectType link fields)
+  const inPages = new Set(schema.objectTypes.flatMap(({ fields }) => fields.filter((f) => isLinkField(f) && f.type.isList).map((f) => f.type.name)));
   for (const link of schema.linkTypes) {
     sections.push(generateLinkType(link));
+    if (inPages.has(link.name)) sections.push(generateConnection(link.name));
   }
 
   // 8. Action input/result types

@@ -25,6 +25,7 @@ import { PubSub } from 'graphql-subscriptions';
 import type { ApiDependencies, ResolverContext, PaginationArgs } from './types.js';
 import { buildConnection, decodeCursor, pageAsked } from './pagination.js';
 import { lowerCased, readsFor, toJson } from '../reads/index.js';
+import type { Linked } from '../reads/index.js';
 import { createOpenFoundryError, wrapError } from './errors.js';
 import { selected } from './selection.js';
 import {
@@ -167,14 +168,23 @@ function generateLinkFieldResolvers(
     const linkType = schema.linkTypes.find((lt) => lt.name === link.type);
     const targetType = schema.objectTypes.find((ot) => ot.name === target);
 
-    typeResolvers[field.name] = async (parent: Record<string, unknown>, _args: unknown, ctx: ResolverContext, info?: GraphQLResolveInfo) => {
+    typeResolvers[field.name] = async (parent: Record<string, unknown>, args: { first?: number; after?: string } | undefined, ctx: ResolverContext, info?: GraphQLResolveInfo) => {
       try {
-        const id = parent[primaryName] as string | undefined;
-        if (!id) return isList ? [] : null;
-        const found = await readsFor(deps, ctx).follow(obj, id, field, link, selected(info));
-        const nodes = found.of === 'links' ? found.links.map((l) => linkToGraphQL(l, linkType!))
-          : found.objects.map((object) => toJson(targetType!, object));
-        return isList ? nodes : (nodes[0] ?? null);
+        // Nothing more of somebody who is withheld, also if they decide otherwise meanwhile.
+        const id = parent['_consentRestricted'] === true ? undefined : parent[primaryName] as string | undefined;
+        const nodesOf = (found: Linked): Record<string, unknown>[] => (
+          found.of === 'links' ? found.links.map((l) => linkToGraphQL(l, linkType!)) : found.objects.map((object) => toJson(targetType!, object))
+        );
+        if (!isList) return id ? nodesOf(await readsFor(deps, ctx).follow(obj, id, field, link, selected(info)))[0] ?? null : null;
+
+        const { seal, open } = deps.cursors.of(ctx.requestContext.tenantId, obj.name, id ?? null, field.name);
+        const asked = pageAsked({ first: args?.first, after: args?.after }, open);
+        if (!id) return buildConnection([], { total: 0, more: false, places: [] }, asked, seal);
+        const wanted = selected(info);
+        const found = await readsFor(deps, ctx).follow(obj, id, field, link, selected(info, 'edges', 'node'), {
+          limit: asked.limit, after: asked.after, count: wanted === 'all' || wanted.includes('totalCount'),
+        });
+        return buildConnection(nodesOf(found), found, asked, seal);
       } catch (err) {
         throw wrapError(err, ctx.requestContext.traceId);
       }

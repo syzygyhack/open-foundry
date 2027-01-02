@@ -69,7 +69,7 @@ export async function pgWorld(
         await storage.pool.query(`INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id) VALUES ($1, $2, $3, 'viewer', 'u') ON CONFLICT DO NOTHING`, [ctx.tenantId, type, id]);
       };
       return {
-        ctx, user, deps, context, storage, show,
+        ctx, user, deps, context, storage, show, dataSchema,
         grant: async (type: string, id: string, relation: string): Promise<void> => {
           await storage.pool.query(`INSERT INTO access.grants (tenant_id, object_type, object_id, relation, user_id) VALUES ($1, $2, $3, $4, 'u')`, [ctx.tenantId, type, id, relation]);
         },

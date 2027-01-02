@@ -4,14 +4,16 @@
  * Every question names its caller: a tenant and a user. Types are named as in the schema.
  */
 
-import type { AggregateQuery, AggregateResult, AuditedPerson, FilterExpression, ObjectPage, OntologyObject, QueryOptions, SearchQuery, SearchResult, Transaction } from '@openfoundry/spi';
+import { fullOrder, MAX_COUNT, nameOfOrder, placeOf, SchemaGuardError } from '@openfoundry/spi';
+import type { AggregateQuery, AggregateResult, AuditedPerson, FilterExpression, ObjectPage, OntologyLink, OntologyObject, QueryOptions, SearchQuery, SearchResult, Transaction } from '@openfoundry/spi';
 import { accessTypeName } from '@openfoundry/odl';
 import type { PostgresStorageProvider } from '../postgres-storage-provider.js';
 import { withRetry } from '../retry.js';
-import { resolveQueryable } from '../transactions/index.js';
+import { inSnapshot, resolveQueryable } from '../transactions/index.js';
+import type { Queryable } from '../transactions/index.js';
 import { pgTransactionOf } from '../transactions/spi-transactions.js';
 import { newCursorKey } from './index.js';
-import type { AccessSql, ReadFrom } from './index.js';
+import type { AccessSql, LinkedQuestion, ReadFrom } from './index.js';
 import { SMALL } from './lists.js';
 import type { AccessChange } from './lock.js';
 
@@ -39,6 +41,17 @@ export interface VisibleObjects {
   named(type: string, ids: readonly string[]): Promise<VisibleObject[]>;
 }
 
+/** A link that leads to something the caller may see, and how they stand to that. */
+export interface VisibleLink { link: OntologyLink; far: Standing; place: string }
+export interface VisibleLinks {
+  /** Oldest first. */
+  links: VisibleLink[];
+  more: boolean;
+  /** Null if there are more than MAX_COUNT, or if nobody asked. */
+  total: number | null;
+}
+export type LinksAsked = LinkedQuestion & { limit: number; offset?: number; after?: string; count: boolean };
+
 /** Which rows of a table, called "o", a query may use, and whom a row is about. In both, $1 is the tenant and $2 the user. */
 export interface VisibleRows {
   condition: string;
@@ -47,6 +60,8 @@ export interface VisibleRows {
   people: string;
   user: string;
 }
+
+type LinkRow = Record<string, unknown> & { _parent: string; _consented: boolean; _about: AuditedPerson[]; _place: [string, string] };
 
 /** A mistake in the gateway must not ask in the name of nobody. */
 function known({ tenantId, userId }: Caller): Caller {
@@ -134,6 +149,42 @@ export class PostgresAccess {
       ...all,
       named: async (type, ids) => (ids.length === 0 ? [] : (await few.query(type, { field: '_id', operator: 'in', value: [...new Set(ids)] }, { limit: ids.length, count: 'none' })).items),
     };
+  }
+
+  /**
+   * A page of links for each of these objects, by their IDs: those that lead to what the caller may see. Whether they may see the
+   * objects themselves is not asked here. All of it is of one moment.
+   */
+  async linked(caller: Caller, { limit, offset = 0, after, count, ...question }: LinksAsked, ids: readonly string[]): Promise<Map<string, VisibleLinks>> {
+    const { tenantId, userId } = known(caller);
+    const pages = new Map<string, VisibleLinks>(ids.map((id) => [id, { links: [], more: false, total: count ? 0 : null }]));
+    if (pages.size === 0) return pages;
+    const order = fullOrder();
+    const place = placeOf({ after, offset }, order);
+    const sql = this.sql.linked(question);
+    const who = [tenantId, userId, [...pages.keys()]];
+    const most = Math.min(limit, 1000);
+    const read = async (on: Queryable): Promise<void> => {
+      for (const page of pages.values()) { page.links.length = 0; page.more = false; }
+      if (count) {
+        const { rows } = await on.query<{ _parent: string; total: number }>(sql.count, [...who, MAX_COUNT + 1]);
+        for (const { _parent, total } of rows) pages.get(_parent)!.total = total > MAX_COUNT ? null : total;
+      }
+      // One more than asked for says that there are more.
+      const { rows } = await on.query<LinkRow>(place ? sql.after : sql.page, [...who, most + 1, offset, ...(place ?? [])]);
+      for (const { _parent, _consented, _about, _place, ...row } of rows) {
+        const page = pages.get(_parent)!;
+        page.more = page.links.length === most;
+        if (!page.more) page.links.push({ link: this.storage.linkOf(row), far: { is: _consented ? 'allowed' : 'withheld', about: _about }, place: JSON.stringify([nameOfOrder(order), ..._place]) });
+      }
+    };
+    try {
+      await withRetry(() => (count ? inSnapshot(this.storage.pool, read) : read(this.storage.pool)));
+    } catch (err) {
+      if (place && /^22/.test(String((err as { code?: unknown }).code))) throw new SchemaGuardError('VALIDATION_ERROR', 'This is no place in a list with this order');
+      throw err;
+    }
+    return pages;
   }
 
   private async ask<R extends object>(sql: string, caller: Caller, ids: readonly string[]): Promise<R[]> {

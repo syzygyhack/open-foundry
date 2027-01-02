@@ -161,8 +161,6 @@ type Ward implements Identifiable & Locatable & Auditable @objectType {
 
 #### 2.1.3 Link Types
 
-> **Partly built.** A list of links in GraphQL has no paging and stops at 1,000.
-
 Links are first-class relationships between ObjectTypes. They are declared as GraphQL types with the `@linkType` directive.
 
 ```graphql
@@ -766,7 +764,7 @@ Property and error rules (both reference providers):
 
 Object paging: `queryObjects` orders by `orderBy`, then by creation time and ID, so that no two objects share a place. What has no value is last, in both directions. `places` of an `ObjectPage` says where each item stands, and is opaque outside the provider. A place of another order is refused with `VALIDATION_ERROR`. The total and the page are of one moment, except in a transaction of the caller, which has its own rules.
 
-Link paging: `getLinks` returns links oldest first (creation time, then ID), 100 per page by default and at most 1,000. A non-empty `LinkPage` carries a `cursor`; passing it back as `after` continues after the last link returned, and unlike an offset it does not shift when earlier links are deleted or inserted. A cursor is opaque and only valid with the provider that issued it. A cursor combined with a non-zero `offset`, a malformed cursor, or a `limit`/`offset` that is not a non-negative safe integer fails with `VALIDATION_ERROR`. The platform's own multi-page readers (the `deleteLink` effect, Encounter history) stop at an empty page; on a non-empty page that reports a next page they fail rather than truncate when the provider returns no cursor or no link not already seen, or when the walk exceeds its page bound (cursor values are not compared); the SPI conformance suite covers cursor continuation, deletion between pages and invalid arguments.
+Link paging: `getLinks` returns links oldest first (creation time, then ID), 100 per page by default and at most 1,000. A non-empty `LinkPage` carries a `cursor`; passing it back as `after` continues after the last link returned, and unlike an offset it does not shift when earlier links are deleted or inserted. A cursor is opaque and only valid with the provider that issued it. A cursor combined with a non-zero `offset`, a malformed cursor, or a `limit`/`offset` that is not a non-negative safe integer fails with `VALIDATION_ERROR`. The `deleteLink` effect, which reads page after page, stops at an empty page; on a non-empty page that reports a next page it fails rather than truncate when the provider returns no cursor or no link not already seen, or when the walk exceeds its page bound (cursor values are not compared). Encounter history fails if a page does not go on from the one before; the SPI conformance suite covers cursor continuation, deletion between pages and invalid arguments.
 
 ### 3.3 Soft-Delete Semantics
 
@@ -2122,11 +2120,11 @@ type TransferWard @actionType(roles: ["clinician", "nurse_in_charge"]) {
 
 #### 7.1.5 How Much a Check Costs
 
-> **Partly built.** Totals of objects are exact. For a user who sees tens of thousands of objects among a million, that takes seconds. A total and its page are two queries, and can differ for a moment while somebody writes. The total of a list of links is at most 1,000, or as far as the page goes.
+> **Partly built.** The total of a search is exact. For a user who sees tens of thousands of objects among a million, that takes seconds.
 
-1. A list, a search or an aggregate MUST be answered by queries that hold the conditions of Section 7.1.4, not by reading first and filtering after. The objects at the other ends of a page of links are checked by one query for each type.
+1. A list, a search or an aggregate MUST be answered by queries that hold the conditions of Section 7.1.4, not by reading first and filtering after. The same holds for the links of an object, and one query finds those of all objects on a page.
 2. The query starts from what the user was given if that is little, and otherwise from the objects.
-3. Nothing is kept from one request to the next, so that a change counts from the next request on. Within a request, whether somebody may see an object at the other end of a link is asked once. At each event of a subscription it is asked again.
+3. Nothing is kept from one request to the next, so that a change counts from the next request on. Within a request, whether somebody may see an object whose links they ask for is asked once. At each event of a subscription it is asked again.
 
 #### 7.1.6 If a Check Cannot Be Made
 
@@ -2491,6 +2489,8 @@ input FooFilter {
   NOT: FooFilter
 }
 ```
+
+**Links to many.** A field with `@link` whose type is a list is a connection, with `first` and `after`: `patients(first: Int, after: String): PatientConnection`. Links are in the order of their creation, and an object that several lead to is there once, by the earliest. Links to what the caller may not see are not there and do not count. Somebody who is withheld has a place and counts only if the field says `showWithheld: true`. A cursor belongs to one field of one object.
 
 **Paging.** `first` with `after` reads forwards, and `last` with `before` backwards; both at once are refused. A page has 20 objects if nothing is said, and at most 100. A cursor MUST belong to one tenant, type, filter and order, and is refused for any other. It MUST be encrypted, as it holds the values that the list is sorted by, which the reader did not ask for and the audit does not know of. It only says where a page begins: each object is checked as always. All gateways of a deployment share the key, which the database holds.
 

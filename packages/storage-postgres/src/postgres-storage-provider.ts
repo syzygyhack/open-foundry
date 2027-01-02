@@ -67,6 +67,7 @@ import {
   updateLink as pgUpdateLink,
   deleteLink as pgDeleteLink,
   getLinks as pgGetLinks,
+  rowToLink,
 } from './links/index.js';
 import { traverse as pgTraverse } from './links/index.js';
 import {
@@ -449,6 +450,11 @@ export class PostgresStorageProvider implements StorageProvider {
 
   async searchObjects(ctx: RequestContext, type: string, query: SearchQuery): Promise<SearchResult> {
     return this._searchObjects(ctx, type, query);
+  }
+
+  /** A row of a table of links, which `PostgresAccess` has read, as a link. */
+  linkOf(row: Record<string, unknown>): OntologyLink {
+    return this._only(rowToLink(row));
   }
 
   /** The same three, over nothing but the rows that `rowsOf` lets through for a type. `PostgresAccess` says which. */

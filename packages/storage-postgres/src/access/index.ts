@@ -88,6 +88,18 @@ export interface AccessQueries {
   count(type: string, permission: string, from: ReadFrom): string;
 }
 
+export interface LinkedQuestion {
+  linkType: string;
+  /** `outbound`: the links that begin at the objects. */
+  direction: 'inbound' | 'outbound';
+  /** Those that have ended too. */
+  history?: boolean;
+  /** Also those to somebody who may be seen, but for a consent. */
+  withheld?: boolean;
+  /** Each object that they lead to once, by the earliest link. */
+  once?: boolean;
+}
+
 export interface AccessSql {
   /**
    * What the user has the permission for, and everyone whom the record is about allows.
@@ -122,6 +134,14 @@ export interface AccessSql {
    * else their own record may be about. Parameters: tenant, user, IDs.
    */
   allowing(type: string): string;
+  /**
+   * The links of some objects to what the user may view, oldest first, with a page for each of them. It says nothing of whether
+   * the user may see the objects themselves.
+   * `page`: `SELECT "_parent", ` the columns of the link, and of the object that it leads to `"_consented"` and `"_about"`; `"_place"` is where
+   * to go on. Parameters: tenant, user, IDs, how many, offset. `after`: the same from a place on, with its time and its ID.
+   * `count`: `SELECT "_parent", "total"`. Parameters: tenant, user, IDs, when to stop.
+   */
+  linked(question: LinkedQuestion): { page: string; after: string; count: string };
   /**
    * `SELECT "size"`: about how many objects the user can reach, to choose where to
    * start. It may count one twice, and does not look whether things are deleted.
@@ -583,9 +603,27 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
     };
   };
 
+  const withConsent = queries((type, permission, row) => [everyoneAllows(type, row, permission)]);
+  const permissionOnly = queries(() => []);
+
+  const linkedSql = (name: string, direction: 'inbound' | 'outbound', { history, withheld, once }: Omit<LinkedQuestion, 'linkType' | 'direction'>): { page: string; after: string; count: string } => {
+    const link = schema.linkTypes.find((l) => l.name === name);
+    if (!link) throw new Error(`Access: there is no link type "${name}"`);
+    const [near, far, type] = direction === 'outbound' ? ['from', 'to', accessTypeName(link.to)] : ['to', 'from', accessTypeName(link.from)];
+    const ofParent = (row: string): string[] => [`${row}."_tenant_id" = ${TENANT}`, `${row}."_${near}_id" = "_p"."id"`, `${row}."_type" = ${literal(name)}`, `${row}."_from_type" = ${literal(link.from)}`, `${row}."_to_type" = ${literal(link.to)}`, ...(history ? [] : [`${row}."_deleted_at" IS NULL`])];
+    const earlier = read('1', `${table(name)} "_e"`, [...ofParent('"_e"'), `"_e"."_${far}_id" = "l"."_${far}_id"`, '("_e"."_created_at", "_e"."_id") < ("l"."_created_at", "l"."_id")']);
+    const from = `${table(name)} "l" JOIN ${table(typeName(type))} "o" ON "o"."_tenant_id" = "l"."_tenant_id" AND "o"."_id" = "l"."_${far}_id"`;
+    const where = [...ofParent('"l"'), (withheld ? permissionOnly : withConsent).condition(type, 'viewer', 'o'), ...(once ? [`NOT EXISTS (${earlier})`] : [])];
+    const parents = '(SELECT DISTINCT unnest($3::text[])) "_p"("id")';
+    const columns = `"l".*, ${everyoneAllows(type, '"o"', 'viewer')} AS "_consented", ${peopleOf(type, '"o"', 'viewer')} AS "_about", to_jsonb(ARRAY["l"."_created_at"::text, "l"."_id"]) AS "_place"`;
+    const page = (after: boolean): string => `SELECT "_p"."id" AS "_parent", "_l".* FROM ${parents}, LATERAL (${read(columns, from, [...where, ...(after ? ['("l"."_created_at", "l"."_id") > ($6::timestamptz, $7::text)'] : [])])}
+ORDER BY "l"."_created_at", "l"."_id" LIMIT $4 OFFSET $5) "_l" ORDER BY "_p"."id", "_l"."_created_at", "_l"."_id"`;
+    return { page: page(false), after: page(true), count: `SELECT "_p"."id" AS "_parent", (SELECT count(*)::int FROM (${read('1', from, where)} LIMIT $4) "_n") AS "total" FROM ${parents}` };
+  };
+
   return {
-    withConsent: queries((type, permission, row) => [everyoneAllows(type, row, permission)]),
-    permissionOnly: queries(() => []),
+    withConsent,
+    permissionOnly,
     people: (type, permission, alias) => peopleOf(type, `"${alias}"`, permission),
     subjects: (type) => read(`"o"."_id", ${peopleOf(type, '"o"')} AS "about"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type)]),
     standing: (type, permission) => read(`"o"."_id", ${everyoneAllows(type, '"o"', permission)} AS "consented", ${peopleOf(type, '"o"', permission)} AS "about"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, permits(type, permission, '"o"')]),
@@ -595,6 +633,7 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
     },
     consenting: (type, through) => read(`"o"."_id", ${peopleOf(type, '"o"', undefined, through)} AS "about"`, `${table(typeName(type))} "o"`, [`"o"."_id" = ANY ($3::text[])`, WITH_USER, ...stored('"o"', type), everyoneAllows(type, '"o"', undefined, through)]),
     size: (type, permission) => `SELECT count(*)::int AS "size" FROM (SELECT 1 FROM (${reached(type, permission, true)}) "_r" LIMIT $3) "_n"`,
+    linked: ({ linkType: name, direction, history, withheld, once }) => linkedSql(name, direction, { history, withheld, once }),
     everyoneMay,
     lockFor: (changes) => accessLockFor(changes, { schema, sources: given, consent }),
   };
@@ -602,7 +641,7 @@ SELECT "_p".* FROM (SELECT * FROM "_found" ORDER BY "at", "id" OFFSET 0) "_f", L
 
 export { countVisible, readPage } from './lists.js';
 export { PostgresAccess } from './postgres-access.js';
-export type { Caller, Standing, VisibleObject } from './postgres-access.js';
+export type { Caller, LinksAsked, Standing, VisibleLink, VisibleLinks, VisibleObject } from './postgres-access.js';
 export type { AccessDatabase, Place, VisiblePage, VisibleQuestion } from './lists.js';
 export { withAccessLock } from './lock.js';
 export type { AccessChange, AccessLockMode, AccessTransactionOptions } from './lock.js';

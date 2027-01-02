@@ -177,14 +177,14 @@ describe.each(types)('hidden fields of $name', ({ name, type, restricted, viewer
 
   const holders = schema.objectTypes.flatMap((t) => t.fields.flatMap((field) => {
     const link = field.directives.find((d) => d.kind === 'link');
-    return link && field.type.name === name ? [{ holder: t.name, field: field.name, link }] : [];
+    return link && field.type.name === name ? [{ holder: t.name, field: field.name, link, isList: field.type.isList }] : [];
   }));
   it.runIf(holders.length > 0)('are not in an object that a link leads to', async () => {
-    for (const { holder, field, link } of holders) {
+    for (const { holder, field, link, isList } of holders) {
       const { _id: from } = await deps.storage.createObject(ctx, holder, {});
       await (link.direction === 'OUTBOUND' ? deps.storage.createLink(ctx, link.type, from, id, {}) : deps.storage.createLink(ctx, link.type, id, from, {}));
       await byRole(async (as, fields, role) => {
-        const text = await as.gql(`{ ${lower(holder)}(id: "${from}") { ${field} ${selection} } }`);
+        const text = await as.gql(`{ ${lower(holder)}(id: "${from}") { ${field} ${isList ? `{ edges { node ${selection} } }` : selection} } }`);
         expect(text, `${holder}.${field}`).toContain(id);
         expect(found(text), `${holder}.${field} for ${role}`).toEqual(sees(fields, restricted.map((f) => f.name).filter((f) => plain.includes(f))));
       });
@@ -348,7 +348,7 @@ describe('hidden fields of a link type', () => {
     for (const [role, sees] of [['clinician', true], ['nurse_in_charge', false]] as const) {
       for (const text of [
         (await run([role]).rest('GET', '/api/v1/patients/:id/links/:linkType', { id: patient, linkType: 'AdmittedTo' })).text,
-        await run([role]).gql(`{ patient(id: "${patient}") { admissions { admissionDate reason } } }`),
+        await run([role]).gql(`{ patient(id: "${patient}") { admissions { edges { node { admissionDate reason } } } } }`),
       ]) {
         expect(text).toContain('2026-01-01');
         expect(text.includes('markReason'), role).toBe(sees);

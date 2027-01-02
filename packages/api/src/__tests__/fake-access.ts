@@ -6,10 +6,10 @@
 import { randomBytes } from 'node:crypto';
 import { vi } from 'vitest';
 import { subjectsOf } from '@openfoundry/engine';
-import type { DataSubjects, ObjectManager } from '@openfoundry/engine';
+import type { DataSubjects, LinkManager, ObjectManager } from '@openfoundry/engine';
 import type { ParsedSchema } from '@openfoundry/odl';
-import type { AuditedPerson, ConsentSubject, FilterExpression, OntologyObject, StorageProvider } from '@openfoundry/spi';
-import type { Caller, Standing } from '@openfoundry/storage-postgres';
+import type { AuditedPerson, ConsentSubject, FilterExpression, LinkPage, OntologyLink, OntologyObject, QueryOptions, StorageProvider } from '@openfoundry/spi';
+import type { Caller, LinksAsked, Standing, VisibleLinks } from '@openfoundry/storage-postgres';
 import type { FieldPermissions } from '@openfoundry/security';
 import type { Access } from '../access.js';
 import { Cursors } from '../graphql/cursors.js';
@@ -21,6 +21,29 @@ export interface Said {
   /** Whether somebody consents. Yes, if it is left out. */
   consents?: (person: ConsentSubject, caller: Caller) => boolean | Promise<boolean>;
   everyoneMay?: boolean;
+}
+
+type GetLinks = (id: string, linkType: string, direction: 'inbound' | 'outbound', options: QueryOptions) => Promise<Partial<LinkPage>>;
+/** The pages that PostgreSQL gives, from all links that there are. A place is the ID of a link. */
+async function linkedOver(getLinks: GetLinks, standing: (type: string, ids: string[]) => Promise<Map<string, Standing>>, ask: LinksAsked, ids: readonly string[]): Promise<Map<string, VisibleLinks>> {
+  const { linkType, direction, history = false, withheld = false, once = false, limit, offset = 0, after, count } = ask;
+  const pages = new Map<string, VisibleLinks>();
+  for (const id of new Set(ids)) {
+    const all: OntologyLink[] = [];
+    for (let cursor: string | undefined, more = true; more;) {
+      const page = await getLinks(id, linkType, direction, { includeDeleted: history, limit: 1000, ...(cursor !== undefined && { after: cursor }) });
+      all.push(...page.items ?? []);
+      [cursor, more] = [page.cursor, page.hasNextPage === true && page.cursor !== undefined];
+    }
+    const farOf = (link: OntologyLink): string => (direction === 'outbound' ? link._toId : link._fromId);
+    const stands = await standing(all[0]?.[direction === 'outbound' ? '_toType' : '_fromType'] as string, all.map(farOf));
+    const seen = all.filter((link, n) => (stands.get(farOf(link))?.is === 'allowed' || (withheld && stands.has(farOf(link)))) && (!once || all.findIndex((l) => farOf(l) === farOf(link)) === n));
+    const start = after === undefined ? offset : seen.findIndex((link) => link._id === after) + 1;
+    pages.set(id, {
+      links: seen.slice(start, start + limit).map((link) => ({ link, far: stands.get(farOf(link))!, place: link._id })), more: seen.length > start + limit, total: count ? seen.length : null,
+    });
+  }
+  return pages;
 }
 
 export function fakeAccess({ schema, storage, dataSubjects = new Map() }: World, { may = () => true, consents = () => true, everyoneMay = false }: Said = {}): Access {
@@ -55,6 +78,7 @@ export function fakeAccess({ schema, storage, dataSubjects = new Map() }: World,
     allowing: async (caller, type, ids) => new Map((await those(ids, (id) => consents({ type, id }, caller))).map((id) => [id, [{ type, id, ground: 'consent' as const }]])),
     subjects: async (caller, type, ids) => new Map((await all(caller, type, named(ids), { includeDeleted: true })).map((o) => [o._id, people(o)])),
     permits: async (caller, permission, type, id) => (await standing(caller, permission, type, [id])).has(id),
+    linked: (caller, ask, ids) => linkedOver((...args) => storage.getLinks({ tenantId: caller.tenantId, actorId: caller.userId }, ...args), (type, far) => standing(caller, 'viewer', type, far), ask, ids),
     change: async ({ tenantId, userId }, _changes, work) => {
       const txn = await storage.beginTransaction({ tenantId, actorId: userId });
       try {
@@ -91,7 +115,7 @@ export function fakeAccess({ schema, storage, dataSubjects = new Map() }: World,
 }
 
 /** For a test that says itself what storage answers: lists, searches and sums are what it says, and everything in them may be seen. */
-export function accessThrough(objects: Pick<ObjectManager, 'get' | 'query' | 'search' | 'aggregate'>, may: (type: string, id: string) => boolean = () => true): Access {
+export function accessThrough(objects: Pick<ObjectManager, 'get' | 'query' | 'search' | 'aggregate'>, may: (type: string, id: string) => boolean = () => true, links: () => Pick<LinkManager, 'getLinks'> = () => { throw new Error('This test has no links'); }): Access {
   const all = async (_caller: Caller, _type: string, ids: readonly string[]): Promise<Map<string, AuditedPerson[]>> => new Map(ids.map((id) => [id, []]));
   const access: Access = {
     everyoneMay: false,
@@ -100,6 +124,7 @@ export function accessThrough(objects: Pick<ObjectManager, 'get' | 'query' | 'se
     allowing: all,
     subjects: all,
     permits: async (_caller, _permission, type, id) => may(type, id),
+    linked: ({ tenantId, userId }, ask, ids) => linkedOver((...args) => links().getLinks(...args, { tenantId, actorId: userId }), (type, far) => access.standing({ tenantId, userId }, 'viewer', type, far), ask, ids),
     change: async () => { throw new Error('This test changes nobody\'s access'); },
     visible: ({ tenantId, userId }) => {
       const ctx = { tenantId, actorId: userId };

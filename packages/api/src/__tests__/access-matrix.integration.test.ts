@@ -179,7 +179,9 @@ async function world(hidden: string, reason: Reason, alone = false) {
   const context = (): ResolverContext => ({ requestContext: { ...mine, traceId: 'trace' }, user, deps });
   /** With labels in place of IDs and of the time of this run, which differ from one world to the next. Dates in the objects stay. */
   const text = (answer: unknown): string => [...names].reduce((s, [from, label]) => s.replaceAll(from, label), JSON.stringify(answer))
-    .replaceAll(mine.tenantId, 'tenant').replace(/20\d\d-\d\d-\d\dT[\d:.]+Z/g, 'time').replace(/"traceId":"[^"]*"/g, '"traceId":""');
+    .replaceAll(mine.tenantId, 'tenant').replace(/20\d\d-\d\d-\d\dT[\d:.]+Z/g, 'time').replace(/"traceId":"[^"]*"/g, '"traceId":""')
+    // How many came before says nothing to a client: real ones are encrypted.
+    .replace(/"cursor \d+"/g, '"cursor"');
   return { id, kept, set: set.id, deps, user, context, text, records, audited };
 }
 type World = Awaited<ReturnType<typeof world>>;
@@ -202,7 +204,8 @@ function selection(type: GraphQLObjectType, depth = 2): string {
     const own = typeNamed(type.name)?.fields.find((f) => f.name === field.name);
     if (own && typeNamed(own.type.name) && !has(own, 'link')) return [];
     if (!isObjectType(of)) return [field.name];
-    return depth > 0 ? [`${field.name} ${selection(of, depth - 1)}`] : [];
+    // The form of a page is no step further.
+    return depth > 0 ? [`${field.name} ${selection(of, /(Connection|Edge|PageInfo)$/.test(of.name) ? depth : depth - 1)}`] : [];
   });
   return `{ __typename ${fields.join(' ')} }`;
 }
@@ -332,8 +335,11 @@ function viewAsks(hidden: string): [string, Ask][] {
 type Json = Record<string, unknown>;
 const isEmpty = (value: unknown): boolean => value === null || (Array.isArray(value) && value.length === 0);
 /** A withheld object: its ID, that consent is why, and nothing else. */
+const isEmptyPage = (value: unknown): boolean => isDeepStrictEqual({ ...value as object, __typename: '' }, {
+  __typename: '', edges: [], pageInfo: { __typename: 'PageInfo', hasNextPage: false, hasPreviousPage: false, startCursor: null, endCursor: null }, totalCount: 0,
+});
 const isBlank = (value: unknown): boolean => typeof value === 'object' && value !== null && (value as Json)['_consentRestricted'] === true
-  && Object.entries(value).every(([key, v]) => (key === 'id' ? v === 'HIDDEN' : key === '_consentRestricted' || key === '__typename' || isEmpty(v)));
+  && Object.entries(value).every(([key, v]) => (key === 'id' ? v === 'HIDDEN' : key === '_consentRestricted' || key === '__typename' || isEmpty(v) || isEmptyPage(v)));
 
 /** The whole of what may be said to somebody who has permission and names an object that consent withholds. */
 function isRefusal(answer: unknown): boolean {
@@ -352,12 +358,20 @@ function isRefusal(answer: unknown): boolean {
   ].some((said) => isDeepStrictEqual(body, said)));
 }
 
+type Told = { edges: { node: unknown }[]; totalCount: number; pageInfo: Json };
 /** The answer without the blanks that a field with `showWithheld` has for those who are withheld: nowhere else may there be any. */
 function withoutTold(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutTold);
   if (typeof value !== 'object' || value === null) return value;
   const tells = typeNamed((value as Json)['__typename'] as string)?.fields.filter((f) => f.directives.some((d) => d.kind === 'link' && d.showWithheld)).map((f) => f.name) ?? [];
-  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, withoutTold(Array.isArray(v) && tells.includes(key) ? v.filter((one) => !isBlank(one)) : v)]));
+  const without = (page: Told): Told => {
+    const edges = page.edges.filter(({ node }) => !isBlank(node));
+    return {
+      ...page, edges, totalCount: page.totalCount - (page.edges.length - edges.length),
+      ...(edges.length === 0 && { pageInfo: { ...page.pageInfo, startCursor: null, endCursor: null } }),
+    };
+  };
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, withoutTold(v !== null && tells.includes(key) ? without(v as Told) : v)]));
 }
 
 /** Asks, and adds to `wrong` what the audit has too little or too much of. */

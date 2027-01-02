@@ -2,9 +2,8 @@
  * Shared utility functions for the API package.
  */
 
-import type { FilterExpression, OntologyLink, RequestContext } from '@openfoundry/spi';
+import type { FilterExpression } from '@openfoundry/spi';
 import { SYSTEM_FILTER_FIELDS } from '@openfoundry/spi';
-import type { LinkManager } from '@openfoundry/engine';
 import type { FieldDefinition } from '@openfoundry/odl';
 
 /** The most rows that storage gives for one query of objects or links, whatever limit is asked for. */
@@ -16,52 +15,6 @@ export function lowerFirst(s: string): string {
 }
 
 export { accessTypeName as toSnakeCase } from '@openfoundry/odl';
-
-/**
- * The links of one type from or to an object, oldest first, page by page until
- * the caller has enough. One page is not enough where links are left out after
- * reading: a history fills it with past records.
- *
- * Each page continues after the last link read (a getLinks cursor), so links
- * written or deleted between reads cannot shift a link past the walk, and the
- * provider decides hasNextPage in the same read as the page. The first page
- * has `pageSize` links, the next ones ten times as many as the one before, up
- * to what storage gives at once. A walk past maxPages, or a provider that
- * reports a next page without paging by cursor, throws rather than truncating
- * silently or looping forever.
- */
-export async function* linkPages(
-  linkManager: Pick<LinkManager, 'getLinks'>,
-  objectId: string,
-  linkType: string,
-  direction: 'outbound' | 'inbound',
-  options: { includeDeleted?: boolean; pageSize: number; maxPages?: number },
-  ctx: RequestContext,
-): AsyncGenerator<OntologyLink[], void, undefined> {
-  const maxPages = options.maxPages ?? 1000;
-  const seen = new Set<string>();
-  let limit = options.pageSize;
-  let after: string | undefined;
-  for (let page = 0; page < maxPages; page++) {
-    const result = await linkManager.getLinks(
-      objectId,
-      linkType,
-      direction,
-      { limit, includeDeleted: options.includeDeleted, ...(after !== undefined ? { after } : {}) },
-      ctx,
-    );
-    const fresh = result.items.filter((link) => !seen.has(link._id));
-    for (const link of fresh) seen.add(link._id);
-    yield fresh;
-    if (!result.hasNextPage || result.items.length === 0) return;
-    if (!result.cursor || fresh.length === 0) {
-      throw new Error(`linkPages: ${linkType} links of ${objectId} report a next page but do not page by cursor`);
-    }
-    after = result.cursor;
-    limit = Math.min(limit * 10, STORAGE_QUERY_MAX);
-  }
-  throw new Error(`linkPages: ${linkType} links of ${objectId} still report a next page after ${maxPages} pages`);
-}
 
 /**
  * Rename the type's primary field (e.g. `id`) to `_id` in a filter. Storage

@@ -11765,8 +11765,7 @@ components:
       properties:
         totalCount:
           type: integer
-          description: Matches across all pages that the caller may see. Null if a list has more than 10,000 objects. For links it
-            can be too low if there are more than 1,000
+          description: Matches across all pages that the caller may see. Null if there are more than 10,000
           nullable: true
         limit:
           type: integer
