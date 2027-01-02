@@ -208,3 +208,41 @@ meaning.types.Transaction.objectType.auditReads: nothing, and ours true
 meaning.types.Alert.objectType.auditReads: nothing, and ours true
 meaning.types.Case.objectType.auditReads: nothing, and ours true
 meaning.types.SuspiciousActivityReport.objectType.auditReads: nothing, and ours true
+graphql: Field CustomerConnection.totalCount changed type from Int! to Int.
+graphql: Field AccountConnection.totalCount changed type from Int! to Int.
+graphql: Field TransactionConnection.totalCount changed type from Int! to Int.
+graphql: Field AlertConnection.totalCount changed type from Int! to Int.
+graphql: Field CaseConnection.totalCount changed type from Int! to Int.
+graphql: Field SuspiciousActivityReportConnection.totalCount changed type from Int! to Int.
+graphql: Field PatientConnection.totalCount changed type from Int! to Int.
+graphql: Field WardConnection.totalCount changed type from Int! to Int.
+graphql: Field BedConnection.totalCount changed type from Int! to Int.
+graphql: Field ConsultantConnection.totalCount changed type from Int! to Int.
+graphql: Field StaffConnection.totalCount changed type from Int! to Int.
+graphql: Field DischargeRecordConnection.totalCount changed type from Int! to Int.
+graphql: Field TransferConnection.totalCount changed type from Int! to Int.
+graphql: Field SupplierConnection.totalCount changed type from Int! to Int.
+graphql: Field FacilityConnection.totalCount changed type from Int! to Int.
+graphql: Field ProductConnection.totalCount changed type from Int! to Int.
+graphql: Field PurchaseOrderConnection.totalCount changed type from Int! to Int.
+graphql: Field ShipmentConnection.totalCount changed type from Int! to Int.
+graphql: Field InventoryRecordConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field CustomerConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field AccountConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field TransactionConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field AlertConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field CaseConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field SuspiciousActivityReportConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field PatientConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field WardConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field BedConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field ConsultantConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field StaffConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field DischargeRecordConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field TransferConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field SupplierConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field FacilityConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field ProductConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field PurchaseOrderConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field ShipmentConnection.totalCount changed type from Int! to Int.
+packs of the last release: Field InventoryRecordConnection.totalCount changed type from Int! to Int.

@@ -38,11 +38,13 @@ export interface Missing { is: 'missing' }
 export interface Page<T> {
   items: T[];
   /** Of all that match and that the caller may see, as far as they were looked at. */
-  total: number;
+  total: number | null;
   /** Whether there are more. */
   more: boolean;
 }
 export interface Range { offset: number; limit: number }
+/** Where a page begins or ends, instead of an offset. */
+export type Place = Pick<QueryOptions, 'after' | 'before' | 'fromEnd'>;
 type OrderBy = QueryOptions['orderBy'];
 export type Direction = 'outbound' | 'inbound';
 
@@ -58,7 +60,7 @@ export type Given = readonly string[] | 'all' | 'none';
 export interface Reads {
   get(type: string, id: string, given?: Given): Promise<Shown | Withheld | Denied | Missing>;
   /** Names of fields are those of the type, as the client sent them. */
-  list(type: string, query: { filter?: FilterExpression; orderBy?: OrderBy; given?: Given; isExport?: boolean } & Range): Promise<Page<Shown>>;
+  list(type: string, query: { filter?: FilterExpression; orderBy?: OrderBy; given?: Given; isExport?: boolean; place?: Place; count?: boolean } & Range): Promise<Page<Shown> & { places: string[] }>;
   search(type: string, query: { query: string; fields?: string[]; filter?: FilterExpression; given?: Given } & Range): Promise<Page<Shown & { score: number }>>;
   /** `keysGiven`: whether the answer says what it was grouped by, for the audit. */
   aggregate(type: string, query: AggregateQuery, keysGiven?: boolean): Promise<AggregateResult>;
@@ -253,15 +255,15 @@ function make(all: ApiDependencies, request: Pick<ResolverContext, 'user' | 'req
       return { is: 'withheld', id, hidden: show(type, {} as OntologyObject).hidden };
     },
 
-    async list(typeName, { filter, orderBy, offset, limit, given = 'all', isExport = false }) {
+    async list(typeName, { filter, orderBy, offset, limit, given = 'all', isExport = false, place, count = true }) {
       const kind = isExport ? 'export' : 'list';
       const type = typeNamed(typeName);
       const fields = visibleFields(type);
       if (fields) await refuseHidden(type, kind, restrictedFieldNames([...fieldsOf(filter), ...(orderBy ?? []).map((o) => o.field)], fields, primaryOf(type)), 'filter or sort on');
       const order = mapPrimarySort(orderBy, primaryOf(type));
-      const { items, totalCount, hasNextPage } = await visible.query(type.name, filterOf(type, filter), { offset, limit, ...(order && { orderBy: order }) });
+      const { items, totalCount, hasNextPage, places } = await visible.query(type.name, filterOf(type, filter), { offset, limit, ...place, count: count ? 'bounded' : 'none', ...(order && { orderBy: order }) });
       await recordPage(kind, type, known(type, items), given);
-      return { items: items.map((object) => show(type, object)), total: totalCount, more: hasNextPage };
+      return { items: items.map((object) => show(type, object)), total: totalCount, more: hasNextPage, places };
     },
 
     async search(typeName, { query, fields: named, filter, offset, limit, given = 'all' }) {

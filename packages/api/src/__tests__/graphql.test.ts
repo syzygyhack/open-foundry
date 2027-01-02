@@ -17,11 +17,12 @@ import type { OntologyObject, ObjectPage } from '@openfoundry/spi';
 import type { ActionResult } from '@openfoundry/actions';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import { fakeTransactions } from './fake-transactions.js';
-import { buildConnection, encodeCursor, decodeCursor, resolvePagination } from '../graphql/pagination.js';
+import { buildConnection, encodeCursor, decodeCursor, pageAsked } from '../graphql/pagination.js';
+import type { PaginationArgs } from '../graphql/types.js';
 import { createOpenFoundryError, wrapError } from '../graphql/errors.js';
 import type { ApiDependencies, ResolverContext, AuthenticatedUserInfo } from '../graphql/types.js';
 import { FieldPermissions } from '@openfoundry/security';
-import { accessThrough, hiding } from './fake-access.js';
+import { accessThrough, hiding, testCursors } from './fake-access.js';
 
 // ─── NHS Acute ODL fixture ───
 
@@ -145,7 +146,7 @@ function createPatientObject(id: string, overrides: Record<string, unknown> = {}
 function createMockDeps(schema: ParsedSchema): ApiDependencies {
   const objectManager = {
     get: vi.fn(),
-    query: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false }),
+    query: vi.fn().mockResolvedValue({ items: [], totalCount: 0, hasNextPage: false, places: ['p1', 'p2'] }),
     create: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
@@ -161,6 +162,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     fields: new FieldPermissions(),
     grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     emergencies: {} as unknown as ApiDependencies['emergencies'],
+    cursors: testCursors(),
     authenticator: {} as unknown as ApiDependencies['authenticator'],
     manifestRegistry: {
       get: (name: string) => ({
@@ -354,6 +356,7 @@ describe('GraphQL API', () => {
         items: [createPatientObject('p-1'), createPatientObject('p-2')],
         totalCount: 3,
         hasNextPage: true,
+        places: ['p1', 'p2'],
       };
       queryMock.mockResolvedValue(page);
 
@@ -484,6 +487,7 @@ describe('GraphQL API', () => {
         items: [createPatientObject('p-1'), createPatientObject('p-2')],
         totalCount: 2,
         hasNextPage: false,
+        places: ['p1', 'p2'],
       });
 
       deps.fields = hiding('dateOfBirth');
@@ -507,6 +511,7 @@ describe('GraphQL API', () => {
         items: [createPatientObject('p-1'), createPatientObject('p-2')],
         totalCount: 3,
         hasNextPage: true,
+        places: ['p1', 'p2'],
       });
 
       const { resolvers } = generateResolvers(parsed, deps);
@@ -534,12 +539,13 @@ describe('GraphQL API', () => {
         items: [createPatientObject('p-3'), createPatientObject('p-4')],
         totalCount: 4,
         hasNextPage: false,
+        places: ['p1', 'p2'],
       });
 
       const { resolvers } = generateResolvers(parsed, deps);
       const ctx = createResolverContext(deps);
 
-      const afterCursor = encodeCursor(1);
+      const afterCursor = deps.cursors.of(ctx.requestContext.tenantId, 'Patient', null, null).seal('["t","p-2"]');
       const result = await Q(resolvers, 'patients')(
         null,
         { first: 2, after: afterCursor },
@@ -548,7 +554,7 @@ describe('GraphQL API', () => {
 
       const queryArgs = queryMock.mock.calls[0]!;
       expect(queryArgs[2]).toEqual(
-        expect.objectContaining({ limit: 2, offset: 2 }),
+        expect.objectContaining({ limit: 2, offset: 0, after: '["t","p-2"]' }),
       );
 
       expect(result.edges).toHaveLength(2);
@@ -758,47 +764,22 @@ describe('pagination utilities', () => {
     expect(() => decodeCursor('')).toThrow('Invalid cursor format');
   });
 
-  it('resolves first/after pagination', () => {
-    const afterCursor = encodeCursor(4);
-    const { offset, limit } = resolvePagination({ first: 10, after: afterCursor });
-    expect(offset).toBe(5);
-    expect(limit).toBe(10);
+  it('asks for the first ones or the last ones, 20 if nothing is said and at most 100', () => {
+    const open = (cursor: string) => `place of ${cursor}`;
+    const asked = (args: PaginationArgs) => pageAsked(args, open);
+    expect([asked({}), asked({ first: 500 }), asked({ first: 0 }), asked({ first: 3, after: 'c' })]).toEqual([{ limit: 20 }, { limit: 100 }, { limit: 0 }, { limit: 3, after: 'place of c' }]);
+    expect([asked({ last: 3 }), asked({ before: 'c' })]).toEqual([{ limit: 3, fromEnd: true }, { limit: 20, fromEnd: true, before: 'place of c' }]);
+    for (const wrong of [{ first: 1, last: 1 }, { first: 1, before: 'c' }, { last: 1, after: 'c' }, { first: -1 }, { last: -1 }]) {
+      expect(() => asked(wrong), JSON.stringify(wrong)).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+    }
   });
 
-  it('uses default page size when first not specified', () => {
-    const { limit } = resolvePagination({});
-    expect(limit).toBe(20);
-  });
-
-  it('caps page size at MAX_PAGE_SIZE', () => {
-    const { limit } = resolvePagination({ first: 500 });
-    expect(limit).toBe(100);
-  });
-
-  it('builds connection with correct structure', () => {
-    const items = ['a', 'b', 'c'];
-    const conn = buildConnection(items, 10, 5, true);
-
-    expect(conn.edges).toHaveLength(3);
-    expect(conn.edges[0]!.node).toBe('a');
-    expect(conn.edges[0]!.cursor).toBe(encodeCursor(5));
-    expect(conn.edges[2]!.cursor).toBe(encodeCursor(7));
-    expect(conn.totalCount).toBe(10);
-    expect(conn.pageInfo.hasNextPage).toBe(true);
-    expect(conn.pageInfo.hasPreviousPage).toBe(true);
-    expect(conn.pageInfo.startCursor).toBe(encodeCursor(5));
-    expect(conn.pageInfo.endCursor).toBe(encodeCursor(7));
-  });
-
-  it('builds empty connection', () => {
-    const conn = buildConnection([], 0, 0, false);
-
-    expect(conn.edges).toHaveLength(0);
-    expect(conn.totalCount).toBe(0);
-    expect(conn.pageInfo.hasNextPage).toBe(false);
-    expect(conn.pageInfo.hasPreviousPage).toBe(false);
-    expect(conn.pageInfo.startCursor).toBeNull();
-    expect(conn.pageInfo.endCursor).toBeNull();
+  it('says whether there are more in both directions', () => {
+    const page = { total: null, more: true, places: ['1', '2'] };
+    const info = (asked: ReturnType<typeof pageAsked>) => { const { hasNextPage, hasPreviousPage } = buildConnection(['a', 'b'], page, asked, String).pageInfo; return [hasNextPage, hasPreviousPage]; };
+    expect([info({ limit: 2 }), info({ limit: 2, after: 'x' }), info({ limit: 2, fromEnd: true }), info({ limit: 2, fromEnd: true, before: 'x' })]).toEqual([[true, false], [true, true], [false, true], [true, true]]);
+    expect(buildConnection(['a', 'b'], page, { limit: 2 }, (place) => `c${place}`)).toMatchObject({ edges: [{ node: 'a', cursor: 'c1' }, { node: 'b', cursor: 'c2' }], pageInfo: { startCursor: 'c1', endCursor: 'c2' }, totalCount: null });
+    expect(buildConnection([], { total: 0, more: false, places: [] }, { limit: 2 }, String)).toMatchObject({ edges: [], pageInfo: { startCursor: null, endCursor: null }, totalCount: 0 });
   });
 });
 
@@ -1071,7 +1052,7 @@ describe('GraphQL relationship resolvers', () => {
     const { access, auditWriter } = fakeTransactions(async () => undefined);
     Object.assign(deps, { access: { ...deps.access, ...access }, auditWriter });
     vi.mocked(deps.objectManager.query).mockResolvedValue(
-      { items: [{ _id: 'p-1' }], totalCount: 1, hasNextPage: false } as never);
+      { items: [{ _id: 'p-1' }], totalCount: 1, hasNextPage: false, places: ['p1', 'p2'] } as never);
     deps.grantAllowlist = new Map([['patient', new Set(['clinician'])]]);
     return { parsed, deps, add };
   }
@@ -1116,7 +1097,7 @@ describe('GraphQL recordConsent resolver', () => {
     const recordConsent = vi.fn().mockResolvedValue(undefined);
     deps.dataSubjects = new Map([['Patient', { purpose: 'DIRECT_CARE' }]]);
     deps.consentService = { recordConsent } as unknown as ApiDependencies['consentService'];
-    vi.mocked(deps.objectManager.query).mockResolvedValue({ items: [{ _id: 'p-1' }], totalCount: 1, hasNextPage: false } as never);
+    vi.mocked(deps.objectManager.query).mockResolvedValue({ items: [{ _id: 'p-1' }], totalCount: 1, hasNextPage: false, places: ['p1', 'p2'] } as never);
     Object.assign(deps, fakeTransactions(async () => undefined));
     return { parsed, deps, recordConsent };
   }

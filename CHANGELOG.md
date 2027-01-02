@@ -27,6 +27,10 @@ are called out under **Breaking changes**.
 - **A grant is for one user.** `user:*`, `user:` without an ID, and a user such as `ward:w1#assigned` are a `VALIDATION_ERROR`.
 - **The table `consent.opt_outs` is gone.** What was in it is in `access.opt_outs`, with the type of the person in `subject_type`.
 - **Three error codes that nothing gives any more are gone:** `AGGREGATE_TOO_LARGE`, `CONSENT_UNKNOWN` and `CONSENT_NOT_CONFIGURED`.
+- **`totalCount` of a list of objects is exact up to 10,000, and null above,** in GraphQL and REST. To count all that somebody may see took many seconds in a large database. Use `hasNextPage` to know whether there is more. FHIR leaves `total` out then.
+  GraphQL only counts if the query asks for `totalCount`.
+- **Cursors of lists in GraphQL are new.** One of v0.4 is refused, as is one of a list with another filter or order. `last` and `before` now work, and were ignored; together with `first` or `after` they are refused, and so is a negative number.
+- **What has no value comes last in every list,** also if it is sorted in descending order. Nothing can be sorted by a list, or by a field of the type `JSON` or `GeoPoint`.
 - **A read about a person fails if it cannot be audited,** as when the disk of the database is full. The audit now grows with each read: about 2 KB for a page of 20 patients. Nothing takes old records away.
 - **New audit records hold no values.** `audit.audit_records` has the columns `tenant_id`, `pack`, `pack_version`, `changes` and `code`: `changes` has the versions before and
   after, and the names of the fields that were written. The history has the values. `before`, `after` and `denialReason` are no longer in `detail`, nor are
@@ -413,7 +417,7 @@ are called out under **Breaking changes**.
 ### Security
 
 - **What somebody may see is decided by the query that reads it.** Lists, totals, searches and aggregates left out objects when more than 1,000 were involved, and a permission or consent that changed
-  in between could count as it was before. The total and the page of a list are still two questions, so that they can differ for a moment while somebody writes.
+  in between could count as it was before. The total and the page of a list of objects are read at one moment, so that they agree.
 - **An open subscription gets events of its own tenant only, and asks for consent at each.** The ID of an object in another tenant was enough to be told of its changes. Events of the platform name their tenant in the extension attribute `tenantid`; one without it, such as
   one of v0.4 that is still waiting in Redpanda, reaches no subscriber.
 - **An action asks for the consent of a person by type and ID.** Two types of people with the same ID shared one decision.
@@ -504,6 +508,10 @@ are called out under **Breaking changes**.
 
 ### Fixed
 
+- **Pages of a list in GraphQL no longer shift.** If an object was added or deleted while somebody paged, others came twice or not at all. A cursor is now a place in the order, and not a number of objects to skip. If the field that
+  a list is sorted by is changed meanwhile, that one object can still move. REST pages by `offset`, as before.
+- **Lists are fast for somebody who sees many objects.** The first page of 78,000 visible patients in a million took 4 seconds, and takes about 10 ms. To sort those by a field still takes seconds. The first start makes an index for each type, and nothing can be written meanwhile.
+- **A second gateway waits for the first one at an upgrade.** It gave up after about half a minute, which is too short if a large table gets an index.
 - **A gateway lives on when PostgreSQL restarts or fails over.** It ended when the database closed a connection that was not in use, or one between two queries of a transaction. Now it opens new ones, and only
   what was under way fails.
 - **Groups of an aggregate do not change places between pages.** Groups with the same value could be on two pages, and others on none.

@@ -54,8 +54,7 @@ import {
   encodeLinkCursor,
   decodeLinkCursor,
   assertCursorOrOffset,
-  OpenFoundryError,
-} from '@openfoundry/spi';
+  OpenFoundryError, assertOrder, fullOrder, MAX_COUNT, nameOfOrder, placeOf } from '@openfoundry/spi';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -86,6 +85,16 @@ function clone<T>(obj: T): T {
 // ---------------------------------------------------------------------------
 
 /** A Decimal as a number that is exact, and everything else as it is. */
+/** A time or a duration in a form that has their order, as their text has another one: `PT10H` is longer than `PT2H`. A month has 30 days, as in PostgreSQL. */
+function inTime(type: string | undefined, value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  // With the microseconds, which a Date does not have.
+  if (type === 'DateTime') return new Date(value).toISOString().slice(0, -1) + (/\.\d{3}(\d*)/.exec(value)?.[1] ?? '').padEnd(3, '0');
+  if (type !== 'Duration') return value;
+  const [, ...parts] = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?)?$/.exec(value) ?? [];
+  return [31_104_000, 2_592_000, 604_800, 86_400, 3600, 60, 1].reduce((sum, seconds, n) => sum + seconds * Number(parts[n] ?? 0), 0);
+}
+
 const exact = (value: unknown): unknown => (isDecimal(value) ? billionths(value) : value);
 
 function evaluateFilter(obj: Record<string, unknown>, filter: FilterExpression, decimals: ReadonlySet<string>): boolean {
@@ -751,34 +760,37 @@ export class MemoryStorageProvider implements StorageProvider {
       return evaluateFilter(obj as Record<string, unknown>, filter, decimals);
     });
 
-    const totalCount = items.length;
-
-    // Sorting
-    if (options?.orderBy) {
-      for (const sort of [...options.orderBy].reverse()) {
-        items.sort((a, b) => {
-          const read = (o: OntologyObject): unknown => (decimals.has(sort.field) ? exact(o[sort.field]) : o[sort.field]);
-          const aVal = read(a) as string;
-          const bVal = read(b) as string;
-          if (aVal === bVal) return 0;
-          if (aVal === undefined || aVal === null) return 1;
-          if (bVal === undefined || bVal === null) return -1;
-          const cmp = aVal < bVal ? -1 : 1;
-          return sort.direction === 'desc' ? -cmp : cmp;
-        });
+    const order = fullOrder(options?.orderBy);
+    assertOrder(this._guardSchema(), type, options?.orderBy);
+    const place = placeOf(options ?? {}, order);
+    const types = new Map(this._guardSchema()?.objectTypes.find((t) => t.name === type)?.properties.map((p) => [p.name, p.type]));
+    const compare = (a: Record<string, unknown>, b: Record<string, unknown>): number => {
+      for (const { field, direction } of order) {
+        const read = (o: Record<string, unknown>): unknown => (decimals.has(field) ? exact(o[field]) : inTime(types.get(field), o[field])) ?? null;
+        const [x, y] = [read(a) as string, read(b) as string];
+        if (x === y) continue;
+        if (x === null || y === null) return x === null ? 1 : -1;
+        return (x < y ? -1 : 1) * (direction === 'desc' ? -1 : 1);
       }
+      return 0;
+    };
+    items.sort(compare);
+    const total = items.length;
+
+    // Enforce maximum limit to prevent DoS (matches Postgres provider)
+    const limit = Math.min(options?.limit ?? 100, 1000);
+    const backwards = options?.before !== undefined || options?.fromEnd === true;
+    if (place) {
+      const there = Object.fromEntries(order.map(({ field }, n) => [field, place[n]]));
+      items = items.filter((o) => (backwards ? compare(o, there) < 0 : compare(o, there) > 0));
     }
-
-    // Pagination — enforce maximum limit to prevent DoS (matches Postgres provider)
-    const MAX_QUERY_LIMIT = 1000;
-    const offset = options?.offset ?? 0;
-    const limit = Math.min(options?.limit ?? 100, MAX_QUERY_LIMIT);
-    items = items.slice(offset, offset + limit);
-
+    const start = backwards ? Math.max(0, items.length - limit) : options?.offset ?? 0;
+    const page = items.slice(start, start + limit);
     return {
-      items: items.map((i) => clone(i)),
-      totalCount,
-      hasNextPage: offset + limit < totalCount,
+      items: page.map((i) => clone(i)),
+      totalCount: options?.count === 'none' || (options?.count === 'bounded' && total > MAX_COUNT) ? null : total,
+      hasNextPage: backwards ? start > 0 : start + limit < items.length,
+      places: page.map((o) => JSON.stringify([nameOfOrder(order), ...order.map(({ field }) => o[field] ?? null)])),
     };
   }
 

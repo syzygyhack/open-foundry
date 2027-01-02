@@ -30,7 +30,7 @@ import type {
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { FieldPermissions } from '@openfoundry/security';
-import { accessThrough } from './fake-access.js';
+import { accessThrough, testCursors } from './fake-access.js';
 
 // ─── Fixtures ───
 
@@ -168,6 +168,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     fields: new FieldPermissions(),
     grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     emergencies: {} as unknown as ApiDependencies['emergencies'],
+    cursors: testCursors(),
     authenticator: {} as unknown as ApiDependencies['authenticator'],
     consentService: { recordConsent: async () => undefined } as unknown as ApiDependencies['consentService'],
     dataSubjects: new Map(),

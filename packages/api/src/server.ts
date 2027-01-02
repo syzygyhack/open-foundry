@@ -52,6 +52,7 @@ import { createCdmRouter } from './cdm/index.js';
 import { generateRelationshipRoutes, grantableOf } from './relationships/router.js';
 import { generateConsentRoutes } from './consent/router.js';
 import { generateEmergencyRoutes } from './emergency/router.js';
+import { Cursors } from './graphql/cursors.js';
 import { checkConsentSettings } from './consent/settings.js';
 import { InMemorySubscribableEventBus, SubscriptionManager } from './subscriptions/index.js';
 import type { SubscribableEventBus } from './subscriptions/index.js';
@@ -436,6 +437,7 @@ async function main(): Promise<void> {
     auditWriter: securityAuditWriter,
     grants: new PostgresGrantStore(storage.pool),
     emergencies: new PostgresEmergencyStore(storage.pool),
+    cursors: new Cursors(await accessChecks.cursorKey()),
     grantAllowlist,
     granterRoles,
     consentRecorderRoles,

@@ -93,12 +93,21 @@ export interface QueryOptions {
   limit?: number;
   offset?: number;
   /**
-   * getLinks only: continue after the link a previous page's `cursor` names,
-   * in the same order (creation time, then ID). Unlike an offset, a cursor
-   * does not shift when links before it are deleted. Not combined with a
-   * non-zero offset. Opaque, and only valid with the provider that issued it.
+   * Continue after a place of a previous page: the `cursor` of a page of links, or one of the `places` of a
+   * page of objects that was read with the same `orderBy`. Unlike an offset it does not shift when something
+   * before it is added or deleted. Not combined with a non-zero offset. Opaque, and only valid with the
+   * provider that issued it.
    */
   after?: string;
+  /** queryObjects only: the page that ends just before this place. Not combined with `after` or an offset. */
+  before?: string;
+  /** queryObjects only: the last `limit` objects, in the same order as always. So it is with `before`. */
+  fromEnd?: boolean;
+  /**
+   * queryObjects only: whether `totalCount` is exact (if nothing is said), is null above MAX_COUNT, or is not
+   * counted and null.
+   */
+  count?: 'exact' | 'bounded' | 'none';
   orderBy?: { field: string; direction: 'asc' | 'desc' }[];
   includeDeleted?: boolean;
   asOfVersion?: number;
@@ -148,11 +157,18 @@ export interface BulkMutationError {
 // Pagination result types
 // ---------------------------------------------------------------------------
 
+/** Up to here a bounded total is exact. */
+export const MAX_COUNT = 10_000;
+
+/** In the order that was asked for, and then by creation time and ID. What has no value is last, in both directions. */
 export interface ObjectPage {
   items: OntologyObject[];
-  totalCount: number;
+  /** Of all pages. See `count`. */
+  totalCount: number | null;
+  /** Whether there are more in the direction in which the page was read: before it, with `before` or `fromEnd`. */
   hasNextPage: boolean;
-  cursor?: string;
+  /** Where each of the items stands, for `after` and `before`. It holds the values that the page is ordered by. */
+  places: string[];
 }
 
 export interface LinkPage {

@@ -308,7 +308,7 @@ describe('an object that an action reaches by itself', () => {
     it('is refused if a record there is gone, as nobody can tell whom it was about', async () => {
       await storage.createLink(T1, 'NoteOn', await create('Note', { name: 'n', about: second }), bed, {});
       const query = storage.queryObjects.bind(storage);
-      storage.queryObjects = async (ctx, type, ...rest) => (type === 'Note' ? { items: [], totalCount: 0, hasNextPage: false } : query(ctx, type, ...rest));
+      storage.queryObjects = async (ctx, type, ...rest) => (type === 'Note' ? { items: [], totalCount: 0, hasNextPage: false, places: [] } : query(ctx, type, ...rest));
       const effects = '{ type: deleteLink, linkType: NoteOn, filter: { to: bed }, permission: none }';
       expect(await run('OnBed', { bed }, { effects })).toBe('CONSENT_DENIED: It cannot be told whose consent is needed');
     });
@@ -322,7 +322,7 @@ describe('an object that an action reaches by itself', () => {
       };
       storage.queryObjects = async (_ctx, type, filter) => {
         const items = (filter as { value: string[] }).value.map((id) => ({ _id: id, _type: type, about: second }) as unknown as OntologyObject);
-        return { items, hasNextPage: false, totalCount: items.length };
+        return { items, hasNextPage: false, totalCount: items.length, places: [] };
       };
       refused.add(second);
       const effects = '{ type: deleteLink, linkType: NoteOn, filter: { to: bed }, expect: ALL, permission: none }';

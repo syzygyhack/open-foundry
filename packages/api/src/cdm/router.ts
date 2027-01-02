@@ -202,7 +202,7 @@ async function collectObjectRecords(
   isExport = false,
 ): Promise<CollectedRecords> {
   const mapping = findMappingBySourceType(NHS_ACUTE_CDM_PROFILE, sourceType)!;
-  const page = await readsFor(deps, caller).list(sourceType, { offset: 0, limit, given: fieldsOf(mapping), isExport });
+  const page = await readsFor(deps, caller).list(sourceType, { offset: 0, limit, given: fieldsOf(mapping), isExport, count: false });
   return { records: page.items.map(({ object }) => projectToCdm(object, mapping, NHS_ACUTE_CDM_PROFILE)), capped: page.more };
 }
 

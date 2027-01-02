@@ -16,6 +16,6 @@ export async function auditFailure(write: () => Promise<unknown>): Promise<void>
 
 /** Whether the tenant has this object, deleted or not: access to it can still be revoked, and a refusal outlives a person. */
 export async function isStored({ objectManager }: Pick<ApiDependencies, 'objectManager'>, { name }: ObjectType, id: string, ctx: RequestContext): Promise<boolean> {
-  const { items } = await objectManager.query(name, { field: '_id', operator: 'eq', value: id }, { limit: 1, offset: 0, includeDeleted: true }, ctx);
+  const { items } = await objectManager.query(name, { field: '_id', operator: 'eq', value: id }, { limit: 1, includeDeleted: true, count: 'none' }, ctx);
   return items.length > 0;
 }

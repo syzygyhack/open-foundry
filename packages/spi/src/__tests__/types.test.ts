@@ -212,6 +212,7 @@ describe('@openfoundry/spi type exports', () => {
       items: [],
       totalCount: 0,
       hasNextPage: false,
+      places: [],
     };
     expect(objPage.totalCount).toBe(0);
 

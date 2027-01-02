@@ -30,7 +30,7 @@ import type { FhirRequest } from '../fhir/router.js';
 import type { FhirPatient, FhirBundle, FhirEncounter, FhirOperationOutcome } from '../fhir/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
 import { FieldPermissions } from '@openfoundry/security';
-import { accessThrough } from './fake-access.js';
+import { accessThrough, testCursors } from './fake-access.js';
 import type { OntologyObject, RequestContext } from '@openfoundry/spi';
 import { linkPages } from '../utils.js';
 
@@ -105,6 +105,7 @@ function createMockDeps(): ApiDependencies {
     fields: new FieldPermissions(),
     grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     emergencies: {} as unknown as ApiDependencies['emergencies'],
+    cursors: testCursors(),
     authenticator: {} as unknown as ApiDependencies['authenticator'],
     consentService: { recordConsent: async () => undefined } as unknown as ApiDependencies['consentService'],
     dataSubjects: new Map(),

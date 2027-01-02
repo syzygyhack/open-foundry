@@ -157,7 +157,8 @@ function generateConnection(typeName: string): string {
     `type ${typeName}Connection {`,
     `  edges: [${typeName}Edge!]!`,
     `  pageInfo: PageInfo!`,
-    `  totalCount: Int!`,
+    '  """Exact up to 10,000, and null above."""',
+    `  totalCount: Int`,
     `}`,
     '',
     `type ${typeName}Edge {`,
@@ -207,7 +208,7 @@ function generateOrderBy(obj: ObjectType): string {
 
   const scalarFields = getScalarFields(obj.fields);
   for (const field of scalarFields) {
-    if (ORDERABLE_TYPES.has(field.type.name) || !BUILTIN_SCALARS.has(field.type.name)) {
+    if (!field.type.isList && (ORDERABLE_TYPES.has(field.type.name) || !BUILTIN_SCALARS.has(field.type.name))) {
       lines.push(`  ${field.name}: SortDirection`);
     }
   }

@@ -13,7 +13,7 @@ import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ParsedSchema } from '@openfoundry/odl';
 import type { ApiDependencies } from '../graphql/types.js';
 import { FieldPermissions } from '@openfoundry/security';
-import { accessThrough } from './fake-access.js';
+import { accessThrough, testCursors } from './fake-access.js';
 
 // Minimal schema for resolver generation
 const schema: ParsedSchema = {
@@ -57,6 +57,7 @@ function mockDeps(): ApiDependencies {
     fields: new FieldPermissions(),
     grants: {} as ApiDependencies['grants'],
     emergencies: {} as unknown as ApiDependencies['emergencies'],
+    cursors: testCursors(),
     consentService: {} as ApiDependencies['consentService'],
     linkManager: {} as ApiDependencies['linkManager'],
     actionExecutor: {} as ApiDependencies['actionExecutor'],

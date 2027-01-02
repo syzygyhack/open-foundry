@@ -22,7 +22,7 @@ import { accessSqlOf } from '../access.js';
 import { createCdmRouter, OBJECT_SOURCE_TYPES } from '../cdm/router.js';
 import { parsePostgresUrl } from '../config.js';
 import { createFhirRouter } from '../fhir/index.js';
-import { encodeCursor } from '../graphql/pagination.js';
+import type { Cursors } from '../graphql/cursors.js';
 import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { readsFor } from '../reads/index.js';
@@ -167,7 +167,7 @@ async function world(hidden: string, reason: Reason, alone = false) {
   const objectSetManager = new ObjectSetManager(new InMemoryObjectSetStore());
   const deps = {
     schema, storage, objectManager, objectSetManager, linkManager: new LinkManager({ storage, schema, eventEmitter } as never),
-    access, fields: new FieldPermissions(fieldPermissions), dataSubjects, manifestRegistry: new Map(),
+    access, cursors: numbered(), fields: new FieldPermissions(fieldPermissions), dataSubjects, manifestRegistry: new Map(),
     auditWriter: { writeAll: async (reads: AuditRecord[]) => { records.push(...reads); } },
   } as unknown as ApiDependencies;
   const set = await objectSetManager.create({
@@ -265,6 +265,17 @@ function graphOf(w: World): GraphQLSchema {
   return own;
 }
 
+/** In their order, as those of the gateway differ each time, and two answers are compared here. What is in one is encrypted: see `cursors.test.ts`. */
+function numbered(): Cursors {
+  const places: string[] = [];
+  return {
+    of: () => ({
+      seal: (place: string) => `cursor ${(places.includes(place) ? places.indexOf(place) : places.push(place) - 1)}`,
+      open: (cursor: string) => places[Number(cursor.slice('cursor '.length))]!,
+    }),
+  } as unknown as Cursors;
+}
+
 function graphqlAsks(hidden: string): [string, Ask][] {
   return Object.values(graph.getQueryType()!.getFields()).flatMap((field): [string, Ask][] => {
     const of = getNamedType(field.type);
@@ -281,7 +292,11 @@ function graphqlAsks(hidden: string): [string, Ask][] {
       }
       if (field.name.endsWith('Aggregate')) return [[name, asking(ask(() => '(fields: [{ field: "*", fn: COUNT, alias: "n" }])'), { shows })]];
       if (field.name.startsWith('search')) return [[name, asking(ask(() => '(query: "mark")'), { shows: shows && isSearched(type) })], [`${name} for the hidden one`, asking(ask(() => '(query: "HIDDEN")'), { shows: shows && isSearched(type) })]];
-      return [[name, asking(ask(() => ''), { shows })], [`${name}, first page of one`, ask(() => '(first: 1)')], [`${name}, second page of one`, asking(ask(() => `(first: 1, after: "${encodeCursor(0)}")`), { shows })]];
+      return [[name, asking(ask(() => ''), { shows })], [`${name}, first page of one`, ask(() => '(first: 1)')], [`${name}, second page of one`, asking(async (w) => {
+        const first = await graphql({ schema: graphOf(w), source: `{ page: ${field.name}(first: 1) { pageInfo { endCursor } } }`, contextValue: w.context() }) as unknown as { data: { page: { pageInfo: { endCursor: string } } } };
+        w.records.length = 0;
+        return ask(() => `(first: 1, after: "${first.data.page.pageInfo.endCursor}")`)(w);
+      }, { shows })]];
     }
     switch (field.name) {
       case 'availableTools': case 'objectSets': case 'cdmMetadata': return [[name, ask(() => '')]];

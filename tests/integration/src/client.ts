@@ -22,7 +22,7 @@ export interface GraphQLResponse<T = Record<string, unknown>> {
 export interface RestListResponse<T = Record<string, unknown>> {
   data: T[];
   pagination: {
-    totalCount: number;
+    totalCount: number | null;
     limit: number;
     offset: number;
     hasNextPage: boolean;

@@ -23,7 +23,7 @@ import { generateResolvers } from '../graphql/resolver-generator.js';
 import type { ApiDependencies, ResolverContext } from '../graphql/types.js';
 import { generateRestRoutes } from '../rest/route-generator.js';
 import { toOntologySchema } from '../storage-schema.js';
-import { fakeAccess } from './fake-access.js';
+import { fakeAccess, testCursors } from './fake-access.js';
 import { createFilteredSubscription, createIdFilteredSubscription, TENANT } from '../subscriptions/subscription-manager.js';
 
 const { schema, fieldPermissions, dataSubjects } = compilePacks(findPacks({ dirs: [resolve(import.meta.dirname, '../../../../domain-packs')] }));
@@ -68,7 +68,7 @@ async function setup(permissions: typeof fieldPermissions, given?: MemoryStorage
   const deps = {
     schema, storage, objectManager, linkManager: new LinkManager({ storage, schema, eventEmitter }),
     objectSetManager: new ObjectSetManager(new InMemoryObjectSetStore()),
-    access, fields: new FieldPermissions(permissions), dataSubjects, manifestRegistry: new Map(), auditWriter: { writeAll: async () => undefined },
+    access, cursors: testCursors(), fields: new FieldPermissions(permissions), dataSubjects, manifestRegistry: new Map(), auditWriter: { writeAll: async () => undefined },
   } as unknown as ApiDependencies;
 
   const routes = generateRestRoutes(schema, deps);

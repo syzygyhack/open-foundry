@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { FilterExpression } from '@openfoundry/spi';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PostgresStorageProvider } from '../../postgres-storage-provider.js';
 import { PostgresGrantStore } from '../grants.js';
 import { createAccessSql } from '../index.js';
@@ -117,6 +117,68 @@ describe.skipIf(!PG_TEST_URL)('PostgresAccess', () => {
     expect(await ids(every, [{ field: 'name', direction: 'desc' }])).toEqual([1, 3, 0, 2, 4].map((n) => consenting[n]));
   });
 
+  it('pages through all that the caller may see, and nothing else, whether that is little or much', async () => {
+    const annSees = [`p${PATIENTS - 1}`, `p${PATIENTS}`];
+    // Each from what was granted, and from the objects.
+    const forms = [access, new PostgresAccess(storage, createAccessSql({ rules, schema, sources, consent, dataSchema, accessSchema }), { few: 0 })];
+    for (const [form, caller, expected] of forms.flatMap((one) => [[one, ann, annSees], [one, all, consenting]] as const)) {
+      const visible = form.visible(caller);
+      for (const orderBy of [[], [{ field: 'name', direction: 'desc' as const }], [{ field: 'name', direction: 'asc' as const }, { field: '_id', direction: 'desc' as const }]]) {
+        const whole = (await visible.query('Patient', every, { orderBy, limit: 50 })).items.map((o) => o._id);
+        expect([...whole].sort()).toEqual([...expected].sort());
+        for (const [edge, backwards] of [['after', false], ['before', true]] as const) {
+          const pages: string[][] = [];
+          let place: string | undefined;
+          for (let more = true; more;) {
+            const page = await visible.query('Patient', every, { orderBy, limit: 2, count: 'bounded', ...(backwards && { fromEnd: true }), ...(place !== undefined && { [edge]: place }) });
+            expect([page.totalCount, page.items.length > 0]).toEqual([expected.length, true]);
+            expect(page.items.map((o) => (o as VisibleObject)._about?.[0]?.ground)).toEqual(page.items.map(() => 'consent'));
+            pages.push(page.items.map((o) => o._id));
+            place = backwards ? page.places[0] : page.places.at(-1);
+            more = page.hasNextPage;
+          }
+          expect((backwards ? pages.reverse() : pages).flat(), `${caller.userId}, ${edge}`).toEqual(whole);
+        }
+      }
+      // A place that somebody made up begins a page elsewhere, and opens nothing.
+      const from = await visible.query('Patient', every, { after: JSON.stringify(['_createdAt asc, _id asc', '2000-01-01 00:00:00+00', '']), limit: 50 });
+      expect(from.items.map((o) => o._id).sort()).toEqual([...expected].sort());
+    }
+  });
+
+  it('counts up to 10,000, and the page is of the same moment', async () => {
+    const other = { tenantId: 't3', actorId: 'test' };
+    const add = (from: number, to: number) => storage.pool.query(`INSERT INTO "${dataSchema}"."patient" ("_tenant_id", "_id", "_type", "name") SELECT 't3', 'q' || n, 'Patient', 'x' FROM generate_series($1::int, $2::int) n`, [from, to]);
+    const total = async (count: 'exact' | 'bounded' | 'none') => (await storage.queryObjects(other, 'Patient', every, { limit: 1, count })).totalCount;
+    await add(1, 2);
+    // Somebody adds one between the total and the page.
+    const mine = await storage.pool.connect();
+    const real = mine.query.bind(mine) as (...args: unknown[]) => Promise<unknown>;
+    let added = 0;
+    mine.query = (async (...args: unknown[]) => {
+      const answer = await real(...args);
+      if (/count\(/.test(String(args[0]))) { added += 1; await add(3, 3); }
+      return answer;
+    }) as never;
+    const connect = vi.spyOn(storage.pool, 'connect').mockImplementationOnce(async () => mine);
+    const page = await storage.queryObjects(other, 'Patient', every, { count: 'bounded' });
+    connect.mockRestore();
+    mine.query = real as never;
+    expect([added, page.totalCount, page.items.length]).toEqual([1, 2, 2]);
+    await add(4, 10_000);
+    expect([await total('bounded'), await total('exact'), await total('none')]).toEqual([10_000, 10_000, null]);
+    await add(10_001, 10_001);
+    expect([await total('bounded'), await total('exact')]).toEqual([null, 10_001]);
+  });
+
+  it('looks for one object by its ID where that is quick, also before the table has statistics', async () => {
+    const { rows } = await storage.pool.query<{ 'QUERY PLAN': string }>(`EXPLAIN SELECT 1 FROM "${dataSchema}"."patient" WHERE "_tenant_id" = 't1' AND "_id" = 'p7' AND "_deleted_at" IS NULL`);
+    const plan = rows.map((row) => row['QUERY PLAN']).join('\n');
+    expect(plan).toContain('patient_pkey');
+    const { rows: indexes } = await storage.pool.query(`SELECT 1 FROM pg_indexes WHERE schemaname = $1 AND indexname = '_page_patient'`, [dataSchema]);
+    expect(indexes).toHaveLength(1);
+  });
+
   it('searches what the caller may see', async () => {
     const found = await access.visible(all).search('Patient', { query: 'even', fields: ['name'], limit: 2, offset: 0 });
     expect([found.hits.map((h) => h.object._id), found.totalCount, found.hasNextPage]).toEqual([[consenting[0], consenting[2]], 3, true]);
@@ -178,13 +240,17 @@ describe.skipIf(!PG_TEST_URL)('PostgresAccess', () => {
       const visible = new PostgresAccess(storage, createAccessSql({ rules, schema, sources, consent, dataSchema, accessSchema }), { few }).visible(all);
       asked.length = 0;
       const { items, totalCount } = await visible.query('Patient', every, { limit: 10 });
+      const again = await visible.query('Patient', every, { limit: 10, count: 'none' });
+      expect(again.items).toEqual(items);
+      const listFromGrants = asked.some((sql) => sql.includes('"_found"'));
+      asked.length = 0;
       const searched = (await visible.search('Patient', { query: 't1', limit: 10 })).hits.map((h) => h.object._id);
       expect(searched).toEqual(items.map((o) => o._id));
-      return { ids: items.map((o) => o._id), totalCount, fromGrants: asked.some((sql) => sql.includes('COUNT(*)') && sql.includes('ARRAY(')) };
+      return { ids: items.map((o) => o._id), totalCount, fromGrants: asked.some((sql) => sql.includes('COUNT(*)') && sql.includes('ARRAY(')), listFromGrants };
     };
-    expect(await startsAt(SMALL)).toEqual({ ids: consenting, totalCount: 5, fromGrants: true });
-    expect(await startsAt(PATIENTS)).toEqual({ ids: consenting, totalCount: 5, fromGrants: true });
-    expect(await startsAt(PATIENTS - 1)).toEqual({ ids: consenting, totalCount: 5, fromGrants: false });
+    expect(await startsAt(SMALL)).toEqual({ ids: consenting, totalCount: 5, fromGrants: true, listFromGrants: true });
+    expect(await startsAt(PATIENTS)).toEqual({ ids: consenting, totalCount: 5, fromGrants: true, listFromGrants: true });
+    expect(await startsAt(PATIENTS - 1)).toEqual({ ids: consenting, totalCount: 5, fromGrants: false, listFromGrants: false });
   });
 
   it('changes who may see what under the access lock, alone if it takes something away', async () => {

@@ -105,6 +105,14 @@ describe.skipIf(!PG_TEST_URL)('the tables of the platform itself', () => {
     await provider.pool.query('DROP TABLE access.emergency');
     await provider.applySchema(ctx, schema);
     expect((await provider.pool.query('SELECT 1 FROM access.emergency')).rows).toEqual([]);
+    // Nor does a key for cursors that is gone stop a gateway.
+    const { PostgresAccess } = await import('../access/index.js');
+    const gateways = [1, 2].map(() => new PostgresAccess(provider, {} as never));
+    const key = await gateways[0]!.cursorKey();
+    expect([key.length, await gateways[1]!.cursorKey()]).toEqual([32, key]);
+    await provider.pool.query('DELETE FROM access.cursor_key');
+    const [one, two] = await Promise.all(gateways.map((g) => g.cursorKey()));
+    expect([one!.equals(two!), one!.equals(key)]).toEqual([true, false]);
     // And so is a column with its index, in a table that refuses to change records.
     await provider.pool.query('ALTER TABLE audit.audit_records DROP COLUMN objects');
     await provider.applySchema(ctx, schema);

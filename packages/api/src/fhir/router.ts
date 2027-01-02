@@ -112,10 +112,10 @@ const readsOf = (deps: ApiDependencies, { user }: FhirRequest): Reads => readsFo
   user, requestContext: { tenantId: user.tenantId, actorId: user.id, traceId: getTraceId() ?? newId() },
 });
 
-/** Answers with resources, of which there are `total`. */
-function bundleOf(kind: string, resources: (FhirResource & { id?: string })[], total: number, baseUrl: string): FhirResponse {
+/** Answers with resources, of which there are `total`. It is left out if nobody counted so far, as FHIR has no null. */
+function bundleOf(kind: string, resources: (FhirResource & { id?: string })[], total: number | null, baseUrl: string): FhirResponse {
   const entry = resources.map((resource) => ({ fullUrl: baseUrl ? `${baseUrl}/${kind}/${resource.id}` : undefined, resource }));
-  const body: FhirBundle = { resourceType: 'Bundle', type: 'searchset', total, entry: entry.length > 0 ? entry : undefined };
+  const body: FhirBundle = { resourceType: 'Bundle', type: 'searchset', ...(total !== null && { total }), entry: entry.length > 0 ? entry : undefined };
   return { status: 200, headers: fhirHeaders(), body };
 }
 

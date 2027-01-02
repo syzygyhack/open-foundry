@@ -575,7 +575,8 @@ type Customer {
 type CustomerConnection {
   edges: [CustomerEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type CustomerEdge {
@@ -636,7 +637,8 @@ type Account {
 type AccountConnection {
   edges: [AccountEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type AccountEdge {
@@ -696,7 +698,8 @@ type Transaction {
 type TransactionConnection {
   edges: [TransactionEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type TransactionEdge {
@@ -762,7 +765,8 @@ type Alert {
 type AlertConnection {
   edges: [AlertEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type AlertEdge {
@@ -827,7 +831,8 @@ type Case {
 type CaseConnection {
   edges: [CaseEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type CaseEdge {
@@ -884,7 +889,8 @@ type SuspiciousActivityReport {
 type SuspiciousActivityReportConnection {
   edges: [SuspiciousActivityReportEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type SuspiciousActivityReportEdge {
@@ -946,7 +952,8 @@ type Patient {
 type PatientConnection {
   edges: [PatientEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type PatientEdge {
@@ -1004,7 +1011,8 @@ type Ward {
 type WardConnection {
   edges: [WardEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type WardEdge {
@@ -1051,7 +1059,8 @@ type Bed {
 type BedConnection {
   edges: [BedEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type BedEdge {
@@ -1097,7 +1106,8 @@ type Consultant {
 type ConsultantConnection {
   edges: [ConsultantEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type ConsultantEdge {
@@ -1143,7 +1153,8 @@ type Staff {
 type StaffConnection {
   edges: [StaffEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type StaffEdge {
@@ -1192,7 +1203,8 @@ type DischargeRecord {
 type DischargeRecordConnection {
   edges: [DischargeRecordEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type DischargeRecordEdge {
@@ -1243,7 +1255,8 @@ type Transfer {
 type TransferConnection {
   edges: [TransferEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type TransferEdge {
@@ -1298,7 +1311,8 @@ type Supplier {
 type SupplierConnection {
   edges: [SupplierEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type SupplierEdge {
@@ -1358,7 +1372,8 @@ type Facility {
 type FacilityConnection {
   edges: [FacilityEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type FacilityEdge {
@@ -1415,7 +1430,8 @@ type Product {
 type ProductConnection {
   edges: [ProductEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type ProductEdge {
@@ -1472,7 +1488,8 @@ type PurchaseOrder {
 type PurchaseOrderConnection {
   edges: [PurchaseOrderEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type PurchaseOrderEdge {
@@ -1536,7 +1553,8 @@ type Shipment {
 type ShipmentConnection {
   edges: [ShipmentEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type ShipmentEdge {
@@ -1598,7 +1616,8 @@ type InventoryRecord {
 type InventoryRecordConnection {
   edges: [InventoryRecordEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  """Exact up to 10,000, and null above."""
+  totalCount: Int
 }
 
 type InventoryRecordEdge {

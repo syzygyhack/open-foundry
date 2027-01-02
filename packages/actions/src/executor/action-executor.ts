@@ -97,7 +97,7 @@ class ReadOnce implements Reader {
     for (let i = 0; i < missing.length; i += MAX_LIST) {
       const some = missing.slice(i, i + MAX_LIST);
       const { items } = await this.storage.queryObjects(
-        this.ctx, type, { field: '_id', operator: 'in', value: some }, { limit: some.length, offset: 0, includeDeleted: true },
+        this.ctx, type, { field: '_id', operator: 'in', value: some }, { limit: some.length, includeDeleted: true, count: 'none' },
       );
       if (items.length < some.length) return undefined;
       known.push(...items);

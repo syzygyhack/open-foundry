@@ -22,7 +22,7 @@ import { mapErrorToHttpStatus, createRestErrorResponse, wrapErrorToRest } from '
 import type { RestRequest, RestRoute } from '../rest/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 import { FieldPermissions } from '@openfoundry/security';
-import { accessThrough, hiding } from './fake-access.js';
+import { accessThrough, hiding, testCursors } from './fake-access.js';
 
 // ─── NHS Acute ODL fixture ───
 
@@ -164,6 +164,7 @@ function createMockDeps(schema: ParsedSchema): ApiDependencies {
     fields: new FieldPermissions(),
     grants: { add: async () => undefined, remove: async () => undefined } as unknown as ApiDependencies['grants'],
     emergencies: {} as unknown as ApiDependencies['emergencies'],
+    cursors: testCursors(),
     authenticator: {} as unknown as ApiDependencies['authenticator'],
     manifestRegistry: {
       get: (name: string) => ({
@@ -278,6 +279,7 @@ describe('REST API', () => {
         items: [createPatientObject('p-1'), createPatientObject('p-2')],
         totalCount: 3,
         hasNextPage: true,
+        places: ['p1', 'p2'],
       };
       queryMock.mockResolvedValue(page);
 

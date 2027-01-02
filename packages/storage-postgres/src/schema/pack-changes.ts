@@ -254,6 +254,16 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
       else for (const i of tables.get(table)!.indexes) if (i.name.startsWith('_ref_') && i.live && !i.unique && i.columns.join() === `_tenant_id,${column}`) todo(`DROP INDEX ${pgIdent(dataSchema)}.${quoted(i.name)}`);
     }
   };
+  /**
+   * For lists, which are read in this order: without it, a page of somebody who sees many needs all of them sorted. Deleted ones
+   * are in it too. Of an index of some rows PostgreSQL knows nothing until the table has statistics, takes it for tiny, and looks
+   * for a single ID there, for which it reads all of the tenant.
+   */
+  const pages = (table: string): void => {
+    const columns = ['_tenant_id', '_created_at', '_id'];
+    if (tables.get(table)!.indexes.some((i) => !i.partial && !i.unique && i.columns.join() === columns.join())) return;
+    todo(`CREATE INDEX ${quoted(nameFor(`_page_${table}`))} ON ${at(table)} (${columns.map(quoted).join(', ')})`);
+  };
   const liveEnds = (table: string, cardinality: LinkTypeDefinition['cardinality']): void => {
     const types = ['_type', '_from_type', '_to_type'];
     // Where an object can have one such link only, the unique index leads to it.
@@ -294,6 +304,7 @@ export async function planChanges(q: Queryable, ontology: OntologySchema, dataSc
     if (isNew) await newIndexes(type, table);
     else await indexesOf(type, table);
     references(table, type.properties);
+    pages(table);
   }
   for (const type of ontology.linkTypes) {
     const table = physicalName(snakeCase(type.name));

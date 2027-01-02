@@ -23,7 +23,7 @@ import type { ActionActor, ActionContext } from '@openfoundry/actions';
 import type { GraphQLResolveInfo } from 'graphql';
 import { PubSub } from 'graphql-subscriptions';
 import type { ApiDependencies, ResolverContext, PaginationArgs } from './types.js';
-import { resolvePagination, buildConnection, decodeCursor } from './pagination.js';
+import { buildConnection, decodeCursor, pageAsked } from './pagination.js';
 import { lowerCased, readsFor, toJson } from '../reads/index.js';
 import { createOpenFoundryError, wrapError } from './errors.js';
 import { selected } from './selection.js';
@@ -281,9 +281,15 @@ function generateQueryResolvers(
     info?: GraphQLResolveInfo,
   ) => {
     try {
-      const { offset, limit } = resolvePagination(args);
-      const page = await readsFor(deps, ctx).list(obj.name, { filter: convertFilter(args.filter), orderBy: convertOrderBy(args.orderBy), offset, limit, given: selected(info, 'edges', 'node') });
-      return buildConnection(page.items.map((item) => toJson(obj, item)), page.total, offset, page.more);
+      const orderBy = convertOrderBy(args.orderBy);
+      const { seal, open } = deps.cursors.of(ctx.requestContext.tenantId, obj.name, args.filter ?? null, orderBy ?? null);
+      const asked = pageAsked(args, open);
+      const { limit, ...place } = asked;
+      const wanted = selected(info);
+      const page = await readsFor(deps, ctx).list(obj.name, {
+        filter: convertFilter(args.filter), orderBy, offset: 0, limit, place, given: selected(info, 'edges', 'node'), count: wanted === 'all' || wanted.includes('totalCount'),
+      });
+      return buildConnection(page.items.map((item) => toJson(obj, item)), page, asked, seal);
     } catch (err) {
       throw wrapError(err, ctx.requestContext.traceId);
     }

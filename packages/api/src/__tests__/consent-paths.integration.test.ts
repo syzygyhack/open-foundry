@@ -15,7 +15,6 @@ import { compilePacks, findPacks } from '@openfoundry/packs';
 import { FieldPermissions } from '@openfoundry/security';
 import { createCdmRouter } from '../cdm/index.js';
 import { createFhirRouter } from '../fhir/index.js';
-import { encodeCursor } from '../graphql/pagination.js';
 import { createSecurityLayer } from '../config.js';
 import { readsFor } from '../reads/index.js';
 import { createIdFilteredSubscription, TENANT } from '../subscriptions/subscription-manager.js';
@@ -134,8 +133,28 @@ describe.skipIf(!PG_TEST_URL)('consent on the NHS pack', () => {
     expect(await wardAfterEvent(next)).toBe(ward);
   });
 
+  it('counts only if the query asks for it, and says nothing of more than 10,000', async () => {
+    const { visible } = env.deps.access;
+    const counted: unknown[] = [];
+    const spied = (many: boolean) => Object.assign(env.deps.access, { visible: (...caller: Parameters<typeof visible>) => {
+      const real = visible.apply(env.deps.access, caller);
+      return { ...real, query: async (...args: Parameters<typeof real.query>) => { counted.push(args[2]?.count); const page = await real.query(...args); return many ? { ...page, totalCount: null } : page; } };
+    } });
+    try {
+      spied(false);
+      const fields = (name: string, sub: string[] = []) => ({ fieldNodes: [{ kind: 'Field', name: { value: name }, selectionSet: { selections: sub.map((value) => ({ kind: 'Field', name: { value } })) } }], fragments: {}, variableValues: {} });
+      expect((await env.resolvers.Query.patients(null, {}, env.context(), fields('patients', ['totalCount']))).totalCount).toBe(1);
+      expect((await env.resolvers.Query.patients(null, {}, env.context(), fields('patients', ['edges']))).totalCount).toBe(null);
+      expect(counted).toEqual(['bounded', 'none']);
+      spied(true);
+      const { body } = (await createFhirRouter({ deps: env.deps })({ method: 'GET', path: 'Patient', query: { birthdate: '1950-01-01' }, user: env.user } as never)) as { body: object };
+      expect([Object.hasOwn(body, 'total'), Object.hasOwn(body, 'entry')]).toEqual([false, true]);
+    } finally { Object.assign(env.deps.access, { visible }); }
+  });
+
   it('makes up no total for a page past the end', async () => {
-    const past = await env.resolvers.Query.patients(null, { first: 10, after: encodeCursor(1199) }, env.context());
+    const { pageInfo } = await env.resolvers.Query.patients(null, { first: 10 }, env.context());
+    const past = await env.resolvers.Query.patients(null, { first: 10, after: pageInfo.endCursor }, env.context());
     expect([past.edges, past.totalCount, past.pageInfo.hasNextPage]).toEqual([[], 1, false]);
   });
 

@@ -16,13 +16,14 @@ import type {
   ObjectPage,
   DateTime,
 } from '@openfoundry/spi';
-import { newId, OpenFoundryError } from '@openfoundry/spi';
+import { fullOrder, MAX_COUNT, nameOfOrder, newId, OpenFoundryError, placeOf, SchemaGuardError } from '@openfoundry/spi';
 import type { VisibleRows } from '../access/postgres-access.js';
 import { columnValue, fromColumn } from '../column-value.js';
 import { snakeCase, pgIdent, fieldCol } from '../schema/type-mapping.js';
 
 import { filterToSql } from './filter-to-sql.js';
 import { PgTransaction, resolveQueryable, withTransaction } from '../transactions/index.js';
+import type { Queryable } from '../transactions/index.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -369,39 +370,96 @@ export async function queryObjects(
   }
   const allParams = [...baseParams, ...filterFragment.params];
 
-  const whereClause = whereClauses.join(' AND ');
+  const order = fullOrder(options?.orderBy);
+  const place = placeOf(options ?? {}, order);
+  const backwards = options?.before !== undefined || options?.fromEnd === true;
+  const columns = order.map(({ field, direction }): OrderColumn => ({ sql: fieldCol(field), descending: (direction === 'desc') !== backwards, always: field === '_createdAt' || field === '_id' }));
+  const params = [...allParams];
+  const bind = (value: unknown): string => `$${params.push(value)}`;
+  const from = place ? [beyond(columns, place, bind, backwards)] : [];
 
-  // Count query for totalCount
-  const countSql = `SELECT COUNT(*) AS cnt FROM ${table} WHERE ${whereClause}`;
-  const countResult = await q.query(countSql, allParams);
-  const totalCount = parseInt(String((countResult.rows[0] as Record<string, unknown>)['cnt']), 10);
+  // PERF-01: enforce maximum limit to prevent DoS
+  const limit = Math.min(options?.limit ?? 100, 1000);
+  const range = `LIMIT ${bind(limit + 1)} OFFSET ${bind(options?.offset ?? 0)}`;
+  const orderBy = (names: readonly string[]): string => `ORDER BY ${columns.map(({ descending, always }, n) => (
+    // What has no value is last, and so first if the list is read from its end.
+    `${names[n]} ${descending ? 'DESC' : 'ASC'}${always ? '' : ` NULLS ${backwards ? 'FIRST' : 'LAST'}`}`)).join(', ')}`;
+  // As text, which has every digit that the database has. A day, a time or a number would lose some on the way through JavaScript.
+  const what = `"o".*${rows ? `, ${rows.people} AS "_about"` : ''}, to_jsonb(ARRAY[${bind(nameOfOrder(order))}::text, ${columns.map(({ sql }) => `"o".${sql}::text`).join(', ')}])::text AS "_place"`;
+  let pageSql = `SELECT ${what} FROM ${table} WHERE ${[...whereClauses, ...from].join(' AND ')} ${orderBy(columns.map(({ sql }) => `"o".${sql}`))} ${range}`;
+  if (rows?.granted) {
+    // All that was granted is found and sorted first. Consent is asked in that order, and only until the page is full.
+    const keys = columns.map((_, n) => `"k${n}"`);
+    const found = `SELECT "o"."_id" AS "id", ${columns.map(({ sql }, n) => `"o".${sql} AS ${keys[n]}`).join(', ')} FROM ${table} WHERE ${[...whereClauses.filter((one) => one !== rows.condition), rows.granted.among, ...from].join(' AND ')}`;
+    const row = `SELECT ${what} FROM ${table} WHERE "o"."_tenant_id" = $1 AND "o"."_id" = "_f"."id" AND ${rows.granted.allows} OFFSET 0`;
+    pageSql = `WITH "_found" AS MATERIALIZED (${found}) SELECT "_p".* FROM (SELECT * FROM "_found" ${orderBy(keys)} OFFSET 0) "_f", LATERAL (${row}) "_p" ${orderBy(keys.map((key) => `"_f".${key}`))} ${range}`;
+  }
+  const all = `FROM ${table} WHERE ${whereClauses.join(' AND ')}`;
+  const count = options?.count ?? 'exact';
+  const countSql = count === 'bounded' ? `SELECT count(*)::int AS cnt FROM (SELECT 1 ${all} LIMIT ${MAX_COUNT + 1}) "_n"` : `SELECT count(*)::bigint AS cnt ${all}`;
 
-  // Order by
-  const orderParts = (options?.orderBy ?? []).map(
-    (o) => `${fieldCol(o.field)} ${o.direction === 'desc' ? 'DESC' : 'ASC'}`,
-  );
-  // Which rows a caller may see can be found in two ways, which must not change what is on a page.
-  if (rows) orderParts.push('"_created_at"', '"_id"');
-  const orderClause = orderParts.length > 0 ? ` ORDER BY ${orderParts.join(', ')}` : '';
-
-  // Pagination — PERF-01: enforce maximum limit to prevent DoS
-  const MAX_QUERY_LIMIT = 1000;
-  const limit = Math.min(options?.limit ?? 100, MAX_QUERY_LIMIT);
-  const offset = options?.offset ?? 0;
-  const paginationParams = [...allParams, limit, offset];
-  const limitParam = `$${allParams.length + 1}`;
-  const offsetParam = `$${allParams.length + 2}`;
-
-  const dataSql = `SELECT *${rows ? `, ${rows.people} AS "_about"` : ''} FROM ${table} WHERE ${whereClause}${orderClause} LIMIT ${limitParam} OFFSET ${offsetParam}`;
-  const dataResult = await q.query(dataSql, paginationParams);
-
-  const items = (dataResult.rows as Record<string, unknown>[]).map(({ _about, ...row }) => ({ ...rowToObject(row), ...(rows && { _about }) }));
-
-  return {
-    items,
-    totalCount,
-    hasNextPage: offset + limit < totalCount,
+  const read = async (on: Queryable): Promise<ObjectPage> => {
+    const total = count === 'none' ? null : Number((await on.query<{ cnt: string }>(countSql, allParams)).rows[0]!.cnt);
+    const found = (await on.query<Record<string, unknown>>(pageSql, params)).rows;
+    // One more than asked for says that there are more.
+    const page = found.slice(0, limit);
+    if (backwards) page.reverse();
+    return {
+      items: page.map(({ _about, _place, ...row }) => ({ ...rowToObject(row), ...(rows && { _about }) })),
+      totalCount: total !== null && count === 'bounded' && total > MAX_COUNT ? null : total,
+      hasNextPage: found.length > limit,
+      places: page.map((row) => row['_place'] as string),
+    };
   };
+  try {
+    return await (tx || count === 'none' ? read(q) : inSnapshot(pool, read));
+  } catch (err) {
+    // A value of the place that is none of the type of its column.
+    if (place && typeof (err as { code?: unknown }).code === 'string' && /^22/.test((err as { code: string }).code)) throw new SchemaGuardError('VALIDATION_ERROR', 'This is no place in a list with this order');
+    throw err;
+  }
+}
+
+interface OrderColumn {
+  sql: string;
+  descending: boolean;
+  /** It has a value in every row. */
+  always: boolean;
+}
+
+/** What comes after this place, in the order in which the list is read. Columns can be empty and go in different directions, so each is compared by itself. */
+function beyond(columns: readonly OrderColumn[], place: readonly unknown[], bind: (value: unknown) => string, backwards: boolean): string {
+  const [first, ...others] = columns;
+  const [value, ...rest] = place;
+  const column = `"o".${first!.sql}`;
+  const than = first!.descending ? '<' : '>';
+  if (first!.always && others.length === 1 && others[0]!.always && others[0]!.descending === first!.descending) {
+    // Creation time and ID together, as an index has them.
+    return `(${column}, "o".${others[0]!.sql}) ${than} (${bind(value)}, ${bind(rest[0])})`;
+  }
+  const isEmpty = value === null;
+  const at = isEmpty ? undefined : bind(value);
+  // Read from the end, what is empty came first.
+  const later = isEmpty ? (backwards ? `${column} IS NOT NULL` : 'FALSE') : `${column} ${than} ${at}${first!.always || backwards ? '' : ` OR ${column} IS NULL`}`;
+  if (others.length === 0) return `(${later})`;
+  return `(${later} OR (${isEmpty ? `${column} IS NULL` : `${column} = ${at}`} AND ${beyond(others, rest, bind, backwards)}))`;
+}
+
+/** Several reads of one moment. */
+async function inSnapshot<T>(pool: Pool, read: (on: Queryable) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  let broken: Error | undefined;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const result = await read(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch((lost: Error) => { broken = lost; });
+    throw err;
+  } finally {
+    client.release(broken);
+  }
 }
 
 // ---------------------------------------------------------------------------

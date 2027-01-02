@@ -1,3 +1,4 @@
+import type { Cursors } from './cursors.js';
 import type { ObjectManager, LinkManager, ObjectSetManager } from '@openfoundry/engine';
 import type { ActionExecutor, ActionManifest } from '@openfoundry/actions';
 import type {
@@ -38,6 +39,8 @@ export interface ApiDependencies {
   storage: StorageProvider;
   /** Where grants are kept. */
   grants: PostgresGrantStore;
+  /** Makes and reads the cursors of lists. */
+  cursors: Cursors;
   /** Where emergency access to somebody who refused is kept. */
   emergencies: PostgresEmergencyStore;
   manifestRegistry?: ManifestRegistry;
@@ -110,7 +113,8 @@ export interface PaginationArgs {
 export interface Connection<T> {
   edges: Edge<T>[];
   pageInfo: PageInfo;
-  totalCount: number;
+  /** Null above 10,000. */
+  totalCount: number | null;
 }
 
 export interface Edge<T> {

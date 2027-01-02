@@ -40,7 +40,7 @@ export interface SeededObject {
 
 interface ListResponse {
   data: Array<Record<string, unknown> & { id: string }>;
-  pagination?: { totalCount: number };
+  pagination?: { totalCount: number | null };
 }
 
 // ---------------------------------------------------------------------------

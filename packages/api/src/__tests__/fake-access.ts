@@ -3,6 +3,7 @@
  * and the objects are those of the storage in memory. What the checks decide is tested on PostgreSQL, by
  * `access-matrix.integration.test.ts` and in the storage package.
  */
+import { randomBytes } from 'node:crypto';
 import { vi } from 'vitest';
 import { subjectsOf } from '@openfoundry/engine';
 import type { DataSubjects, ObjectManager } from '@openfoundry/engine';
@@ -11,6 +12,7 @@ import type { AuditedPerson, ConsentSubject, FilterExpression, OntologyObject, S
 import type { Caller, Standing } from '@openfoundry/storage-postgres';
 import type { FieldPermissions } from '@openfoundry/security';
 import type { Access } from '../access.js';
+import { Cursors } from '../graphql/cursors.js';
 
 interface World { schema: ParsedSchema; storage: StorageProvider; dataSubjects?: DataSubjects }
 export interface Said {
@@ -70,9 +72,10 @@ export function fakeAccess({ schema, storage, dataSubjects = new Map() }: World,
         (await those(await all(caller, type, filter, more), async (o) => await may(type, o._id, 'viewer', caller) && isOpen(caller, o))).map((o) => ({ ...o, _about: people(o) }))
       );
       return {
-        query: async (type, filter, { offset = 0, limit = 100, orderBy } = {}) => {
-          const items = await open(type, filter, { orderBy });
-          return { items: items.slice(offset, offset + limit), totalCount: items.length, hasNextPage: offset + limit < items.length };
+        query: async (type, filter, options) => {
+          const seen = new Map((await open(type, filter)).map((o) => [o._id, o]));
+          const page = await storage.queryObjects(ctx, type, named([...seen.keys()]), options);
+          return { ...page, items: page.items.map((o) => seen.get(o._id)!) };
         },
         named: (type, ids) => open(type, named(ids)),
         search: async (type, { offset = 0, limit = 100, filter, ...query }) => {
@@ -122,3 +125,6 @@ export function hiding(...names: string[]): FieldPermissions {
     redact: (_roles: readonly string[], _type: string, object: object) => ({ data: { ...object, ...Object.fromEntries(names.map((name) => [name, null])) }, _redactedFields: names }),
   } as unknown as FieldPermissions;
 }
+
+/** Cursors as the gateway makes them, with a key of their own. */
+export const testCursors = (): Cursors => new Cursors(randomBytes(32));

@@ -414,17 +414,21 @@ describe.skipIf(!PG_TEST_URL)('a changed pack, on filled tables', () => {
     after.objectTypes.push({ name: 'PcNew', properties: [text('item', { type: 'PcItem' })] });
     after.linkTypes.push(ONE);
     const lookups = async () => (await admin.pool.query<{ i: string }>(
-      `SELECT regexp_replace(indexdef, '^CREATE (UNIQUE )?INDEX \\S+ ON \\S+\\.(\\S+) USING btree ', '\\1\\2 ') i FROM pg_indexes WHERE schemaname = $1 AND indexdef LIKE '%_deleted_at%' ORDER BY 1`, [dataSchema])).rows.map(({ i }) => i.replace(' WHERE (_deleted_at IS NULL)', ''));
+      `SELECT regexp_replace(indexdef, '^CREATE (UNIQUE )?INDEX \\S+ ON \\S+\\.(\\S+) USING btree ', '\\1\\2 ') i FROM pg_indexes WHERE schemaname = $1 AND (indexdef LIKE '%_deleted_at%' OR indexname LIKE '\\_page\\_%') ORDER BY 1`, [dataSchema])).rows.map(({ i }) => i.replace(' WHERE (_deleted_at IS NULL)', ''));
     const links = ['pc_in (_tenant_id, _from_id, _to_id) INCLUDE (_type, _from_type, _to_type)', 'pc_in (_tenant_id, _to_id, _from_id) INCLUDE (_type, _from_type, _to_type)'];
-    expect(await lookups()).toEqual(links);
+    const page = (table: string) => `${table} (_tenant_id, _created_at, _id)`;
+    expect(await lookups()).toEqual([page('pc_box'), ...links, page('pc_item')]);
 
     // A database of v0.4 has the tables, and none of these.
     await admin.pool.query((await admin.pool.query<{ q: string }>(`SELECT string_agg(format('DROP INDEX %I.%I', schemaname, indexname), ';') q FROM pg_indexes WHERE schemaname = $1 AND indexdef LIKE '%_deleted_at%'`, [dataSchema])).rows[0]!.q);
     await start(after);
     const all = await lookups();
     expect(all).toEqual([
+      page('pc_box'),
       ...links,
       'pc_item (_tenant_id, box)',
+      page('pc_item'),
+      page('pc_new'),
       'pc_new (_tenant_id, item)',
       // A unique index leads to the one link at that end.
       'pc_one (_tenant_id, _to_id, _from_id) INCLUDE (_type, _from_type, _to_type)',

@@ -4,10 +4,9 @@ export {
   generateResolvers,
   createOpenFoundryError,
   wrapError,
+  Cursors,
   encodeCursor,
   decodeCursor,
-  resolvePagination,
-  buildConnection,
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
 } from './graphql/index.js';

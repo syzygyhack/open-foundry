@@ -62,6 +62,10 @@ export type { StorageProvider } from './storage-provider.js';
 // CloudEvents (Section 4.2)
 export type { CloudEvent, CloudEventType } from './events.js';
 
+// Paging
+export { MAX_COUNT } from './ontology.js';
+export { assertOrder, fullOrder, nameOfOrder, placeOf } from './paging.js';
+
 // Audit (Section 7.2)
 export { everybody } from './audit.js';
 export type {

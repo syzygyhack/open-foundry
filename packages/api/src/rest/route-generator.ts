@@ -161,7 +161,7 @@ function refuse(code: 'FORBIDDEN' | 'OBJECT_NOT_FOUND', message: string): never 
 }
 
 /** A page as it is sent. */
-function pageToRest(data: unknown[], { total, more }: { total: number; more: boolean }, { offset, limit }: { offset: number; limit: number }): RestResponse {
+function pageToRest(data: unknown[], { total, more }: { total: number | null; more: boolean }, { offset, limit }: { offset: number; limit: number }): RestResponse {
   return { status: 200, body: { data, pagination: { totalCount: total, limit, offset, hasNextPage: more, hasPreviousPage: offset > 0 } } };
 }
 

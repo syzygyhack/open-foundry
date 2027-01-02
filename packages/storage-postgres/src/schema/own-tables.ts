@@ -85,7 +85,7 @@ export async function ownTablesAreSettled(q: Queryable): Promise<boolean> {
   const { rows } = await q.query<{ of: string; name: string }>(`SELECT table_schema || '.' || table_name AS "of", quote_ident(column_name) name FROM information_schema.columns WHERE table_schema IN ('audit', 'consent', 'access')`);
   const has = (table: string, columns: readonly string[]): boolean => columns.every((column) => rows.some(({ of, name }) => of === table && column.replaceAll('"', '').startsWith(`${name} `)));
   return has('audit.audit_records', NEW_AUDIT_COLUMNS) && has('consent.consent_records', NEW_CONSENT_COLUMNS)
-    && ['access.old_opt_outs', 'access.grants', 'access.consent', 'access.opt_outs', 'access.emergency', 'access.imported', 'access.import_report'].every((table) => rows.some(({ of }) => of === table));
+    && ['access.old_opt_outs', 'access.grants', 'access.consent', 'access.opt_outs', 'access.emergency', 'access.cursor_key', 'access.imported', 'access.import_report'].every((table) => rows.some(({ of }) => of === table));
 }
 
 /**

@@ -80,7 +80,8 @@ export interface FhirBundleEntry<T extends FhirResource = FhirResource> {
 export interface FhirBundle<T extends FhirResource = FhirResource> {
   resourceType: 'Bundle';
   type: 'searchset';
-  total: number;
+  /** Missing if there are more than 10,000. */
+  total?: number;
   entry?: FhirBundleEntry<T>[];
 }
 

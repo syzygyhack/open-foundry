@@ -15,7 +15,7 @@ import { generateResolvers } from '../graphql/resolver-generator.js';
 import { createGraphQLServer } from '../graphql/server.js';
 import { toOntologySchema } from '../storage-schema.js';
 import { FieldPermissions } from '@openfoundry/security';
-import { fakeAccess } from './fake-access.js';
+import { fakeAccess, testCursors } from './fake-access.js';
 import type { RestRequest, RestRoute } from '../rest/types.js';
 import type { ApiDependencies, AuthenticatedUserInfo, ResolverContext } from '../graphql/types.js';
 
@@ -83,6 +83,7 @@ describe('filters and schema errors, end to end on the memory provider', () => {
       objectManager,
       linkManager,
       access: fakeAccess({ schema: parsed, storage }),
+      cursors: testCursors(),
       fields: new FieldPermissions(),
     } as unknown as ApiDependencies;
     ctx = { requestContext, user: USER, deps };

@@ -10,7 +10,7 @@ import {
 } from '../cdm/index.js';
 import { FieldPermissions } from '@openfoundry/security';
 import type { ApiDependencies, AuthenticatedUserInfo } from '../graphql/types.js';
-import { accessThrough } from './fake-access.js';
+import { accessThrough, testCursors } from './fake-access.js';
 
 describe('CDM mapping profile', () => {
   it('declares the operational subset and a profile/CDM version', () => {
@@ -197,6 +197,7 @@ function makeDeps(over: {
     schema,
     dataSubjects: new Map(),
     access: accessThrough(objectManager as unknown as ApiDependencies['objectManager']),
+    cursors: testCursors(),
     fields: new FieldPermissions(),
     auditWriter: { writeAll: async () => undefined },
     objectManager,

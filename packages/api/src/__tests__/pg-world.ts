@@ -4,6 +4,7 @@
  * Every object has its own grant, so that a test can hide one whatever it is linked to. What the rules of packs
  * give is tested in `action-authorization.test.ts` and in the storage package.
  */
+import { testCursors } from './fake-access.js';
 import {
   EngineEventEmitter, InMemoryEventBus, InMemoryObjectSetStore, LinkManager, ObjectManager, ObjectSetManager,
 } from '@openfoundry/engine';
@@ -54,6 +55,7 @@ export async function pgWorld(
         schema, storage, dataSubjects, manifestRegistry: new Map(),
         // A copy, so that a test that watches it does not watch it for the others.
         access: Object.assign(Object.create(access) as PostgresAccess, {}),
+        cursors: testCursors(),
         fields: new FieldPermissions(fieldPermissions),
         // What is recorded is looked at in `read-audit.integration.test.ts` and in the matrix.
         auditWriter: { write: async () => undefined, writeAll: async () => undefined },

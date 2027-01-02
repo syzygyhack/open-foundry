@@ -143,7 +143,7 @@ export async function applySeeds(
     const keys = byUnique.length > 0 ? byUnique : declared.filter((f) => (f.name === 'name' || f.name === 'title') && isGiven(f, fields)).slice(0, 1);
     const taken = new Set([...known.values(), ...ids.values()]);
     for (const { name } of keys) {
-      const { items } = await storage.queryObjects(ctx, type, { field: name, operator: 'eq', value: fields[name] }, { limit: 1000 });
+      const { items } = await storage.queryObjects(ctx, type, { field: name, operator: 'eq', value: fields[name] }, { limit: 1000, count: 'none' });
       const isAnother = (item: Record<string, unknown>): boolean => unique.some((f) => (
         f.name !== name && isGiven(f, item) && (isGiven(f, fields) ? item[f.name] !== fields[f.name] : byUnique.length === 0)));
       const free = items.find((item) => !taken.has(item._id) && !isAnother(item));

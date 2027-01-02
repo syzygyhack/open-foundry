@@ -1,3 +1,4 @@
+export { Cursors } from './cursors.js';
 export { createGraphQLServer, buildResolverContext } from './server.js';
 export type { GraphQLServerConfig, GraphQLServerInstance } from './server.js';
 export { generateResolvers } from './resolver-generator.js';
@@ -5,8 +6,6 @@ export { createOpenFoundryError, wrapError } from './errors.js';
 export {
   encodeCursor,
   decodeCursor,
-  resolvePagination,
-  buildConnection,
 } from './pagination.js';
 export type {
   ApiDependencies,

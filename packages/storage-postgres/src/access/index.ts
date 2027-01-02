@@ -73,6 +73,8 @@ export interface AccessQueries {
    * grants, all that they lead to is found first, which is fast for somebody who sees few.
    */
   condition(type: string, permission: string, alias: string, from?: ReadFrom): string;
+  /** The same from the grants in two parts: `among` finds all that was granted, and `allows` asks for consent, which takes longer. */
+  granted(type: string, permission: string, alias: string): { among: string; allows: string };
   /**
    * The oldest rows, each with its exact place in the order as "_place": microseconds
    * since 1970, which a Date would cut to milliseconds. Then: how many; if `after`, the
@@ -137,6 +139,9 @@ const USER = '$2';
 /** PostgreSQL refuses a parameter that is used nowhere. */
 const WITH_USER = `${USER}::text IS NOT NULL`;
 
+/** Makes the key unless there is one. */
+export const newCursorKey = (schema: string): string => `INSERT INTO ${schema}."cursor_key" ("key") VALUES (sha256(uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()) || uuid_send(gen_random_uuid()))) ON CONFLICT DO NOTHING;`;
+
 export function generateAccessDDL(accessSchema = 'access'): string[] {
   const schema = pgIdent(accessSchema);
   return [
@@ -184,6 +189,9 @@ export function generateAccessDDL(accessSchema = 'access'): string[] {
   "ended_at" TIMESTAMPTZ
 );`,
     `CREATE INDEX IF NOT EXISTS "idx_emergency_open" ON ${schema}."emergency" ("tenant_id", "user_id", "subject_type", "expires_at") WHERE "ended_at" IS NULL;`,
+    // What the cursors of lists are encrypted with. Made once, and the same for every gateway.
+    `CREATE TABLE IF NOT EXISTS ${schema}."cursor_key" ("only" BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK ("only"), "key" BYTEA NOT NULL);`,
+    newCursorKey(schema),
     ...generateImportDDL(schema),
   ];
 }
@@ -532,13 +540,24 @@ export function createAccessSql(options: AccessSqlOptions): AccessSql {
     const objects = (type: string): string => `${table(typeName(type))} "o"`;
     /** The objects behind the grants, each once for every way to reach it. */
     const granted = (type: string, permission: string): string => `(${reached(type, permission)}) "_r"("id") JOIN ${objects(type)} ON "o"."_id" = "_r"."id"`;
+    const rowOf = (alias: string): string => {
+      if (!/^[a-z][a-z0-9_]{0,62}$/.test(alias)) throw new Error(`Not an alias: ${alias}`);
+      return `"${alias}"`;
+    };
+    const granting: AccessQueries['granted'] = (type, permission, alias) => {
+      const row = rowOf(alias);
+      return {
+        among: `(${[`${row}."_id" = ANY (ARRAY(${reached(type, permission)}))`, ...object(row, type)].join(' AND ')})`,
+        allows: `(${allows(type, permission, row).join(' AND ') || 'TRUE'})`,
+      };
+    };
     return {
       condition: (type, permission, alias, from = 'objects') => {
-        if (!/^[a-z][a-z0-9_]{0,62}$/.test(alias)) throw new Error(`Not an alias: ${alias}`);
-        const row = `"${alias}"`;
-        if (from === 'objects') return `(${visible(type, permission, row).join(' AND ')})`;
-        return `(${[`${row}."_id" = ANY (ARRAY(${reached(type, permission)}))`, ...object(row, type), ...allows(type, permission, row)].join(' AND ')})`;
+        if (from === 'objects') return `(${visible(type, permission, rowOf(alias)).join(' AND ')})`;
+        const { among, allows: consent } = granting(type, permission, alias);
+        return `(${among} AND ${consent})`;
       },
+      granted: granting,
       check: (type, permission) => `SELECT EXISTS (${read('1', objects(type), [`"o"."_id" = $${rest}`, ...visible(type, permission, '"o"')])}) AS allowed`,
       list: (type, permission) => read('DISTINCT "o"."_id"', granted(type, permission), [...object('"o"', type), ...allows(type, permission, '"o"')]),
       page: (type, permission, from, after = false) => {

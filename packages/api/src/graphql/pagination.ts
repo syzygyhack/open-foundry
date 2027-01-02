@@ -1,4 +1,5 @@
-import type { Connection, Edge, PageInfo, PaginationArgs } from './types.js';
+import { OpenFoundryError } from '@openfoundry/spi';
+import type { Connection, Edge, PaginationArgs } from './types.js';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from './types.js';
 
 /**
@@ -21,53 +22,32 @@ export function decodeCursor(cursor: string): number {
   return parseInt(match[1], 10);
 }
 
-/**
- * Resolve pagination args to offset and limit for SPI queries.
- */
-export function resolvePagination(args: PaginationArgs): { offset: number; limit: number } {
-  let offset = 0;
-  let limit = DEFAULT_PAGE_SIZE;
-
-  if (args.after) {
-    offset = decodeCursor(args.after) + 1;
-  }
-
-  if (args.first != null) {
-    limit = Math.max(0, Math.min(args.first, MAX_PAGE_SIZE));
-  }
-
-  // `last`/`before` are less common but supported for spec compliance
-  if (args.before) {
-    const beforeOffset = decodeCursor(args.before);
-    const requestedLast = args.last ?? DEFAULT_PAGE_SIZE;
-    const actualLast = Math.min(requestedLast, MAX_PAGE_SIZE);
-    offset = Math.max(0, beforeOffset - actualLast);
-    limit = actualLast;
-  }
-
-  return { offset, limit };
+/** Which page a client asks for: the first ones, after a cursor if there is one, or the last ones, before one. */
+export function pageAsked({ first, after, last, before }: PaginationArgs, open: (cursor: string) => string): { limit: number; after?: string; before?: string; fromEnd?: true } {
+  const refuse = (message: string): never => { throw new OpenFoundryError({ code: 'VALIDATION_ERROR', category: 'validation', message }); };
+  const backwards = last != null || before != null;
+  if (backwards && (first != null || after != null)) refuse('A page is asked for with "first" and "after", or with "last" and "before"');
+  const size = (backwards ? last : first) ?? DEFAULT_PAGE_SIZE;
+  if (size < 0) refuse(`"${backwards ? 'last' : 'first'}" cannot be less than 0`);
+  const limit = Math.min(size, MAX_PAGE_SIZE);
+  if (backwards) return { limit, fromEnd: true, ...(before != null && { before: open(before) }) };
+  return { limit, ...(after != null && { after: open(after) }) };
 }
 
-/**
- * Build a Relay-style connection from a list of items and pagination info.
- */
 export function buildConnection<T>(
-  items: T[],
-  totalCount: number,
-  offset: number,
-  hasNextPage: boolean,
+  items: readonly T[], { total, more, places }: { total: number | null; more: boolean; places: readonly string[] },
+  asked: ReturnType<typeof pageAsked>, seal: (place: string) => string,
 ): Connection<T> {
-  const edges: Edge<T>[] = items.map((node, i) => ({
-    node,
-    cursor: encodeCursor(offset + i),
-  }));
-
-  const pageInfo: PageInfo = {
-    hasNextPage,
-    hasPreviousPage: offset > 0,
-    startCursor: edges.length > 0 ? edges[0]!.cursor : null,
-    endCursor: edges.length > 0 ? edges[edges.length - 1]!.cursor : null,
+  const edges = items.map((node, n): Edge<T> => ({ node, cursor: seal(places[n]!) }));
+  return {
+    edges,
+    pageInfo: {
+      // In the other direction it only says that the client came from there.
+      hasNextPage: asked.fromEnd ? asked.before !== undefined : more,
+      hasPreviousPage: asked.fromEnd ? more : asked.after !== undefined,
+      startCursor: edges[0]?.cursor ?? null,
+      endCursor: edges.at(-1)?.cursor ?? null,
+    },
+    totalCount: total,
   };
-
-  return { edges, pageInfo, totalCount };
 }

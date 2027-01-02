@@ -2,7 +2,7 @@
 
 import type { ObjectSetManager } from '@openfoundry/engine';
 import type { ParsedSchema } from '@openfoundry/odl';
-import { assertAggregate, assertFilterFields, OpenFoundryError, SYSTEM_FILTER_FIELDS } from '@openfoundry/spi';
+import { assertAggregate, assertFilterFields, MAX_COUNT, OpenFoundryError, SYSTEM_FILTER_FIELDS } from '@openfoundry/spi';
 import type { AggregateQuery, FilterExpression, ObjectSetDefinition, RequestContext } from '@openfoundry/spi';
 import { toOntologySchema } from './storage-schema.js';
 import { mapPrimaryField } from './utils.js';
@@ -41,7 +41,11 @@ export function checkSavedSet(schema: ParsedSchema, set: Readonly<Record<string,
   };
 
   filter(set['filter']);
-  order(set['orderBy'], '"orderBy"', (name) => field(name, '"orderBy"', isStored(name) || (typeof name === 'string' && Object.hasOwn(SYSTEM_FILTER_FIELDS, name))));
+  order(set['orderBy'], '"orderBy"', (name) => {
+    field(name, '"orderBy"', isStored(name) || (typeof name === 'string' && Object.hasOwn(SYSTEM_FILTER_FIELDS, name)));
+    const of = type.fields.find((f) => f.name === name)?.type;
+    if (of && (of.isList || ['JSON', 'GeoPoint'].includes(of.name))) refuse(`"orderBy" names ${JSON.stringify(name)}, which has no order.`);
+  });
   if (isGiven(set['limit']) && !(Number.isInteger(set['limit']) && (set['limit'] as number) > 0)) refuse('"limit" must be a whole number above 0.');
 
   const aggregation = set['aggregation'];
@@ -82,6 +86,7 @@ export function limitedTo(setLimit: number | undefined, offset: number, pageSize
   const limit = Math.max(0, Math.min(pageSize, most - offset));
   return {
     limit,
-    cut: (totalCount: number, hasNextPage: boolean) => ({ totalCount: Math.min(totalCount, most), hasNextPage: hasNextPage && offset + limit < most }),
+    // Of more than are counted, a set with a smaller limit has just that many.
+    cut: (totalCount: number | null, hasNextPage: boolean) => ({ totalCount: totalCount === null ? (most <= MAX_COUNT ? most : null) : Math.min(totalCount, most), hasNextPage: hasNextPage && offset + limit < most }),
   };
 }

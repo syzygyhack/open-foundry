@@ -739,5 +739,116 @@ export function registerQueryTests(name: string, factory: ProviderFactory): void
         expect(page.items).toHaveLength(0);
       });
     });
+
+    describe('paging by place', () => {
+      const all = { and: [] };
+      type Order = { field: string; direction: 'asc' | 'desc' }[];
+      /** With ties, without values, and with more digits than a number in JavaScript keeps. */
+      const ROWS = [
+        { status: 'b', duration: 2, price: '12345678901234567890.123456789', startsAt: '2026-01-31T10:00:00.000Z', length: 'PT1H', day: '2026-01-31' },
+        { status: 'a', duration: 10, price: '12345678901234567890.123456788', startsAt: '2026-01-31T09:00:00.000Z', length: 'P1D' },
+        { status: 'b', price: '9.5', day: '2025-12-31' },
+        { duration: 2, startsAt: '1925-01-31T10:00:00.000Z', length: 'PT90M', day: '2026-01-31' },
+        { status: 'a', duration: -1, price: '10' },
+        {},
+        { status: 'c', duration: 2, price: '9.50', startsAt: '2026-01-31T10:00:00.000Z', length: 'PT1H' },
+      ];
+      const ORDERS: [string, Order][] = [
+        ['nothing', []],
+        ...(['status', 'duration', 'price', 'startsAt', 'length', 'day', '_updatedAt', '_id'] as const).flatMap((field): [string, Order][] => (
+          (['asc', 'desc'] as const).map((direction) => [`${field} ${direction}`, [{ field, direction }]]))),
+        ['two fields in different directions', [{ field: 'status', direction: 'desc' }, { field: 'duration', direction: 'asc' }]],
+        ['a field that is named twice', [{ field: 'duration', direction: 'asc' }, { field: 'duration', direction: 'desc' }]],
+      ];
+      let made: string[];
+      beforeEach(async () => {
+        made = [];
+        for (const row of ROWS) made.push((await provider.createObject(tenantA, 'Appointment', row))._id);
+      });
+      const ids = (page: { items: { _id: string }[] }): string[] => page.items.map((o) => o._id);
+      const read = (orderBy: Order, options: object) => provider.queryObjects(tenantA, 'Appointment', all, { orderBy, ...options });
+
+      for (const [name, orderBy] of ORDERS) it(`gives each object once, forwards and backwards, by ${name}`, async () => {
+        const whole = ids(await read(orderBy, {}));
+        expect([...whole].sort()).toEqual([...made].sort());
+        for (const limit of [1, 2, 3, 7]) {
+          for (const [edge, backwards] of [['after', false], ['before', true]] as const) {
+            const pages: string[][] = [];
+            let place: string | undefined;
+            for (let more = true; more;) {
+              const page = await read(orderBy, { limit, ...(backwards && { fromEnd: true }), ...(place !== undefined && { [edge]: place }) });
+              expect([page.items.length > 0, page.places.length]).toEqual([true, page.items.length]);
+              pages.push(ids(page));
+              place = backwards ? page.places[0] : page.places.at(-1);
+              more = page.hasNextPage;
+            }
+            expect((backwards ? pages.reverse() : pages).flat(), `${edge}, ${limit} at a time`).toEqual(whole);
+          }
+        }
+      });
+
+      it('puts what has no value last, in both directions', async () => {
+        for (const direction of ['asc', 'desc'] as const) {
+          const { items } = await read([{ field: 'status', direction }], {});
+          expect(items.slice(-2).map((o) => o['status'] ?? null)).toEqual([null, null]);
+          expect(items.slice(0, 5).map((o) => o['status'])).toEqual(direction === 'asc' ? ['a', 'a', 'b', 'b', 'c'] : ['c', 'b', 'b', 'a', 'a']);
+        }
+      });
+
+      it('orders by creation if nothing is said, and goes on where it was', async () => {
+        const first = await read([], { limit: 3 });
+        expect(ids(first)).toEqual(made.slice(0, 3));
+        // Neither a change nor a deletion before it moves what comes next, and something new comes at the end.
+        await provider.updateObject(tenantA, 'Appointment', made[0]!, { status: 'z' });
+        await provider.deleteObject(tenantA, 'Appointment', made[2]!, 'soft');
+        const added = (await provider.createObject(tenantA, 'Appointment', {}))._id;
+        expect(ids(await read([], { after: first.places[2] }))).toEqual([...made.slice(3), added]);
+        expect(ids(await read([], { before: first.places[2] }))).toEqual(made.slice(0, 2));
+      });
+
+      it('counts as it is asked to', async () => {
+        const total = async (options: object) => (await read([], { limit: 2, ...options })).totalCount;
+        expect([await total({}), await total({ count: 'exact' }), await total({ count: 'bounded' }), await total({ count: 'none' })]).toEqual([7, 7, 7, null]);
+        // Of all pages, wherever this one begins.
+        const { places } = await read([], { limit: 2 });
+        expect(await total({ after: places[1] })).toBe(7);
+      });
+
+      it('takes a filter with a place', async () => {
+        const filter = { field: 'status', operator: 'in' as const, value: ['a', 'b'] };
+        const options = { orderBy: [{ field: 'duration', direction: 'asc' as const }], limit: 2 };
+        const first = await provider.queryObjects(tenantA, 'Appointment', filter, options);
+        const second = await provider.queryObjects(tenantA, 'Appointment', filter, { ...options, after: first.places[1] });
+        expect([ids(first), ids(second), second.hasNextPage]).toEqual([[made[4], made[0]], [made[1], made[2]], false]);
+      });
+
+      for (const [what, options] of [
+        ['what is no place', { after: 'x' }], ['a list of values alone', { after: '["2026-01-31"]' }], ['a place without an ID', { before: '["_createdAt asc, _id asc",null,"x"]' }],
+        ['a place and an offset', { offset: 1, after: 'x' }], ['two places', { after: 'x', before: 'x' }],
+      ] as const) it(`refuses ${what}`, async () => {
+        await expect(read([], options)).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+      });
+
+      it('refuses a place of another field or direction', async () => {
+        const [place] = (await read([{ field: 'status', direction: 'asc' }], { limit: 1 })).places;
+        for (const other of [{ field: 'status', direction: 'desc' }, { field: 'day', direction: 'asc' }] as const) {
+          await expect(read([other], { after: place })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+        }
+      });
+
+      it('orders durations, times and numbers by what they are, and not as text', async () => {
+        const order = async (field: string) => ids(await read([{ field, direction: 'asc' }], {})).map((id) => made.indexOf(id));
+        expect((await order('length')).slice(0, 4)).toEqual([0, 6, 3, 1]);
+        expect((await order('startsAt')).slice(0, 4)).toEqual([3, 1, 0, 6]);
+        expect((await order('price')).slice(0, 5)).toEqual([2, 6, 4, 1, 0]);
+        expect(await order('_updated_at')).toEqual(await order('_updatedAt'));
+        for (const startsAt of ['2030-01-01T10:00:00.000900Z', '2030-01-01T12:00:00.000100+02:00', '2030-01-01T10:00:00Z']) made.push((await provider.createObject(tenantA, 'Appointment', { startsAt }))._id);
+        expect((await order('startsAt')).slice(4, 7)).toEqual([9, 8, 7]);
+      });
+
+      it('refuses to order by a place on the map, which has no order', async () => {
+        await expect(read([{ field: 'place', direction: 'asc' }], {})).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+      });
+    });
   });
 }

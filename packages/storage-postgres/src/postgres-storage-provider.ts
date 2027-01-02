@@ -37,7 +37,7 @@ import type {
   SearchQuery,
   SearchResult,
 } from '@openfoundry/spi';
-import { SchemaGuardError, assertAggregate, decimalFields, assertFields, assertObjectType, assertLinkType, assertFilterFields } from '@openfoundry/spi';
+import { SchemaGuardError, assertAggregate, assertOrder, decimalFields, assertFields, assertObjectType, assertLinkType, assertFilterFields } from '@openfoundry/spi';
 
 // ─── Module imports ───
 import { createLogger } from '@openfoundry/observability';
@@ -119,6 +119,7 @@ class PgSpiTransaction implements Transaction {
       _guardLink(type: string): void;
       _guardFilter(kind: 'object' | 'link', type: string, filter: FilterExpression | undefined): void;
       _guardFields(kind: 'object' | 'link', type: string, fields: readonly string[]): void;
+      _guardOrder(type: string, orderBy: QueryOptions['orderBy']): void;
       _only<T extends OntologyObject | OntologyLink>(row: T): T;
     },
   ) {
@@ -183,7 +184,7 @@ class PgSpiTransaction implements Transaction {
   async queryObjects(type: string, filter: FilterExpression, options?: QueryOptions): Promise<ObjectPage> {
     this._guard._guardObject(type);
     this._guard._guardFilter('object', type, filter);
-    this._guard._guardFields('object', type, (options?.orderBy ?? []).map((o) => o.field));
+    this._guard._guardOrder(type, options?.orderBy);
     const page = await pgQueryObjects(this._pool, this._ctx, type, filter, options, this._schema, this._tx);
     page.items.forEach((item) => this._guard._only(item));
     return page;
@@ -338,8 +339,10 @@ export class PostgresStorageProvider implements StorageProvider {
       try {
         // READ COMMITTED whatever the default is: what a gateway that held the lock before has done must be seen.
         await withTransaction(this._pool, undefined, async (q) => {
-          await q.query(`SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '5s'`);
+          // For the gateway that is first, however long it takes: an index on a large table can take minutes.
+          await q.query('SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = 0');
           await q.query('SELECT pg_advisory_xact_lock($1)', [0x4F46]);
+          await q.query(`SET LOCAL lock_timeout = '5s'`);
           const { statements, record, outdated } = await plan(q, true);
           old = outdated;
           await moveOwnTables(q);
@@ -462,7 +465,7 @@ export class PostgresStorageProvider implements StorageProvider {
   private async _queryObjects(ctx: RequestContext, type: string, filter: FilterExpression, options?: QueryOptions, rows?: VisibleRows): Promise<ObjectPage> {
     this._guardObject(type);
     this._guardFilter('object', type, filter);
-    this._guardFields('object', type, (options?.orderBy ?? []).map((o) => o.field));
+    this._guardOrder(type, options?.orderBy);
     const page = await withRetry(() => pgQueryObjects(this._pool, ctx, type, filter, options, this._dataSchema, undefined, rows));
     page.items.forEach((item) => this._only(item));
     return page;
@@ -628,6 +631,11 @@ export class PostgresStorageProvider implements StorageProvider {
     assertFields(this._guardSchema(), kind, type, fields);
   }
 
+  /** @internal */ _guardOrder(type: string, orderBy: QueryOptions['orderBy']): void {
+    this._guardFields('object', type, (orderBy ?? []).map((o) => o.field));
+    assertOrder(this._guardSchema(), type, orderBy);
+  }
+
   /** Each step's link type, and its filter against the step's target type. */
   private _guardPath(path: TraversalPath): void {
     const schema = this._guardSchema();
@@ -736,7 +744,7 @@ export class PostgresStorageProvider implements StorageProvider {
   async listIndexes(_ctx: RequestContext, type: string): Promise<IndexDefinition[]> {
     // Catalog names: as the DDL stored them (see physicalName).
     const result = await this._pool.query(
-      `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = $2`,
+      `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = $2 AND indexname NOT LIKE '\\_%'`,
       [physicalName(this._dataSchema), physicalName(snakeCase(type))],
     );
     const indexes: IndexDefinition[] = [];

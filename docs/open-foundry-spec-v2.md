@@ -682,7 +682,10 @@ interface TraversalStep {
 interface QueryOptions {
   limit?: number;
   offset?: number;
-  after?: string;             // getLinks only: continue after a LinkPage.cursor (keyset paging)
+  after?: string;             // Continue after a LinkPage.cursor, or one of ObjectPage.places
+  before?: string;            // queryObjects only: the page that ends before this place
+  fromEnd?: boolean;          // queryObjects only: the last ones, in the same order
+  count?: 'exact' | 'bounded' | 'none';  // queryObjects only. Bounded: null above 10,000
   orderBy?: { field: string; direction: 'asc' | 'desc' }[];
   includeDeleted?: boolean;
   asOfVersion?: number;
@@ -760,6 +763,8 @@ Property and error rules (both reference providers):
 1. A declared property that was never set reads back as `null` (or its schema default on current objects). A property added to a type in a later schema version reads its declared default (or `null`) on existing current objects, and `null` on existing links and historical versions.
 2. `eq null` and an `in` list containing `null` match unset properties; `neq 'x'` and `not(eq 'x')` match them too.
 3. Once a schema is applied, an object or link data operation (create, read, update, delete, query, links, traversal, search, aggregate; not `bulkMutate`) on an undeclared object or link type fails with `TYPE_NOT_FOUND`, and a filter on an undeclared field with `INVALID_FILTER`; the REST API maps them to 404 and 400 when such an error reaches its error wrapper. Index and schema-introspection calls and `bulkMutate` are not guarded: in a bulk mutation an undeclared type can be accepted (memory) or fail as `INTERNAL_ERROR` (PostgreSQL). A missing object of a declared type still reads as `null` (or an empty page).
+
+Object paging: `queryObjects` orders by `orderBy`, then by creation time and ID, so that no two objects share a place. What has no value is last, in both directions. `places` of an `ObjectPage` says where each item stands, and is opaque outside the provider. A place of another order is refused with `VALIDATION_ERROR`. The total and the page are of one moment, except in a transaction of the caller, which has its own rules.
 
 Link paging: `getLinks` returns links oldest first (creation time, then ID), 100 per page by default and at most 1,000. A non-empty `LinkPage` carries a `cursor`; passing it back as `after` continues after the last link returned, and unlike an offset it does not shift when earlier links are deleted or inserted. A cursor is opaque and only valid with the provider that issued it. A cursor combined with a non-zero `offset`, a malformed cursor, or a `limit`/`offset` that is not a non-negative safe integer fails with `VALIDATION_ERROR`. The platform's own multi-page readers (the `deleteLink` effect, Encounter history) stop at an empty page; on a non-empty page that reports a next page they fail rather than truncate when the provider returns no cursor or no link not already seen, or when the walk exceeds its page bound (cursor values are not compared); the SPI conformance suite covers cursor continuation, deletion between pages and invalid arguments.
 
@@ -2450,7 +2455,7 @@ type Query {
 type FooConnection {
   edges: [FooEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int!
+  totalCount: Int              # Exact up to 10,000, and null above
 }
 
 type FooEdge {
@@ -2486,6 +2491,9 @@ input FooFilter {
   NOT: FooFilter
 }
 ```
+
+**Paging.** `first` with `after` reads forwards, and `last` with `before` backwards; both at once are refused. A page has 20 objects if nothing is said, and at most 100. A cursor MUST belong to one tenant, type, filter and order, and is refused for any other. It MUST be encrypted, as it holds the values that the list is sorted by, which the reader did not ask for and the audit does not know of. It only says where a page begins: each object is checked as always. All gateways of a deployment share the key, which the database holds.
+
 
 If `supportsFullTextSearch` is `false`, `searchFoos` is omitted from the generated schema for that deployment.
 

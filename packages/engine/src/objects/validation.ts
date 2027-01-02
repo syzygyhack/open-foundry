@@ -458,7 +458,7 @@ async function checkUniqueness(
       field: field.name,
       operator: 'eq',
       value,
-    });
+    }, { count: 'none' });
 
     // Filter out the current object (for updates)
     const conflicts = existingId

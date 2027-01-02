@@ -110,7 +110,7 @@ describe('GraphQL schema codegen', () => {
       expect(sdl).toContain('type PatientConnection {');
       expect(sdl).toContain('edges: [PatientEdge!]!');
       expect(sdl).toContain('pageInfo: PageInfo!');
-      expect(sdl).toContain('totalCount: Int!');
+      expect(extractTypeBlock(sdl, 'type PatientConnection')).toMatch(/totalCount: Int$/m);
 
       expect(sdl).toContain('type PatientEdge {');
       expect(sdl).toContain('node: Patient!');

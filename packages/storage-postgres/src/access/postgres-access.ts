@@ -10,6 +10,7 @@ import type { PostgresStorageProvider } from '../postgres-storage-provider.js';
 import { withRetry } from '../retry.js';
 import { resolveQueryable } from '../transactions/index.js';
 import { pgTransactionOf } from '../transactions/spi-transactions.js';
+import { newCursorKey } from './index.js';
 import type { AccessSql, ReadFrom } from './index.js';
 import { SMALL } from './lists.js';
 import type { AccessChange } from './lock.js';
@@ -41,6 +42,8 @@ export interface VisibleObjects {
 /** Which rows of a table, called "o", a query may use, and whom a row is about. In both, $1 is the tenant and $2 the user. */
 export interface VisibleRows {
   condition: string;
+  /** If the caller sees few: the condition in two parts, so that consent is only asked until a page is full. */
+  granted?: { among: string; allows: string };
   people: string;
   user: string;
 }
@@ -101,11 +104,24 @@ export class PostgresAccess {
     return this.storage.withAccessLock({ tenantId, actorId: userId }, this.sql.lockFor(changes), work);
   }
 
+  /** What the cursors of lists are encrypted with: 32 bytes. */
+  async cursorKey(): Promise<Buffer> {
+    const read = async (): Promise<Buffer | undefined> => (await this.storage.pool.query<{ key: Buffer }>('SELECT "key" FROM "access"."cursor_key"')).rows[0]?.key;
+    const key = await read();
+    if (key) return key;
+    // Somebody took it away, perhaps for a new one. Of several gateways one makes it.
+    await this.storage.pool.query(newCursorKey('"access"'));
+    return (await read())!;
+  }
+
   /** What this caller may view, with the consent of everybody whom it is about. */
   visible(caller: Caller): VisibleObjects {
     const { tenantId, userId } = known(caller);
     const ctx = { tenantId, actorId: userId };
-    const rows = (type: string, from: ReadFrom): VisibleRows => ({ condition: this.sql.withConsent.condition(type, 'viewer', 'o', from), people: this.sql.people(type, 'viewer', 'o'), user: userId });
+    const rows = (type: string, from: ReadFrom): VisibleRows => ({
+      condition: this.sql.withConsent.condition(type, 'viewer', 'o', from), ...(from === 'grants' && { granted: this.sql.withConsent.granted(type, 'viewer', 'o') }),
+      people: this.sql.people(type, 'viewer', 'o'), user: userId,
+    });
     const all = this.storage.visibleObjects(ctx, async (typeName) => {
       const type = accessTypeName(typeName);
       const { rows: [reached] } = await withRetry(() => this.storage.pool.query<{ size: number }>(this.sql.size(type, 'viewer'), [tenantId, userId, this.options.few + 1]));
@@ -116,7 +132,7 @@ export class PostgresAccess {
     const few = this.storage.visibleObjects(ctx, async (typeName) => rows(accessTypeName(typeName), 'objects'));
     return {
       ...all,
-      named: async (type, ids) => (ids.length === 0 ? [] : (await few.query(type, { field: '_id', operator: 'in', value: [...new Set(ids)] }, { offset: 0, limit: ids.length })).items),
+      named: async (type, ids) => (ids.length === 0 ? [] : (await few.query(type, { field: '_id', operator: 'in', value: [...new Set(ids)] }, { limit: ids.length, count: 'none' })).items),
     };
   }
 
